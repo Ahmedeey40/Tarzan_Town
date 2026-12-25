@@ -46,6 +46,7 @@ export default async function MachineControls() {
           { name: "max_hold_swing_hours", label: t("m.holdSwing"), type: "number", step: 1, min: 1, max: 2000 },
           { name: "min_spread", label: t("m.minSpread"), type: "number", step: 0.01, min: 0, max: 20 },
           { name: "slippage", label: t("m.slippageField"), type: "number", step: 0.01, min: 0, max: 20 },
+          { name: "commission", label: t("m.commission"), type: "number", step: 0.01, min: 0, max: 20 },
         ]} />
       </Panel>
       <Panel title={t("m.consensus")}>

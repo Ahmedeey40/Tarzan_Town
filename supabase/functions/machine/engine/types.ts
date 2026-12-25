@@ -96,11 +96,13 @@ export interface TradeSettings {
   min_spread: number;
   /** Slippage on market fills and stops (USD). */
   slippage: number;
+  /** Commission per ounce for the whole trade (USD), e.g. 7 USD per 100-oz lot = 0.07. */
+  commission: number;
 }
 
 export const DEFAULT_TRADE: TradeSettings = {
   tp1_r: 1, tp_mode: "liquidity", tp2_r: 2, tp3_r: 3, tp_min_r: 0.3, tp1_close_pct: 33, tp2_close_pct: 33,
-  breakeven: "tp1", breakeven_lock_r: 0, max_hold_intraday_hours: 24, max_hold_swing_hours: 120, min_spread: 0.15, slippage: 0.03,
+  breakeven: "tp1", breakeven_lock_r: 0, max_hold_intraday_hours: 24, max_hold_swing_hours: 120, min_spread: 0.15, slippage: 0.03, commission: 0,
 };
 
 export interface EngineSettings {

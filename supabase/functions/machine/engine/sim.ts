@@ -52,6 +52,8 @@ export interface Costs {
   spread: number | null;
   minSpread: number;
   slippage: number;
+  /** Commission per ounce for the whole trade (USD), charged when the order fills. */
+  commission?: number;
 }
 
 export interface Bar {
@@ -118,6 +120,7 @@ export function step(p: Position, bar: Bar, ms: number, costs: Costs, lateLimit:
   }
   const risk = d * (p.fill - p.sl0);
   if (!(risk > 0)) return "drop";
+  if (filledNow && costs.commission) p.realized -= costs.commission / risk;
   const book = (price: number, share: number) => {
     p.realized += (share * d * (price - p.fill)) / risk;
     p.left -= share;

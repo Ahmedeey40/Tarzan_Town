@@ -23,6 +23,8 @@ export function liquidity(ctx: Ctx, dir: Dir, from: number, merge: number): numb
     ...unbrokenSwings(ctx.S, ctx.s, dir, 20),
     ...unbrokenSwings(ctx.C, ctx.cx, dir, 10),
     dir === 1 ? ctx.day.pdh : ctx.day.pdl,
+    dir === 1 ? ctx.day.pwh : ctx.day.pwl,
+    dir === 1 ? ctx.day.pmh : ctx.day.pml,
     ctx.day.asiaDone ? (dir === 1 ? ctx.day.asiaHigh : ctx.day.asiaLow) : NaN,
   ].filter((price) => Number.isFinite(price) && (dir === 1 ? price > from : price < from));
   prices.sort((a, b) => (dir === 1 ? a - b : b - a));
@@ -37,4 +39,13 @@ export function targets(ctx: Ctx, dir: Dir, entry: number, sl: number, tp1R = ct
   const atr = ctx.E.atr[ctx.i];
   const pools = liquidity(ctx, dir, entry + dir * risk * minR, Number.isFinite(atr) ? 0.2 * atr : 0);
   return { tp1: entry + dir * risk * tp1R, tp2: pools[0] ?? NaN, tp3: pools[1] ?? null };
+}
+
+/** Middle of the setup timeframe's dealing range (last known swing high and low): above = premium, below = discount. */
+export function equilibrium(ctx: Ctx): number {
+  if (ctx.s < 0) return NaN;
+  const hi = ctx.S.st.lastHigh[ctx.s];
+  const lo = ctx.S.st.lastLow[ctx.s];
+  if (hi < 0 || lo < 0) return NaN;
+  return (ctx.S.highs[hi].price + ctx.S.lows[lo].price) / 2;
 }

@@ -12,10 +12,13 @@ function levels(ctx: Ctx, p: Params): Level[] {
   if (ctx.s < 0) return [];
   const atrS = ctx.S.atr[ctx.s];
   if (!finite(atrS)) return [];
-  const key = `${ctx.S.c.t[0]}|${ctx.s}|${p.lookback_swings}|${p.tol_atr}|${p.touches}`;
+  const key = `${ctx.S.c.t[0]}|${ctx.s}|${ctx.day.day}|${p.lookback_swings}|${p.tol_atr}|${p.touches}`;
   if (key === cacheKey) return cacheLevels;
   const count = num(p, "lookback_swings");
   const prices = [...knownSwings(ctx.S.highs, ctx.s, count), ...knownSwings(ctx.S.lows, ctx.s, count)].map((s) => s.price);
+  // Previous day, week and month highs/lows count as one touch each.
+  const d = ctx.day;
+  prices.push(...[d.pdh, d.pdl, d.pwh, d.pwl, d.pmh, d.pml].filter(Number.isFinite));
   cacheLevels = clusterLevels(prices, num(p, "tol_atr") * atrS, num(p, "touches"));
   cacheKey = key;
   return cacheLevels;

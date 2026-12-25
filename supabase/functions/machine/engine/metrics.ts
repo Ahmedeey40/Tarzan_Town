@@ -26,6 +26,14 @@ export interface Summary {
   avg_hold_minutes: number;
   /** Sum of the price moves won or lost, in USD per ounce (1 lot of 100 oz = x100). */
   total_usd: number;
+  avg_win_r: number;
+  avg_loss_r: number;
+  longest_winning_streak: number;
+  /** Trades that reached each target (a TP2 trade also reached TP1), and full stops before any target. */
+  tp1_hits: number;
+  tp2_hits: number;
+  tp3_hits: number;
+  sl_hits: number;
 }
 
 const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
@@ -44,17 +52,27 @@ export function summarize(trades: TradeLike[]): Summary {
   let hold = 0;
   let held = 0;
   let usd = 0;
+  let winStreak = 0;
+  let bestStreak = 0;
+  const hits = { tp1: 0, tp2: 0, tp3: 0, sl: 0 };
   for (const trade of trades) {
     const r = trade.r_multiple;
     usd += r * (trade.risk ?? 0);
+    if (["tp1", "tp2", "tp3"].includes(trade.outcome)) hits.tp1++;
+    if (["tp2", "tp3"].includes(trade.outcome)) hits.tp2++;
+    if (trade.outcome === "tp3") hits.tp3++;
+    if (trade.outcome === "sl") hits.sl++;
     if (r > 0.02) {
       wins++;
       gross += r;
       streak = 0;
+      winStreak++;
+      bestStreak = Math.max(bestStreak, winStreak);
     } else if (r < -0.02) {
       losses++;
       pain += -r;
       streak++;
+      winStreak = 0;
       worst = Math.max(worst, streak);
     } else even++;
     equity += r;
@@ -77,6 +95,10 @@ export function summarize(trades: TradeLike[]): Summary {
     longest_losing_streak: worst,
     avg_hold_minutes: held ? Math.round(hold / held) : 0,
     total_usd: round(usd),
+    avg_win_r: wins ? round(gross / wins, 3) : 0,
+    avg_loss_r: losses ? round(-pain / losses, 3) : 0,
+    longest_winning_streak: bestStreak,
+    tp1_hits: hits.tp1, tp2_hits: hits.tp2, tp3_hits: hits.tp3, sl_hits: hits.sl,
   };
 }
 
@@ -124,6 +146,9 @@ export function report(trades: TradeLike[], extra: Record<string, unknown>, expe
     by_session: groupBy(main, (t) => t.session || "off"),
     by_direction: groupBy(main, (t) => t.direction),
     by_month: groupBy(main, (t) => t.opened_at.slice(0, 7)),
+    by_year: groupBy(main, (t) => t.opened_at.slice(0, 4)),
+    // Stability: the same rules on the first 70% of the trades and on the last 30% (rules are not fitted to either part).
+    split: main.length >= 10 ? { first_70: summarize(main.slice(0, Math.floor(main.length * 0.7))), last_30: summarize(main.slice(Math.floor(main.length * 0.7))) } : null,
     by_outcome: Object.fromEntries(Object.entries(groupBy(main, (t) => t.outcome)).map(([k, v]) => [k, v.trades])),
     equity: Object.fromEntries(Object.keys(streams).map((k) => [k, equityCurve(sorted.filter((t) => t.stream === k))])),
     ...extra,

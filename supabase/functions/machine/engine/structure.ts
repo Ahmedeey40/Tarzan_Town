@@ -156,6 +156,16 @@ export function insideBreak(c: Candles, i: number): -1 | 0 | 1 {
   return 0;
 }
 
+/** Candle i covers the whole range of candle i-1 and closes in its top (or bottom) quarter. */
+export function outsideBar(c: Candles, i: number): -1 | 0 | 1 {
+  if (i < 1) return 0;
+  if (!(c.h[i] > c.h[i - 1] && c.l[i] < c.l[i - 1])) return 0;
+  const range = c.h[i] - c.l[i];
+  if (c.c[i] >= c.h[i] - 0.25 * range) return 1;
+  if (c.c[i] <= c.l[i] + 0.25 * range) return -1;
+  return 0;
+}
+
 export function pattern(c: Candles, i: number): { dir: -1 | 0 | 1; name: string } {
   const e = engulfing(c, i);
   if (e) return { dir: e, name: "engulfing" };
@@ -163,6 +173,8 @@ export function pattern(c: Candles, i: number): { dir: -1 | 0 | 1; name: string 
   if (p) return { dir: p, name: "pin bar" };
   const b = insideBreak(c, i);
   if (b) return { dir: b, name: "inside-bar break" };
+  const x = outsideBar(c, i);
+  if (x) return { dir: x, name: "outside bar" };
   return { dir: 0, name: "" };
 }
 

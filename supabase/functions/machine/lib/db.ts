@@ -43,13 +43,17 @@ export async function loadSettings(db: DB): Promise<{ engine: EngineSettings; co
   };
 }
 
-/** Current parameters of every strategy (the version the admin chose). */
-export async function strategyParams(db: DB): Promise<Record<string, Params>> {
+/** Current parameters and version of every strategy (the version the admin chose). */
+export async function strategyParams(db: DB): Promise<{ params: Record<string, Params>; versions: Record<string, number> }> {
   const rows = await must(db.from("strategies").select("key, current_version, strategy_versions(version, params)"), "strategies") as
     { key: string; current_version: number; strategy_versions: { version: number; params: Params }[] }[];
-  const out: Record<string, Params> = {};
-  for (const row of rows) out[row.key] = row.strategy_versions.find((v) => v.version === row.current_version)?.params ?? {};
-  return out;
+  const params: Record<string, Params> = {};
+  const versions: Record<string, number> = {};
+  for (const row of rows) {
+    params[row.key] = row.strategy_versions.find((v) => v.version === row.current_version)?.params ?? {};
+    versions[row.key] = row.current_version;
+  }
+  return { params, versions };
 }
 
 export async function candles(db: DB, symbol: string, tf: TF, from: number, to: number): Promise<Candles> {

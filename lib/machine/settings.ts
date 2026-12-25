@@ -51,6 +51,7 @@ export const SETTING_SCHEMAS = {
     max_hold_swing_hours: num(1, 2000),
     min_spread: num(0, 20),
     slippage: num(0, 20),
+    commission: num(0, 20).default(0),
   })
     .refine((v) => v.tp2_r > v.tp1_r, { path: ["tp2_r"] })
     .refine((v) => v.tp3_r === null || v.tp3_r === 0 || v.tp3_r > v.tp2_r, { path: ["tp3_r"] })
@@ -93,7 +94,7 @@ export const DEFAULT_SETTINGS: MachineSettings = {
   payments: { auto_activate: false },
   trade: {
     tp1_r: 1, tp_mode: "liquidity", tp2_r: 2, tp3_r: 3, tp_min_r: 0.3, tp1_close_pct: 33, tp2_close_pct: 33,
-    breakeven: "tp1", breakeven_lock_r: 0, max_hold_intraday_hours: 24, max_hold_swing_hours: 120, min_spread: 0.15, slippage: 0.03,
+    breakeven: "tp1", breakeven_lock_r: 0, max_hold_intraday_hours: 24, max_hold_swing_hours: 120, min_spread: 0.15, slippage: 0.03, commission: 0,
   },
 };
 

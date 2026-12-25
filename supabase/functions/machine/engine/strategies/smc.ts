@@ -1,10 +1,10 @@
 // Smart Money Concepts: trend on the context and setup timeframes agree; the setup timeframe breaks structure (BOS)
 // and leaves an order block; price returns into it and the entry timeframe confirms with a structure shift or pattern.
 import { orderBlock, pattern, type StructEvent } from "../structure.ts";
-import { targets } from "../targets.ts";
+import { equilibrium, targets } from "../targets.ts";
 import type { Ctx } from "../context.ts";
 import type { Params, Setup } from "../types.ts";
-import { atrE, finite, fmt, num, type Strategy } from "./common.ts";
+import { atrE, bool, finite, fmt, num, type Strategy } from "./common.ts";
 
 function latestBos(ctx: Ctx, dir: 1 | -1, maxAge: number): StructEvent | null {
   const events = ctx.S.st.events;
@@ -21,7 +21,7 @@ function latestBos(ctx: Ctx, dir: 1 | -1, maxAge: number): StructEvent | null {
 export const smc: Strategy = {
   key: "smc",
   primary: true,
-  defaults: { zone_age_bars: 30, touch_bars: 12, sl_buffer_atr: 0.1 },
+  defaults: { zone_age_bars: 30, touch_bars: 12, sl_buffer_atr: 0.1, premium_discount: true },
   vote(ctx) {
     const trend = ctx.s >= 0 ? ctx.S.st.trend[ctx.s] : 0;
     return { dir: trend as -1 | 0 | 1, reason: trend ? `setup trend ${trend === 1 ? "up" : "down"}` : undefined };
@@ -54,11 +54,15 @@ export const smc: Strategy = {
     const confirmed = (event && event.dir === dir) || pat.dir === dir;
     if (!confirmed) return null;
     const entry = c.c[i];
+    if (bool(p, "premium_discount")) {
+      const eq = equilibrium(ctx);
+      if (!Number.isFinite(eq) || dir * (entry - eq) > 0) return null; // buys in discount, sells in premium
+    }
     const sl = (dir === 1 ? Math.min(extreme, zone.bottom) : Math.max(extreme, zone.top)) - dir * num(p, "sl_buffer_atr") * atr;
     const t = targets(ctx, dir as 1 | -1, entry, sl);
     return {
       strategy: "smc", dir: dir as 1 | -1, type: "market", entry, sl, tp1: t.tp1, tp2: t.tp2, tp3: t.tp3, trigger: entry, expiryBars: 1,
-      reasons: [`setup BOS at ${fmt(bos.level)}`, `order block ${fmt(zone.bottom)}–${fmt(zone.top)}`, event && event.dir === dir ? `entry ${event.kind}` : `entry ${pat.name}`, "context and setup trends agree"],
+      reasons: [`setup BOS at ${fmt(bos.level)}`, `order block ${fmt(zone.bottom)}–${fmt(zone.top)}`, event && event.dir === dir ? `entry ${event.kind}` : `entry ${pat.name}`, "context and setup trends agree", ...(bool(p, "premium_discount") ? [dir === 1 ? "in discount" : "in premium"] : [])],
     };
   },
 };

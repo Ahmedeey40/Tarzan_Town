@@ -3,7 +3,7 @@
 // counters live in the state and continue in the next segment.
 import { analyse, closedIndex } from "./analysis.ts";
 import { agreement } from "./consensus.ts";
-import { DayTracker, minutesToWeeklyClose, newsBlocked, nyTime, type Ctx } from "./context.ts";
+import { DayTracker, minutesToWeeklyClose, newsBlocked, nyTime, periodLevels, type Ctx } from "./context.ts";
 import { closeNow, step, type Closed, type Costs, type Position } from "./sim.ts";
 import { STRATEGIES } from "./strategies/index.ts";
 import { tradingDay } from "./time.ts";
@@ -47,6 +47,7 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
   const mapS = closedIndex(entry, input.setup);
   const mapC = closedIndex(entry, input.context);
   const tracker = new DayTracker(settings);
+  const periods = periodLevels(input.context);
   const selected = STRATEGIES.filter((s) => input.strategies.includes(s.key));
   const primaries = selected.filter((s) => s.primary && s.setup);
   const withConsensus = selected.filter((s) => s.key !== "news").length >= 2;
@@ -111,6 +112,11 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
     ctx.sessions = sessions;
     ctx.nyMinute = ny.minute;
     ctx.nyWeekday = ny.weekday;
+    const k = ctx.cx;
+    tracker.state.pwh = k >= 0 ? periods.pwh[k] : NaN;
+    tracker.state.pwl = k >= 0 ? periods.pwl[k] : NaN;
+    tracker.state.pmh = k >= 0 ? periods.pmh[k] : NaN;
+    tracker.state.pml = k >= 0 ? periods.pml[k] : NaN;
     if (i < 60 || ctx.s < 20 || ctx.cx < 10) continue; // not enough history yet
     const blocked = newsBlocked(settings, input.news, now) !== null;
     const day = tradingDay(now);

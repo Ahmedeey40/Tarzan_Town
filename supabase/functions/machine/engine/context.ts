@@ -1,7 +1,7 @@
 // What the strategies know at the close of entry candle i: the three timeframes, the session and the trading day.
 import type { Analysis } from "./analysis.ts";
 import { hhmmToMinutes, inWindow, local, tradingDay } from "./time.ts";
-import type { EngineSettings, NewsEvent, Params } from "./types.ts";
+import type { Candles, EngineSettings, NewsEvent, Params } from "./types.ts";
 
 export interface DayState {
   day: string;
@@ -9,6 +9,11 @@ export interface DayState {
   low: number;
   pdh: number;
   pdl: number;
+  /** Previous trading week and month (liquidity). */
+  pwh: number;
+  pwl: number;
+  pmh: number;
+  pml: number;
   asiaHigh: number;
   asiaLow: number;
   /** The Asian session of this trading day is over. */
@@ -39,7 +44,8 @@ export interface Ctx {
 
 /** Keeps the trading-day and Asian-range state while candles are replayed in order. */
 export class DayTracker {
-  state: DayState = { day: "", high: NaN, low: NaN, pdh: NaN, pdl: NaN, asiaHigh: NaN, asiaLow: NaN, asiaDone: false, asiaEndI: -1 };
+  state: DayState = { day: "", high: NaN, low: NaN, pdh: NaN, pdl: NaN, pwh: NaN, pwl: NaN, pmh: NaN, pml: NaN, asiaHigh: NaN, asiaLow: NaN, asiaDone: false, asiaEndI: -1 };
+
   private windows: { key: string; tz: string; start: number; end: number }[];
   private asiaSeen = false;
 
@@ -116,4 +122,39 @@ export function newsBlocked(settings: EngineSettings, events: NewsEvent[], now: 
 export function nyTime(ms: number) {
   const at = local("America/New_York", ms);
   return { minute: at.minute, weekday: at.weekday };
+}
+
+/**
+ * Previous week and month high/low for every candle of a (higher) timeframe, from its closed candles only.
+ * Computed on the context timeframe, whose long warm-up always contains the whole previous month.
+ */
+export function periodLevels(c: Candles) {
+  const n = c.t.length;
+  const out = { pwh: new Float64Array(n).fill(NaN), pwl: new Float64Array(n).fill(NaN), pmh: new Float64Array(n).fill(NaN), pml: new Float64Array(n).fill(NaN) };
+  const week = { key: "", high: NaN, low: NaN, prevHigh: NaN, prevLow: NaN };
+  const month = { key: "", high: NaN, low: NaN, prevHigh: NaN, prevLow: NaN };
+  for (let i = 0; i < n; i++) {
+    const day = tradingDay(c.t[i]);
+    const date = new Date(`${day}T00:00:00Z`);
+    const weekKey = new Date(date.getTime() - ((date.getUTCDay() + 6) % 7) * 86_400_000).toISOString().slice(0, 10);
+    for (const [period, key] of [[week, weekKey], [month, day.slice(0, 7)]] as const) {
+      if (period.key !== key) {
+        if (period.key) {
+          period.prevHigh = period.high;
+          period.prevLow = period.low;
+        }
+        period.key = key;
+        period.high = c.h[i];
+        period.low = c.l[i];
+      } else {
+        if (c.h[i] > period.high) period.high = c.h[i];
+        if (c.l[i] < period.low) period.low = c.l[i];
+      }
+    }
+    out.pwh[i] = week.prevHigh;
+    out.pwl[i] = week.prevLow;
+    out.pmh[i] = month.prevHigh;
+    out.pml[i] = month.prevLow;
+  }
+  return out;
 }

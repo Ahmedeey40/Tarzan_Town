@@ -116,7 +116,7 @@ grant execute on function public.machine_candles(text, text, timestamptz, timest
 
 -- Trade management (TP, partial exits, break-even, costs): edited in Admin → Controls.
 insert into public.machine_settings (key, value) values
-  ('trade', '{"tp1_r": 1, "tp_mode": "liquidity", "tp2_r": 2, "tp3_r": 3, "tp_min_r": 0.3, "tp1_close_pct": 33, "tp2_close_pct": 33, "breakeven": "tp1", "breakeven_lock_r": 0, "max_hold_intraday_hours": 24, "max_hold_swing_hours": 120, "min_spread": 0.15, "slippage": 0.03}')
+  ('trade', '{"tp1_r": 1, "tp_mode": "liquidity", "tp2_r": 2, "tp3_r": 3, "tp_min_r": 0.3, "tp1_close_pct": 33, "tp2_close_pct": 33, "breakeven": "tp1", "breakeven_lock_r": 0, "max_hold_intraday_hours": 24, "max_hold_swing_hours": 120, "min_spread": 0.15, "slippage": 0.03, "commission": 0}')
 on conflict (key) do nothing;
 
 -- Data sources (no keys needed for these).
@@ -137,8 +137,8 @@ where not exists (select 1 from public.market_data_sources);
 update public.strategies set implemented = true where key in ('ict', 'smc', 'amd', 'sr', 'price_action', 'technical', 'news');
 
 with defaults(key, params, notes) as (values
-  ('ict', '{"killzones": true, "london_kz": "02:00-05:00", "ny_kz": "07:00-10:00", "disp_atr": 1.0, "sl_buffer_atr": 0.1, "expiry_bars": 12, "max_leg_bars": 40}'::jsonb, 'Engine v1: sweep, structure shift with displacement, entry at the middle of the fair value gap, in a kill zone (New York time), with the context trend.'),
-  ('smc', '{"zone_age_bars": 30, "touch_bars": 12, "sl_buffer_atr": 0.1}'::jsonb, 'Engine v1: context and setup trends agree, setup BOS order block, price returns into it, entry-timeframe confirmation.'),
+  ('ict', '{"killzones": true, "london_kz": "02:00-05:00", "ny_kz": "07:00-10:00", "disp_atr": 1.0, "disp_body_ratio": 0.6, "sl_buffer_atr": 0.1, "expiry_bars": 12, "max_leg_bars": 40, "premium_discount": false}'::jsonb, 'Engine v1: sweep, structure shift with displacement, entry at the middle of the fair value gap, in a kill zone (New York time), with the context trend.'),
+  ('smc', '{"zone_age_bars": 30, "touch_bars": 12, "sl_buffer_atr": 0.1, "premium_discount": true}'::jsonb, 'Engine v1: context and setup trends agree, setup BOS order block, price returns into it, entry-timeframe confirmation.'),
   ('amd', '{"min_range_atr": 1.5, "max_range_atr": 12, "sl_buffer_atr": 0.1, "sessions": "london,newyork"}'::jsonb, 'Engine v1: one side of the Asian range is run, price closes back inside, entry toward the other side.'),
   ('sr', '{"touches": 2, "tol_atr": 0.3, "lookback_swings": 40, "sl_buffer_atr": 0.15}'::jsonb, 'Engine v1: levels from clustered setup-timeframe swings, rejection candle at the level.'),
   ('price_action', '{"pullback_bars": 10, "sl_buffer_atr": 0.1}'::jsonb, 'Engine v1: setup EMA 50 trend, rejection pattern at a pullback extreme.'),

@@ -40,7 +40,8 @@ interface JobState {
   chunksDone?: number;
   settings?: EngineSettings;
   params?: Record<string, Params>;
-  costs?: { spread: number | null; minSpread: number; slippage: number };
+  costs?: { spread: number | null; minSpread: number; slippage: number; commission?: number };
+  versions?: Record<string, number>;
   archiveEnd?: Record<string, number>;
   liveDone?: boolean;
   notes?: string[];
@@ -96,6 +97,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
       spread: typeof p.spread === "number" ? p.spread : null,
       minSpread: settings.trade.min_spread,
       slippage: typeof p.slippage === "number" ? p.slippage : settings.trade.slippage,
+      commission: settings.trade.commission ?? 0,
     },
     notes,
   };
@@ -129,10 +131,11 @@ async function coverage(db: DB, tf: TF, from: number, to: number) {
 }
 
 /** Work on one job until the budget is used. Returns true if the job still has work. */
-export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cpuMs: number }, live: { settings: EngineSettings; params: Record<string, Params> }) {
+export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cpuMs: number }, live: { settings: EngineSettings; params: Record<string, Params>; versions: Record<string, number> }) {
   let state = job.state ?? {};
   if (!state.phase) {
     state = start(job, live.settings, live.params);
+    state.versions = Object.fromEntries(job.strategy_keys.filter((key) => key in live.versions).map((key) => [key, live.versions[key]]));
     if (!state.tfs!.length || !job.strategy_keys.some((key) => BUILT.has(key))) {
       await save(db, job, { status: "failed", error: "Choose at least one built strategy and one timeframe (M1 to D1).", state });
       return false;
@@ -249,6 +252,8 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       timeframes: state.tfs,
       costs: state.costs,
       trade: state.settings!.trade,
+      strategy_versions: state.versions ?? {},
+      strategy_params: Object.fromEntries(Object.entries(state.params ?? {}).filter(([key]) => job.strategy_keys.includes(key))),
       consensus: state.settings!.consensus,
       risk: state.settings!.risk,
       counts: state.counts ?? {},

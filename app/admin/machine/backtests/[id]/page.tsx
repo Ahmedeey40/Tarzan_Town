@@ -11,10 +11,12 @@ export const dynamic = "force-dynamic";
 type Summary = {
   trades: number; win_rate: number; profit_factor: number | null; total_r: number; expectancy_r: number; max_drawdown_r: number;
   wins: number; losses: number; breakeven: number; longest_losing_streak: number; avg_hold_minutes: number; total_usd?: number;
+  avg_win_r?: number; avg_loss_r?: number; longest_winning_streak?: number; tp1_hits?: number; tp2_hits?: number; tp3_hits?: number; sl_hits?: number;
 };
 type Metrics = {
   headline: string; summary: Summary; streams: Record<string, Summary>; by_session: Record<string, Summary>; by_direction: Record<string, Summary>;
-  by_month: Record<string, Summary>; by_outcome: Record<string, number>; equity: Record<string, { t: string; r: number }[]>;
+  by_month: Record<string, Summary>; by_year?: Record<string, Summary>; split?: { first_70: Summary; last_30: Summary } | null;
+  strategy_versions?: Record<string, number>; by_outcome: Record<string, number>; equity: Record<string, { t: string; r: number }[]>;
   counts: Record<string, number>; notes: string[]; period: { from: string; to: string }; timeframes: string[];
   costs: { spread: number | null; minSpread: number; slippage: number; moveToBreakeven?: boolean };
   trade?: Record<string, string | number | null>;
@@ -101,6 +103,32 @@ export default async function BacktestReport({ params, searchParams }: { params:
               <Stat label={t("m.totalUsd")} value={`${(s.total_usd ?? 0) >= 0 ? "+" : ""}${(s.total_usd ?? 0).toFixed(2)}`} tone={rTone(s.total_usd ?? 0)} />
             </div>
           </div>
+          <Panel title={t("m.details")}>
+            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              {([
+                [t("m.avgWin"), s.avg_win_r?.toFixed(2) ?? "—"], [t("m.avgLoss"), s.avg_loss_r?.toFixed(2) ?? "—"],
+                [t("m.winStreak"), s.longest_winning_streak ?? "—"], [t("m.streak"), s.longest_losing_streak],
+                ["TP1", s.tp1_hits ?? "—"], ["TP2", s.tp2_hits ?? "—"], ["TP3", s.tp3_hits ?? "—"], ["SL", s.sl_hits ?? "—"],
+                [t("m.avgHold"), `${s.avg_hold_minutes} ${t("m.minutes")}`], [t("m.wlb"), `${s.wins} / ${s.losses} / ${s.breakeven}`],
+              ] as [string, string | number][]).map(([label, value]) => (
+                <div key={label} className="rounded-xl border border-line p-3"><dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-semibold text-white">{value}</dd></div>
+              ))}
+            </dl>
+            {metrics.split && stream === metrics.headline && (
+              <div className="mt-5">
+                <h3 className="text-sm font-semibold text-white">{t("m.stability")}</h3>
+                <p className="mt-1 text-xs text-muted">{t("m.stabilityNote")}</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  {([[t("m.first70"), metrics.split.first_70], [t("m.last30"), metrics.split.last_30]] as const).map(([label, part]) => (
+                    <div key={label} className="rounded-xl border border-line p-3 text-sm">
+                      <p className="text-xs text-muted">{label}</p>
+                      <p className="mt-1 text-white">{part.trades} · {part.win_rate}% · PF {part.trades ? pf(part.profit_factor) : "—"} · <span className={part.total_r >= 0 ? "text-emerald-300" : "text-rose-300"}>{part.total_r.toFixed(2)} R</span></p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </Panel>
           <Panel title={t("m.equity")}>
             {(metrics.equity[stream] ?? []).length >= 2 ? <EquityChart points={metrics.equity[stream]} label={t("m.equity")} /> : <Empty text={s.trades === 0 ? t("m.noTradesStream") : t("m.noResults")} />}
           </Panel>
@@ -121,9 +149,9 @@ export default async function BacktestReport({ params, searchParams }: { params:
               ))}
             </Table>
           </Panel>
-          <Panel title={`${t("m.bySession")} · ${t("m.byDirection")} · ${t("m.byMonth")}`} note={`${t("m.breakdownNote")} (${metrics.headline})`}>
-            <div className="grid gap-6 lg:grid-cols-3">
-              {([["bySession", metrics.by_session], ["byDirection", metrics.by_direction], ["byMonth", metrics.by_month]] as const).map(([key, group]) => (
+          <Panel title={`${t("m.bySession")} · ${t("m.byDirection")} · ${t("m.byMonth")} · ${t("m.byYear")}`} note={`${t("m.breakdownNote")} (${metrics.headline})`}>
+            <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
+              {([["bySession", metrics.by_session], ["byDirection", metrics.by_direction], ["byMonth", metrics.by_month], ["byYear", metrics.by_year ?? {}]] as const).map(([key, group]) => (
                 <div key={key}>
                   <h3 className="mb-2 text-sm font-semibold text-white">{t(`m.${key}`)}</h3>
                   {Object.keys(group).length === 0 ? <Empty text={t("m.noResults")} /> : (
@@ -163,6 +191,7 @@ export default async function BacktestReport({ params, searchParams }: { params:
               <li>{t("m.costs")}: {metrics.costs.spread === null ? `${t("m.spreadFromData")} (≥ ${metrics.costs.minSpread})` : `spread ${metrics.costs.spread}`} · slippage {metrics.costs.slippage}</li>
               {metrics.trade && <li>{t("m.trade")}: TP1 {String(metrics.trade.tp1_r)}R · TP2/TP3 {metrics.trade.tp_mode === "fixed" ? `${metrics.trade.tp2_r}R / ${metrics.trade.tp3_r ?? "—"}R` : t("m.tpLiquidity")} · {String(metrics.trade.tp1_close_pct)}% / {String(metrics.trade.tp2_close_pct)}% · {t("m.beRule")}: {t(`m.be${String(metrics.trade.breakeven).charAt(0).toUpperCase()}${String(metrics.trade.breakeven).slice(1)}`)}{Number(metrics.trade.breakeven_lock_r) ? ` +${metrics.trade.breakeven_lock_r}R` : ""}</li>}
               <li>{t("m.consensus")}: {t(`m.cons_${metrics.consensus.mode}`)} · {metrics.consensus.min_agree}</li>
+              {metrics.strategy_versions && Object.keys(metrics.strategy_versions).length > 0 && <li>{t("m.versions")}: {Object.entries(metrics.strategy_versions).map(([key, v]) => `${key} v${v}`).join(" · ")}</li>}
               <li>min R:R {String(metrics.risk.min_rr)} · SL {String(metrics.risk.sl_atr_min)}–{String(metrics.risk.sl_atr_max)} ATR · {String(metrics.risk.max_signals_per_day)}/day</li>
               {metrics.notes.map((note) => <li key={note}>{note}</li>)}
             </ul>

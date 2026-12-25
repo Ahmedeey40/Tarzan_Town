@@ -50,13 +50,13 @@ async function tick() {
   }
   try {
     await heartbeat(db, "backtester", "ok", { version: ENGINE_VERSION });
-    const params = await strategyParams(db);
+    const strategies = await strategyParams(db);
     let worked = 0;
     while (Date.now() - started < WALL_MS - 8000) {
       const job = await nextJob(db);
       if (!job) break;
       try {
-        const more = await workOn(db, job, { deadline: started + WALL_MS, cpuMs: CPU_MS }, { settings: engine, params });
+        const more = await workOn(db, job, { deadline: started + WALL_MS, cpuMs: CPU_MS }, { settings: engine, params: strategies.params, versions: strategies.versions });
         worked++;
         if (more) break; // the budget is used; continue next minute
       } catch (error) {

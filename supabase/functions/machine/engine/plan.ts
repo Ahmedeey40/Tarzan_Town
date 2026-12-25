@@ -6,7 +6,9 @@ const WARM_BARS = { entry: 600, setup: 300, context: 200 };
 const DAY = 86_400_000;
 
 export function warmupMs(tf: TF, role: keyof typeof WARM_BARS) {
-  return Math.ceil(WARM_BARS[role] * TF_MS[tf] * 1.5 / DAY + 2) * DAY;
+  const days = Math.ceil(WARM_BARS[role] * TF_MS[tf] * 1.5 / DAY + 2);
+  // The context timeframe also gives the previous week and month levels: always load more than two months.
+  return Math.max(days, role === "context" ? 70 : 0) * DAY;
 }
 
 /** Days of entry candles per segment: about 2,000 candles, small enough for one short function run. */

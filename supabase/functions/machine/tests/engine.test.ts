@@ -8,6 +8,9 @@ import { summarize } from "../engine/metrics.ts";
 import { DayTracker } from "../engine/context.ts";
 import { SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
 import { exitPlan, shapeSetup } from "../engine/trade.ts";
+import { periodLevels } from "../engine/context.ts";
+import { outsideBar } from "../engine/structure.ts";
+import { aggregate } from "../engine/aggregate.ts";
 import { loadCsv, prefix, SETTINGS, frames, slice } from "./helpers.ts";
 
 const DATA = Deno.env.get("XAU_CSV") ?? "/home/claude/enginework/xau_2017_m5.csv";
@@ -187,6 +190,28 @@ Deno.test("trade settings: fixed targets, partial exits and break-even after TP2
   const r = step(p, bar(3, 101, 101.1, 100.1, 100.5), 300_000, costs, 9);
   assert(r && r !== "drop");
   assertAlmostEquals(r.r, 0.5 * 1 + 0.3 * 2 + 0.2 * 0.2, 1e-3);
+});
+
+Deno.test("previous week and month levels come from closed candles only", () => {
+  const d1 = aggregate(m5, "D1");
+  const lv = periodLevels(d1);
+  // On the first daily candle of a new week, the previous week's high is the max of that week's days.
+  const i = d1.t.findIndex((t) => new Date(t).toISOString().startsWith("2017-03-06"));
+  let high = -Infinity;
+  for (let k = 0; k < i; k++) if (d1.t[k] >= Date.parse("2017-02-26T22:00:00Z")) high = Math.max(high, d1.h[k]);
+  assertAlmostEquals(lv.pwh[i], high, 1e-9);
+  const j = d1.t.findIndex((t) => new Date(t).toISOString().startsWith("2017-04-03"));
+  let mh = -Infinity;
+  for (let k = 0; k < j; k++) if (d1.t[k] >= Date.parse("2017-02-28T22:00:00Z")) mh = Math.max(mh, d1.h[k]);
+  assertAlmostEquals(lv.pmh[j], mh, 1e-9);
+});
+
+Deno.test("outside bar and commission", () => {
+  const c = { ...m5, t: [0, 1], o: [10, 9.5], h: [11, 12], l: [9, 8.5], c: [10.5, 11.8], v: [0, 0], sp: [0, 0] };
+  assertEquals(outsideBar(c, 1), 1);
+  const p = position({ status: "pending", type: "market", entry: 100, sl0: 99, sl: 99, trigger: 100 });
+  step(p, bar(1, 100, 100.2, 99.9, 100.1), 300_000, { ...costs, spread: 0, commission: 0.07 }, 9);
+  assertAlmostEquals(p.realized, -0.07, 1e-9); // risk is 1 USD, so 0.07 R
 });
 
 Deno.test("metrics add up", () => {

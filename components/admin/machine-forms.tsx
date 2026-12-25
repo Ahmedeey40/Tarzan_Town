@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { OctagonX, Plus, Trash2 } from "lucide-react";
 import {
-  connectNowPayments, connectTelegramBot, createBacktestJob, emergencyStop, moveBacktestJob, reviewPayment, saveMachineSetting,
+  connectNowPayments, connectTelegramBot, createBacktestJob, deleteBacktestJob, emergencyStop, moveBacktestJob, reviewPayment, saveMachineSetting,
   saveStrategyVersion, sendTelegramTest, setStrategyEnabled, subscriptionAction, type Result,
 } from "@/app/admin/machine/actions";
 import { TIMEFRAMES } from "@/lib/machine/settings";
@@ -169,7 +169,7 @@ export function StrategyControls({ id, enabled, params, labels }: { id: string; 
 // ---- backtests --------------------------------------------------------------------------
 export function JobForm({ strategies, sources, labels }: { strategies: { key: string; name: string }[]; sources: { id: string; name: string }[]; labels: L }) {
   const today = new Date().toISOString().slice(0, 10);
-  const [job, setJob] = useState({ name: "", strategy_keys: [] as string[], timeframes: ["H1"] as string[], date_from: `${new Date().getUTCFullYear() - 1}-01-01`, date_to: today, data_source_id: "" });
+  const [job, setJob] = useState({ name: "", strategy_keys: [] as string[], timeframes: ["M5"] as string[], date_from: "2025-11-01", date_to: "2026-10-30", data_source_id: "", params: { spread: "", slippage: "0.03", breakeven: true } as { spread: string; slippage: string; breakeven: boolean } });
   const { pending, state, run } = useAction();
   const toggle = (name: "strategy_keys" | "timeframes", value: string) =>
     setJob((current) => ({ ...current, [name]: current[name].includes(value) ? current[name].filter((item) => item !== value) : [...current[name], value] }));
@@ -204,6 +204,14 @@ export function JobForm({ strategies, sources, labels }: { strategies: { key: st
           </select>
         </label>
       </div>
+      <details className="rounded-xl border border-line p-3">
+        <summary className="cursor-pointer text-sm text-slate-300">{labels.costs}</summary>
+        <div className="mt-3 grid gap-4 sm:grid-cols-3">
+          <label className="block"><span className="label">{labels.spread}</span><input inputMode="decimal" value={job.params.spread} onChange={(event) => setJob({ ...job, params: { ...job.params, spread: event.target.value } })} className="input" /></label>
+          <label className="block"><span className="label">{labels.slippage}</span><input inputMode="decimal" value={job.params.slippage} onChange={(event) => setJob({ ...job, params: { ...job.params, slippage: event.target.value } })} className="input" /></label>
+          <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-300"><input type="checkbox" checked={job.params.breakeven} onChange={(event) => setJob({ ...job, params: { ...job.params, breakeven: event.target.checked } })} /> {labels.breakeven}</label>
+        </div>
+      </details>
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={pending} className="btn-primary btn-sm">{labels.create}</button>
         <Status state={state} />
@@ -219,6 +227,7 @@ export function JobButtons({ id, status, labels }: { id: string; status: string;
       {["queued", "running"].includes(status) && <button disabled={pending} onClick={() => run(() => moveBacktestJob(id, "pause"))} className="btn-ghost btn-sm">{labels.pause}</button>}
       {status === "paused" && <button disabled={pending} onClick={() => run(() => moveBacktestJob(id, "resume"))} className="btn-ghost btn-sm">{labels.resume}</button>}
       {["queued", "running", "paused"].includes(status) && <button disabled={pending} onClick={() => run(() => moveBacktestJob(id, "cancel"))} className="btn-danger btn-sm">{labels.cancel}</button>}
+      {["done", "failed", "cancelled"].includes(status) && <button disabled={pending} onClick={() => { if (window.confirm(labels.deleteConfirm)) run(() => deleteBacktestJob(id)); }} className="btn-ghost btn-sm">{labels.delete}</button>}
       {state && !state.ok && <Status state={state} />}
     </div>
   );

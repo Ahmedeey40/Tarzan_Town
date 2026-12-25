@@ -1,0 +1,163 @@
+// Replay entry candles one by one. At each close the strategies see only closed candles of every timeframe;
+// trades are filled and managed on later candles only. A run can be split into time segments: open trades and
+// counters live in the state and continue in the next segment.
+import { analyse, closedIndex } from "./analysis.ts";
+import { agreement } from "./consensus.ts";
+import { DayTracker, minutesToWeeklyClose, newsBlocked, nyTime, type Ctx } from "./context.ts";
+import { closeNow, step, type Closed, type Costs, type Position } from "./sim.ts";
+import { STRATEGIES } from "./strategies/index.ts";
+import { tradingDay } from "./time.ts";
+import type { Candles, EngineSettings, NewsEvent, Params } from "./types.ts";
+import { validate } from "./validate.ts";
+
+export interface RunState {
+  open: Position[];
+  daily: Record<string, { day: string; n: number }>;
+  counts: Record<string, number>;
+  lastT: number;
+  seq: number;
+}
+
+export const newState = (): RunState => ({ open: [], daily: {}, counts: {}, lastT: 0, seq: 0 });
+
+export interface RunInput {
+  entry: Candles;
+  setup: Candles;
+  context: Candles;
+  /** Decide on entry candles that open in [from, to). Earlier candles only warm up the indicators. */
+  from: number;
+  to: number;
+  strategies: string[];
+  params: Record<string, Params>;
+  settings: EngineSettings;
+  news: NewsEvent[];
+  costs: Costs;
+  maxHoldHours: number;
+  /** Close everything still open when the segment ends (last segment of a job). */
+  final: boolean;
+  state: RunState;
+}
+
+export function runSegment(input: RunInput): { trades: Closed[]; state: RunState } {
+  const { entry, settings, state } = input;
+  const E = analyse(entry, settings.risk.atr_period);
+  const S = analyse(input.setup, settings.risk.atr_period);
+  const C = analyse(input.context, settings.risk.atr_period);
+  const mapS = closedIndex(entry, input.setup);
+  const mapC = closedIndex(entry, input.context);
+  const tracker = new DayTracker(settings);
+  const selected = STRATEGIES.filter((s) => input.strategies.includes(s.key));
+  const primaries = selected.filter((s) => s.primary && s.setup);
+  const withConsensus = selected.filter((s) => s.key !== "news").length >= 2;
+  const params: Record<string, Params> = {};
+  for (const s of selected) params[s.key] = { ...s.defaults, ...(input.params[s.key] ?? {}) };
+  const ctx: Ctx = {
+    i: 0, now: 0, E, S, C, s: -1, cx: -1, sessions: [], nyMinute: 0, nyWeekday: 0, params, settings,
+    day: tracker.state,
+  };
+  const trades: Closed[] = [];
+  const ms = entry.ms;
+  const maxHold = input.maxHoldHours * 3_600_000;
+  const count = (key: string) => (state.counts[key] = (state.counts[key] ?? 0) + 1);
+  let lastBar = -1;
+
+  for (let i = 0; i < entry.t.length; i++) {
+    const t = entry.t[i];
+    const sessions = tracker.update(i, t, entry.h[i], entry.l[i]);
+    if (t < input.from || t <= state.lastT) continue;
+    if (t >= input.to) break;
+    lastBar = i;
+    const bar = { t, o: entry.o[i], h: entry.h[i], l: entry.l[i], c: entry.c[i], sp: entry.sp[i] };
+    const now = t + ms;
+    const ny = nyTime(now);
+    const toClose = minutesToWeeklyClose(settings, ny.weekday, ny.minute);
+
+    // 1. Existing orders and trades move through this candle.
+    const still: Position[] = [];
+    for (const p of state.open) {
+      if (p.lastT >= t) {
+        still.push(p);
+        continue;
+      }
+      const lateLimit = settings.risk.late_entry_atr * (Number.isFinite(E.atr[i]) ? E.atr[i] : Infinity);
+      const result = step(p, bar, ms, input.costs, lateLimit);
+      if (result === "drop") {
+        count(`${p.stream}:not_filled`);
+        continue;
+      }
+      if (result) {
+        trades.push(result);
+        continue;
+      }
+      if (p.status === "open" && (toClose <= 15 || (p.filledAt !== null && now - p.filledAt >= maxHold))) {
+        trades.push(closeNow(p, bar, ms, input.costs, "time", toClose <= 15 ? "closed before the weekend" : "time limit"));
+        continue;
+      }
+      if (p.status === "pending" && toClose <= 15) {
+        count(`${p.stream}:not_filled`);
+        continue;
+      }
+      still.push(p);
+    }
+    state.open = still;
+    state.lastT = t;
+
+    // 2. Decide at the close of this candle.
+    ctx.i = i;
+    ctx.now = now;
+    ctx.s = mapS[i];
+    ctx.cx = mapC[i];
+    ctx.sessions = sessions;
+    ctx.nyMinute = ny.minute;
+    ctx.nyWeekday = ny.weekday;
+    if (i < 60 || ctx.s < 20 || ctx.cx < 10) continue; // not enough history yet
+    const blocked = newsBlocked(settings, input.news, now) !== null;
+    const day = tradingDay(now);
+    const daily = (stream: string) => (state.daily[stream]?.day === day ? state.daily[stream].n : 0);
+    const busy = (stream: string) => state.open.some((p) => p.stream === stream);
+    const open = (stream: string, setup: NonNullable<ReturnType<NonNullable<typeof primaries[number]["setup"]>>>, agree: string[]) => {
+      state.seq++;
+      state.open.push({
+        id: `${stream}-${state.seq}`, stream, strategies: agree, dir: setup.dir, type: setup.type, entry: setup.entry, sl0: setup.sl, sl: setup.sl,
+        tp1: setup.tp1, tp2: setup.tp2, tp3: setup.tp3, trigger: setup.trigger, status: "pending", createdAt: now,
+        expiresAt: setup.type === "market" ? now + ms : now + setup.expiryBars * ms,
+        filledAt: null, fill: setup.entry, left: 1, hits: 0, realized: 0, lastT: t, session: sessions.join("+") || "off",
+        reasons: setup.reasons, timeframe: entry.tf,
+      });
+      state.daily[stream] = { day, n: daily(stream) + 1 };
+      count(`${stream}:signals`);
+    };
+    let consensusDone = false;
+    for (const strategy of primaries) {
+      const setup = strategy.setup!(ctx, params[strategy.key]);
+      if (!setup) continue;
+      count(`${strategy.key}:setups`);
+      const solo = validate(setup, ctx, { news: blocked, dailyCount: daily(strategy.key), busy: busy(strategy.key) });
+      if (solo) count(`${strategy.key}:${solo}`);
+      else open(strategy.key, setup, [strategy.key]);
+      if (withConsensus && !consensusDone) {
+        const agree = agreement(setup, ctx, selected, params);
+        if (!agree.ok) {
+          count("consensus:no_agreement");
+          continue;
+        }
+        const reason = validate(setup, ctx, { news: blocked, dailyCount: daily("consensus"), busy: busy("consensus") });
+        if (reason) count(`consensus:${reason}`);
+        else {
+          open("consensus", { ...setup, reasons: [...setup.reasons, `agreed: ${agree.agree.join(", ")}`] }, agree.agree);
+          consensusDone = true;
+        }
+      }
+    }
+  }
+
+  if (input.final && lastBar >= 0) {
+    const bar = { t: entry.t[lastBar], o: entry.o[lastBar], h: entry.h[lastBar], l: entry.l[lastBar], c: entry.c[lastBar], sp: entry.sp[lastBar] };
+    for (const p of state.open) {
+      if (p.status === "open") trades.push(closeNow(p, bar, ms, input.costs, "open", "still open when the test period ended"));
+      else count(`${p.stream}:not_filled`);
+    }
+    state.open = [];
+  }
+  return { trades, state };
+}

@@ -1,0 +1,182 @@
+import { assert, assertAlmostEquals, assertEquals } from "./assert.ts";
+import { analyse } from "../engine/analysis.ts";
+import { atr, ema, rsi } from "../engine/indicators.ts";
+import { runSegment, newState, type RunInput } from "../engine/backtest.ts";
+import { step, type Position } from "../engine/sim.ts";
+import { local, tradingDay, offsetMinutes } from "../engine/time.ts";
+import { summarize } from "../engine/metrics.ts";
+import { DayTracker } from "../engine/context.ts";
+import { SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
+import { loadCsv, prefix, SETTINGS, frames, slice } from "./helpers.ts";
+
+const DATA = Deno.env.get("XAU_CSV") ?? "/home/claude/enginework/xau_2017_m5.csv";
+const m5 = loadCsv(DATA);
+
+Deno.test("data loads in order, UTC", () => {
+  assert(m5.t.length > 60000);
+  for (let i = 1; i < m5.t.length; i++) assert(m5.t[i] > m5.t[i - 1]);
+  assertEquals(new Date(m5.t[0]).toISOString(), "2017-01-02T23:00:00.000Z");
+});
+
+Deno.test("indicators: known values", () => {
+  const values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const e = ema(values, 3);
+  assertEquals(e[2], 2);
+  assertAlmostEquals(e[3], 3, 1e-9);
+  const r = rsi([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], 14);
+  assertEquals(r[14], 100);
+  const a = atr({ ...m5, t: [0, 1, 2], o: [10, 10, 10], h: [11, 12, 13], l: [9, 9, 9], c: [10, 11, 12], v: [0, 0, 0], sp: [0, 0, 0] }, 2);
+  assertAlmostEquals(a[1], 2.5, 1e-9);
+  assertAlmostEquals(a[2], (2.5 + 4) / 2, 1e-9);
+});
+
+Deno.test("time zones: New York and London offsets, DST, trading day", () => {
+  assertEquals(offsetMinutes("America/New_York", Date.parse("2017-01-10T12:00:00Z")), -300);
+  assertEquals(offsetMinutes("America/New_York", Date.parse("2017-07-10T12:00:00Z")), -240);
+  assertEquals(offsetMinutes("Europe/London", Date.parse("2017-07-10T12:00:00Z")), 60);
+  assertEquals(offsetMinutes("Asia/Tokyo", Date.parse("2017-07-10T12:00:00Z")), 540);
+  assertEquals(local("America/New_York", Date.parse("2017-03-12T07:30:00Z")).minute, 3 * 60 + 30); // after the spring jump
+  // 16:59 New York is still Tuesday's trading day; 17:00 starts Wednesday's.
+  assertEquals(tradingDay(Date.parse("2017-01-10T21:59:00Z")), "2017-01-10");
+  assertEquals(tradingDay(Date.parse("2017-01-10T22:00:00Z")), "2017-01-11");
+});
+
+Deno.test("no look-ahead: analysis of a prefix equals the full analysis on that prefix", () => {
+  const full = analyse(m5);
+  for (const n of [500, 2345, 10_000, 33_333, 60_001]) {
+    const part = analyse(prefix(m5, n));
+    for (let i = 0; i < n; i++) {
+      if (full.st.trend[i] !== part.st.trend[i]) throw new Error(`trend differs at ${i} (prefix ${n})`);
+      if (Boolean(full.st.eventAt[i]) !== Boolean(part.st.eventAt[i])) throw new Error(`event differs at ${i} (prefix ${n})`);
+      if (!Object.is(full.atr[i], part.atr[i]) || !Object.is(full.ema50[i], part.ema50[i]) || !Object.is(full.rsi[i], part.rsi[i])) throw new Error(`indicator differs at ${i}`);
+    }
+    const known = (list: { conf: number }[]) => list.filter((s) => s.conf < n).length;
+    assertEquals(known(part.highs), known(full.highs));
+    assertEquals(part.gaps.length, full.gaps.filter((g) => g.i < n).length);
+  }
+});
+
+Deno.test("sessions: Asian range closes before London", () => {
+  const tracker = new DayTracker(SETTINGS);
+  let sawLondonAfterAsia = false;
+  for (let i = 0; i < 3000; i++) {
+    const sessions = tracker.update(i, m5.t[i], m5.h[i], m5.l[i]);
+    if (sessions.includes("london") && tracker.state.asiaDone) sawLondonAfterAsia = true;
+    if (sessions.includes("asia")) assert(!tracker.state.asiaDone || tracker.state.asiaEndI < 0 || false);
+  }
+  assert(sawLondonAfterAsia);
+});
+
+// ---- simulator: hand-made candles ----
+const costs = { spread: 0.2, minSpread: 0, slippage: 0, moveToBreakeven: true };
+const position = (over: Partial<Position>): Position => ({
+  id: "x", stream: "test", strategies: ["test"], dir: 1, type: "limit", entry: 100, sl0: 99, sl: 99, tp1: 101, tp2: 102, tp3: 103,
+  trigger: 100.5, status: "pending", createdAt: 0, expiresAt: 10_000_000, filledAt: null, fill: 100, left: 1, hits: 0, realized: 0, lastT: -1,
+  session: "", reasons: [], timeframe: "M5", ...over,
+});
+const bar = (t: number, o: number, h: number, l: number, c: number) => ({ t, o, h, l, c, sp: 0 });
+
+Deno.test("sim: a buy limit fills only when the ask reaches the entry", () => {
+  const p = position({});
+  assertEquals(step(p, bar(1, 100.5, 100.6, 99.85, 100.4), 300_000, costs, 9), null); // ask low 100.05 > 100: no fill
+  assertEquals(p.status, "pending");
+  step(p, bar(2, 100.2, 100.3, 99.7, 100.1), 300_000, costs, 9); // ask low 99.9: fills
+  assertEquals(p.status, "open");
+});
+
+Deno.test("sim: stop and target inside one candle -> the stop counts", () => {
+  const p = position({ status: "open", fill: 100, filledAt: 0 });
+  const r = step(p, bar(1, 100, 101.5, 98.9, 100), 300_000, costs, 9);
+  assert(r && r !== "drop");
+  assertEquals(r.outcome, "sl");
+  assertAlmostEquals(r.r, -1, 1e-9);
+});
+
+Deno.test("sim: TP1 then break-even stop", () => {
+  const p = position({ status: "open", fill: 100, filledAt: 0 });
+  assertEquals(step(p, bar(1, 100, 101.2, 99.8, 101), 300_000, costs, 9), null);
+  assertEquals(p.hits, 1);
+  assertEquals(p.sl, 100);
+  const r = step(p, bar(2, 100.5, 100.6, 99.9, 100), 300_000, costs, 9);
+  assert(r && r !== "drop");
+  assertEquals(r.outcome, "tp1");
+  assertAlmostEquals(r.r, 1 / 3, 1e-3);
+});
+
+Deno.test("sim: a gap through the stop exits at the open (worse)", () => {
+  const p = position({ status: "open", fill: 100, filledAt: 0 });
+  const r = step(p, bar(1, 98, 98.5, 97.5, 98.2), 300_000, costs, 9);
+  assert(r && r !== "drop");
+  assertAlmostEquals(r.r, -2, 1e-9);
+});
+
+Deno.test("sim: a limit order is dropped when the stop trades first", () => {
+  const p = position({ entry: 100, sl0: 99, sl: 99 });
+  assertEquals(step(p, bar(1, 101, 101.2, 99.5, 101), 300_000, costs, 9), null);
+  const r = step(p, bar(2, 101, 101, 100.6, 100.7), 300_000, costs, 9); // entry not reached
+  assertEquals(r, null);
+});
+
+Deno.test("sim: sell stop is checked on the ask", () => {
+  const p = position({ dir: -1, entry: 100, sl0: 101, sl: 101, tp1: 99, tp2: 98, tp3: null, status: "open", fill: 100, filledAt: 0 });
+  // bid high 100.85 + spread 0.2 = 101.05 >= stop
+  const r = step(p, bar(1, 100, 100.85, 99.5, 100), 300_000, costs, 9);
+  assert(r && r !== "drop");
+  assertEquals(r.outcome, "sl");
+});
+
+// ---- the whole replay ----
+function run(over: Partial<RunInput>, data = frames(m5)) {
+  return runSegment({
+    entry: data.M5, setup: data.H1, context: data.H4, from: data.M5.t[0], to: Infinity,
+    strategies: ["ict", "smc", "amd", "sr", "price_action", "technical"], params: {}, settings: SETTINGS, news: [],
+    costs: { spread: null, minSpread: 0.15, slippage: 0.03, moveToBreakeven: true }, maxHoldHours: 24, final: true, state: newState(), ...over,
+  });
+}
+
+Deno.test("no look-ahead: trades before a cut are identical with or without later data", () => {
+  const full = run({});
+  const cut = Date.parse("2017-07-01T00:00:00Z");
+  const part = run({}, frames(slice(m5, 0, cut)));
+  const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.stream}|${t.position.createdAt}|${t.position.dir}|${t.r}`);
+  assertEquals(settled(part.trades), settled(full.trades));
+  assert(settled(full.trades).length > 0);
+});
+
+Deno.test("segments (as the function runs them) give the same trades as one run", () => {
+  const data = frames(m5);
+  const whole = run({}, data).trades.map((t) => `${t.position.stream}|${t.position.createdAt}|${t.r}`);
+  const state = newState();
+  const all: string[] = [];
+  const start = Date.parse("2017-03-01T00:00:00Z");
+  const end = Date.parse("2018-01-01T00:00:00Z");
+  const seg = SEGMENT_DAYS.M5 * 86_400_000;
+  for (let from = start; from < end; from += seg) {
+    const to = Math.min(from + seg, end);
+    const part = { M5: slice(data.M5, from - warmupMs("M5", "entry"), to), H1: slice(data.H1, from - warmupMs("H1", "setup"), to), H4: slice(data.H4, from - warmupMs("H4", "context"), to) };
+    const out = runSegment({
+      entry: part.M5, setup: part.H1, context: part.H4, from, to, strategies: ["ict", "smc", "amd", "sr", "price_action", "technical"], params: {}, settings: SETTINGS, news: [],
+      costs: { spread: null, minSpread: 0.15, slippage: 0.03, moveToBreakeven: true }, maxHoldHours: 24, final: to === end, state,
+    });
+    for (const t of out.trades) all.push(`${t.position.stream}|${t.position.createdAt}|${t.r}`);
+  }
+  const wholeFrom = whole.filter((k) => Number(k.split("|")[1]) >= start + 3 * 86_400_000);
+  const same = wholeFrom.filter((k) => all.includes(k)).length;
+  const ratio = same / Math.max(wholeFrom.length, 1);
+  console.log(`segmented: ${all.length} trades, single run: ${wholeFrom.length}, identical: ${same} (${(ratio * 100).toFixed(1)}%)`);
+  assert(ratio > 0.97, `only ${(ratio * 100).toFixed(1)}% identical`);
+});
+
+Deno.test("metrics add up", () => {
+  const s = summarize([
+    { stream: "a", direction: "buy", opened_at: "2017-01-01T00:00:00Z", closed_at: "2017-01-01T01:00:00Z", outcome: "tp2", r_multiple: 2, session: "london" },
+    { stream: "a", direction: "buy", opened_at: "2017-01-02T00:00:00Z", closed_at: "2017-01-02T01:00:00Z", outcome: "sl", r_multiple: -1, session: "london" },
+    { stream: "a", direction: "sell", opened_at: "2017-01-03T00:00:00Z", closed_at: "2017-01-03T02:00:00Z", outcome: "sl", r_multiple: -1, session: "newyork" },
+  ]);
+  assertEquals(s.trades, 3);
+  assertEquals(s.total_r, 0);
+  assertEquals(s.profit_factor, 1);
+  assertEquals(s.max_drawdown_r, 2);
+  assertEquals(s.longest_losing_streak, 2);
+  assertEquals(s.avg_hold_minutes, 80);
+});

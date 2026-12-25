@@ -1,0 +1,124 @@
+// Backtest statistics in R (multiples of the risk of each trade).
+
+export interface TradeLike {
+  stream: string;
+  direction: "buy" | "sell";
+  opened_at: string;
+  closed_at: string | null;
+  outcome: string;
+  r_multiple: number;
+  session: string | null;
+}
+
+export interface Summary {
+  trades: number;
+  win_rate: number;
+  profit_factor: number | null;
+  total_r: number;
+  expectancy_r: number;
+  max_drawdown_r: number;
+  wins: number;
+  losses: number;
+  breakeven: number;
+  longest_losing_streak: number;
+  avg_hold_minutes: number;
+}
+
+const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
+
+export function summarize(trades: TradeLike[]): Summary {
+  let wins = 0;
+  let losses = 0;
+  let even = 0;
+  let gross = 0;
+  let pain = 0;
+  let equity = 0;
+  let peak = 0;
+  let drawdown = 0;
+  let streak = 0;
+  let worst = 0;
+  let hold = 0;
+  let held = 0;
+  for (const trade of trades) {
+    const r = trade.r_multiple;
+    if (r > 0.02) {
+      wins++;
+      gross += r;
+      streak = 0;
+    } else if (r < -0.02) {
+      losses++;
+      pain += -r;
+      streak++;
+      worst = Math.max(worst, streak);
+    } else even++;
+    equity += r;
+    peak = Math.max(peak, equity);
+    drawdown = Math.max(drawdown, peak - equity);
+    if (trade.closed_at) {
+      hold += (Date.parse(trade.closed_at) - Date.parse(trade.opened_at)) / 60_000;
+      held++;
+    }
+  }
+  const n = trades.length;
+  return {
+    trades: n,
+    win_rate: n ? round((wins / n) * 100, 1) : 0,
+    profit_factor: pain > 0 ? round(gross / pain) : gross > 0 ? null : 0,
+    total_r: round(equity),
+    expectancy_r: n ? round(equity / n, 3) : 0,
+    max_drawdown_r: round(drawdown),
+    wins, losses, breakeven: even,
+    longest_losing_streak: worst,
+    avg_hold_minutes: held ? Math.round(hold / held) : 0,
+  };
+}
+
+function groupBy(trades: TradeLike[], key: (trade: TradeLike) => string) {
+  const out: Record<string, Summary> = {};
+  const groups = new Map<string, TradeLike[]>();
+  for (const trade of trades) {
+    const k = key(trade);
+    groups.set(k, [...(groups.get(k) ?? []), trade]);
+  }
+  for (const [k, list] of groups) out[k] = summarize(list);
+  return out;
+}
+
+export function equityCurve(trades: TradeLike[], points = 200): { t: string; r: number }[] {
+  const out: { t: string; r: number }[] = [];
+  let equity = 0;
+  const every = Math.max(1, Math.ceil(trades.length / points));
+  trades.forEach((trade, index) => {
+    equity += trade.r_multiple;
+    if (index % every === 0 || index === trades.length - 1) out.push({ t: trade.closed_at ?? trade.opened_at, r: round(equity) });
+  });
+  return out;
+}
+
+/** Full report for a finished job: the headline stream first, then every stream on its own. */
+export function report(trades: TradeLike[], extra: Record<string, unknown>, expected: string[] = []) {
+  const sorted = [...trades].sort((a, b) => a.opened_at.localeCompare(b.opened_at));
+  const streams = groupBy(sorted, (t) => t.stream);
+  for (const key of expected) if (!streams[key]) streams[key] = summarize([]);
+  const headline = streams.consensus ? "consensus" : expected[0] ?? Object.keys(streams)[0] ?? "consensus";
+  // With several timeframes the first expected stream ("consensus · M5") leads.
+  const main = sorted.filter((t) => t.stream === headline);
+  const s = summarize(main);
+  return {
+    trades: s.trades,
+    win_rate: s.win_rate,
+    profit_factor: s.profit_factor,
+    total_r: s.total_r,
+    max_drawdown_r: s.max_drawdown_r,
+    expectancy_r: s.expectancy_r,
+    headline,
+    summary: s,
+    streams,
+    by_session: groupBy(main, (t) => t.session || "off"),
+    by_direction: groupBy(main, (t) => t.direction),
+    by_month: groupBy(main, (t) => t.opened_at.slice(0, 7)),
+    by_outcome: Object.fromEntries(Object.entries(groupBy(main, (t) => t.outcome)).map(([k, v]) => [k, v.trades])),
+    equity: Object.fromEntries(Object.keys(streams).map((k) => [k, equityCurve(sorted.filter((t) => t.stream === k))])),
+    ...extra,
+  };
+}

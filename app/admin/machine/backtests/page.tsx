@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { JobButtons, JobForm } from "@/components/admin/machine-forms";
 import { Empty, PageTitle, Panel, Pill, type Tone } from "@/components/admin/machine-ui";
 import { machineAdmin } from "@/lib/machine/admin-data";
@@ -27,7 +28,9 @@ export default async function MachineBacktests() {
       <Panel title={t("m.newJob")}>
         <JobForm strategies={(strategies ?? []) as { key: string; name: string }[]} sources={(sources ?? []) as { id: string; name: string }[]} labels={{
           name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"), source: t("m.dataSource"), create: t("m.jobCreate"),
+          costs: t("m.costsOptional"), spread: t("m.spreadField"), slippage: t("m.slippageField"), breakeven: t("m.breakevenField"),
         }} />
+        <p className="mt-3 text-xs text-muted">{t("m.dataRange")}</p>
       </Panel>
       <Panel title={t("m.jobs")}>
         {list.length === 0 ? <Empty text={t("m.noJobs")} /> : (
@@ -41,9 +44,20 @@ export default async function MachineBacktests() {
                     <p className="text-xs text-muted">{job.strategy_keys.join(", ")} · {job.timeframes.join(", ")} · {job.date_from} → {job.date_to} · {formatDate(job.created_at, locale)}</p>
                     {job.status === "running" && <div className="h-1.5 w-48 overflow-hidden rounded bg-white/10"><div className="h-full bg-amber-300" style={{ width: `${job.progress}%` }} /></div>}
                     {job.error && <p className="text-xs text-rose-300">{job.error}</p>}
-                    <p className="text-xs text-slate-400">{result ? Object.entries(result).slice(0, 6).map(([key, value]) => `${key}: ${value}`).join(" · ") : t("m.noResults")}</p>
+                    {result ? (
+                      <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                        <span className="text-white">{String(result.headline ?? "")}</span>
+                        <Pill tone="muted">{t("m.trades")}: {String(result.trades)}</Pill>
+                        <Pill tone="muted">{t("m.winRate")}: {String(result.win_rate)}%</Pill>
+                        <Pill tone={Number(result.profit_factor ?? 99) >= 1.2 ? "ok" : Number(result.profit_factor) >= 1 ? "warn" : "bad"}>PF {result.profit_factor === null ? "∞" : String(result.profit_factor)}</Pill>
+                        <Pill tone={Number(result.total_r) > 0 ? "ok" : Number(result.total_r) < 0 ? "bad" : "muted"}>{String(result.total_r)} R</Pill>
+                      </p>
+                    ) : <p className="text-xs text-slate-400">{t("m.noResults")}</p>}
                   </div>
-                  <JobButtons id={job.id} status={job.status} labels={{ pause: t("m.pause"), resume: t("m.resume"), cancel: t("m.cancel") }} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(result || ["running", "done", "failed"].includes(job.status)) && <Link href={`/admin/machine/backtests/${job.id}`} className="btn-primary btn-sm">{t("m.viewReport")}</Link>}
+                    <JobButtons id={job.id} status={job.status} labels={{ pause: t("m.pause"), resume: t("m.resume"), cancel: t("m.cancel"), delete: t("m.deleteJob"), deleteConfirm: t("m.deleteConfirm") }} />
+                  </div>
                 </li>
               );
             })}

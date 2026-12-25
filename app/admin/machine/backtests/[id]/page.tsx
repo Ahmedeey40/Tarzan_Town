@@ -1,0 +1,200 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { EquityChart } from "@/components/admin/equity-chart";
+import { Empty, PageTitle, Panel, Pill, Stat, Table, Td, type Tone } from "@/components/admin/machine-ui";
+import { machineAdmin } from "@/lib/machine/admin-data";
+import { twoZones } from "@/lib/machine/time";
+import { getT } from "@/lib/locale";
+
+export const dynamic = "force-dynamic";
+
+type Summary = {
+  trades: number; win_rate: number; profit_factor: number | null; total_r: number; expectancy_r: number; max_drawdown_r: number;
+  wins: number; losses: number; breakeven: number; longest_losing_streak: number; avg_hold_minutes: number;
+};
+type Metrics = {
+  headline: string; summary: Summary; streams: Record<string, Summary>; by_session: Record<string, Summary>; by_direction: Record<string, Summary>;
+  by_month: Record<string, Summary>; by_outcome: Record<string, number>; equity: Record<string, { t: string; r: number }[]>;
+  counts: Record<string, number>; notes: string[]; period: { from: string; to: string }; timeframes: string[];
+  costs: { spread: number | null; minSpread: number; slippage: number; moveToBreakeven: boolean };
+  consensus: { mode: string; min_agree: number }; risk: Record<string, number | null>; data_source: string; engine_version: string;
+};
+type Trade = {
+  id: string; strategy: string; timeframe: string; direction: string; opened_at: string; closed_at: string | null; entry: number; sl: number;
+  tp1: number | null; tp2: number | null; tp3: number | null; outcome: string | null; r_multiple: number | null; session: string | null; explanation: string | null;
+};
+const UUID = /^[0-9a-f-]{36}$/i;
+const PAGE = 100;
+const rTone = (r: number): Tone => (r > 0 ? "ok" : r < 0 ? "bad" : "muted");
+const pf = (value: number | null) => (value === null ? "∞" : value.toFixed(2));
+
+export default async function BacktestReport({ params, searchParams }: { params: { id: string }; searchParams: { stream?: string; page?: string } }) {
+  const { locale, t } = getT();
+  const m = await machineAdmin();
+  if (!m) return null;
+  if (!UUID.test(params.id)) notFound();
+  const zones: [string, string] = [m.settings.sessions.display_tz, m.settings.sessions.second_tz];
+  const [{ data: job }, { data: result }] = await Promise.all([
+    m.db.from("backtest_jobs").select("*").eq("id", params.id).maybeSingle(),
+    m.db.from("backtest_results").select("metrics").eq("job_id", params.id).maybeSingle(),
+  ]);
+  if (!job) notFound();
+  const metrics = (result?.metrics ?? null) as Metrics | null;
+  const streamNames = metrics ? Object.keys(metrics.streams) : [];
+  const stream = searchParams.stream && streamNames.includes(searchParams.stream) ? searchParams.stream : metrics?.headline ?? "";
+  const page = Math.max(1, Math.min(10_000, Number(searchParams.page) || 1));
+  const [base, tf] = stream.split(" · ");
+  let query = m.db.from("backtest_trades").select("*", { count: "exact" }).eq("job_id", params.id);
+  if (base) query = query.eq("strategy", base);
+  if (tf) query = query.eq("timeframe", tf);
+  const { data: trades, count } = await query.order("opened_at", { ascending: false }).range((page - 1) * PAGE, page * PAGE - 1);
+  const s = metrics?.streams[stream];
+  const link = (next: { stream?: string; page?: number }) => {
+    const q = new URLSearchParams();
+    if (next.stream ?? stream) q.set("stream", next.stream ?? stream);
+    if (next.page && next.page > 1) q.set("page", String(next.page));
+    return `/admin/machine/backtests/${params.id}?${q.toString()}`;
+  };
+  const reason = (key: string) => {
+    const label = t(`m.rej_${key}`);
+    return label === `m.rej_${key}` ? key : label;
+  };
+  // counts look like "M5 sr:low_rr" or "sr:low_rr"
+  const filters = new Map<string, { setups: number; signals: number; other: [string, number][] }>();
+  for (const [key, value] of Object.entries(metrics?.counts ?? {})) {
+    const match = /^(?:(\w+) )?([a-z_]+):([a-z_]+)$/.exec(key);
+    if (!match) continue;
+    const name = match[1] && (metrics?.timeframes.length ?? 0) > 1 ? `${match[2]} · ${match[1]}` : match[2];
+    const row = filters.get(name) ?? { setups: 0, signals: 0, other: [] };
+    if (match[3] === "setups") row.setups += value;
+    else if (match[3] === "signals") row.signals += value;
+    else row.other.push([match[3], value]);
+    filters.set(name, row);
+  }
+  return (
+    <div className="space-y-6">
+      <PageTitle title={job.name} text={t("m.honest")} action={<Link href="/admin/machine/backtests" className="btn-ghost btn-sm">← {t("m.backToJobs")}</Link>} />
+      <Panel>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+          <Pill tone={job.status === "done" ? "ok" : job.status === "failed" ? "bad" : "info"}>{t(`m.st_${job.status}`)}</Pill>
+          <span>{t("m.period")}: {metrics?.period ? `${metrics.period.from} → ${metrics.period.to}` : `${job.date_from} → ${job.date_to}`}</span>
+          <span className="font-mono text-xs">{job.timeframes.join(", ")}</span>
+          <span className="text-xs text-muted">{job.strategy_keys.join(", ")}</span>
+        </div>
+        {job.error && <p className="mt-3 text-sm text-rose-300">{job.error}</p>}
+        {!metrics && <p className="notice-info mt-4">{t("m.notFinished")} {Math.round(Number(job.progress))}%</p>}
+        <p className="mt-3 text-xs text-muted">{t("m.dataRange")}</p>
+      </Panel>
+
+      {metrics && s && (
+        <>
+          <div>
+            <p className="mb-3 text-xs text-muted">{t("m.headline")}: <span className="font-semibold text-white">{stream}</span></p>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <Stat label={t("m.trades")} value={s.trades} />
+              <Stat label={t("m.winRate")} value={`${s.win_rate}%`} />
+              <Stat label={t("m.profitFactor")} value={s.trades === 0 ? "—" : pf(s.profit_factor)} tone={s.trades === 0 ? "muted" : s.profit_factor === null || s.profit_factor >= 1.2 ? "ok" : s.profit_factor >= 1 ? "warn" : "bad"} />
+              <Stat label={t("m.totalR")} value={s.total_r.toFixed(2)} tone={rTone(s.total_r)} />
+              <Stat label={t("m.expectancy")} value={s.expectancy_r.toFixed(3)} tone={rTone(s.expectancy_r)} />
+              <Stat label={t("m.maxDd")} value={s.max_drawdown_r.toFixed(2)} tone="warn" />
+            </div>
+          </div>
+          <Panel title={t("m.equity")}>
+            {(metrics.equity[stream] ?? []).length >= 2 ? <EquityChart points={metrics.equity[stream]} label={t("m.equity")} /> : <Empty text={s.trades === 0 ? t("m.noTradesStream") : t("m.noResults")} />}
+          </Panel>
+          <Panel title={t("m.streams")} note={t("m.streamsNote")}>
+            <Table head={[t("m.stream"), t("m.trades"), t("m.winRate"), t("m.profitFactor"), t("m.totalR"), t("m.expectancy"), t("m.maxDd"), t("m.streak"), ""]}>
+              {Object.entries(metrics.streams).map(([name, row]) => (
+                <tr key={name} className={name === stream ? "bg-white/[0.04]" : ""}>
+                  <Td className="font-semibold text-white">{name}</Td>
+                  <Td>{row.trades}</Td>
+                  <Td>{row.win_rate}%</Td>
+                  <Td>{pf(row.profit_factor)}</Td>
+                  <Td><Pill tone={rTone(row.total_r)}>{row.total_r.toFixed(2)}</Pill></Td>
+                  <Td>{row.expectancy_r.toFixed(3)}</Td>
+                  <Td>{row.max_drawdown_r.toFixed(2)}</Td>
+                  <Td>{row.longest_losing_streak}</Td>
+                  <Td>{name !== stream && row.trades > 0 && <Link href={link({ stream: name })} className="text-xs text-primary-300 hover:text-primary-400">{t("m.viewReport")}</Link>}</Td>
+                </tr>
+              ))}
+            </Table>
+          </Panel>
+          <Panel title={`${t("m.bySession")} · ${t("m.byDirection")} · ${t("m.byMonth")}`} note={`${t("m.breakdownNote")} (${metrics.headline})`}>
+            <div className="grid gap-6 lg:grid-cols-3">
+              {([["bySession", metrics.by_session], ["byDirection", metrics.by_direction], ["byMonth", metrics.by_month]] as const).map(([key, group]) => (
+                <div key={key}>
+                  <h3 className="mb-2 text-sm font-semibold text-white">{t(`m.${key}`)}</h3>
+                  {Object.keys(group).length === 0 ? <Empty text={t("m.noResults")} /> : (
+                    <ul className="divide-y divide-line text-sm">
+                      {Object.entries(group).sort(([a], [b]) => a.localeCompare(b)).map(([name, row]) => (
+                        <li key={name} className="flex items-center justify-between gap-2 py-2">
+                          <span className="text-slate-300">{name}</span>
+                          <span className="flex items-center gap-2 text-xs text-muted">{row.trades} · {row.win_rate}% <Pill tone={rTone(row.total_r)}>{row.total_r.toFixed(1)} R</Pill></span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Panel>
+          <Panel title={t("m.filters")} note={t("m.filtersNote")}>
+            {filters.size === 0 ? <Empty text={t("m.nothing")} /> : (
+              <ul className="space-y-3 text-sm">
+                {[...filters].map(([name, row]) => (
+                  <li key={name} className="rounded-xl border border-line p-3">
+                    <p className="font-semibold text-white">{name}</p>
+                    <p className="mt-1 text-xs text-muted">{row.setups ? `${row.setups} ${t("m.rej_setups")} · ` : ""}{row.signals} {t("m.rej_signals")}</p>
+                    {row.other.length > 0 && (
+                      <p className="mt-2 flex flex-wrap gap-1.5">
+                        {row.other.sort((a, b) => b[1] - a[1]).map(([key, value]) => <Pill key={key} tone="muted">{reason(key)}: {value}</Pill>)}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+          <Panel title={t("m.assumptions")}>
+            <ul className="list-disc space-y-1.5 ps-5 text-sm text-slate-300">
+              <li>{metrics.data_source} · engine {metrics.engine_version}</li>
+              <li>{t("m.costs")}: {metrics.costs.spread === null ? `${t("m.spreadFromData")} (≥ ${metrics.costs.minSpread})` : `spread ${metrics.costs.spread}`} · slippage {metrics.costs.slippage} · {t("m.breakevenField")}: {metrics.costs.moveToBreakeven ? t("m.on") : t("m.off")}</li>
+              <li>{t("m.consensus")}: {t(`m.cons_${metrics.consensus.mode}`)} · {metrics.consensus.min_agree}</li>
+              <li>min R:R {String(metrics.risk.min_rr)} · SL {String(metrics.risk.sl_atr_min)}–{String(metrics.risk.sl_atr_max)} ATR · {String(metrics.risk.max_signals_per_day)}/day</li>
+              {metrics.notes.map((note) => <li key={note}>{note}</li>)}
+            </ul>
+          </Panel>
+        </>
+      )}
+
+      <Panel title={`${t("m.tradeList")}${stream ? ` · ${stream}` : ""} (${count ?? 0})`}>
+        {(trades ?? []).length === 0 ? <Empty text={t("m.noResults")} /> : (
+          <>
+            <Table head={[t("m.time"), t("m.stream"), t("m.side"), "Entry", "SL", "TP1 / TP2 / TP3", t("m.result"), "R"]}>
+              {((trades ?? []) as Trade[]).map((trade) => (
+                <tr key={trade.id}>
+                  <Td className="whitespace-nowrap text-xs">{twoZones(trade.opened_at, zones, locale)}</Td>
+                  <Td><span className="block text-white">{trade.strategy}</span><span className="font-mono text-xs text-muted">{trade.timeframe} · {trade.session}</span></Td>
+                  <Td><Pill tone={trade.direction === "buy" ? "ok" : "bad"}>{trade.direction.toUpperCase()}</Pill></Td>
+                  <Td className="font-mono text-xs">{Number(trade.entry).toFixed(2)}</Td>
+                  <Td className="font-mono text-xs">{Number(trade.sl).toFixed(2)}</Td>
+                  <Td className="font-mono text-xs">{[trade.tp1, trade.tp2, trade.tp3].map((v) => (v === null ? "—" : Number(v).toFixed(2))).join(" / ")}</Td>
+                  <Td>
+                    <span className="text-xs">{trade.outcome === "time" ? t("m.out_time") : trade.outcome === "open" ? t("m.out_open") : (trade.outcome ?? "").toUpperCase()}</span>
+                    {trade.explanation && <span className="mt-1 block max-w-md text-xs leading-5 text-muted">{trade.explanation}</span>}
+                  </Td>
+                  <Td><Pill tone={rTone(Number(trade.r_multiple))}>{Number(trade.r_multiple).toFixed(2)}</Pill></Td>
+                </tr>
+              ))}
+            </Table>
+            <div className="mt-4 flex items-center justify-between text-sm">
+              {page > 1 ? <Link href={link({ page: page - 1 })} className="btn-ghost btn-sm">← {t("m.prev")}</Link> : <span />}
+              <span className="text-xs text-muted">{page} / {Math.max(1, Math.ceil((count ?? 0) / PAGE))}</span>
+              {page * PAGE < (count ?? 0) ? <Link href={link({ page: page + 1 })} className="btn-ghost btn-sm">{t("m.next")} →</Link> : <span />}
+            </div>
+          </>
+        )}
+      </Panel>
+    </div>
+  );
+}

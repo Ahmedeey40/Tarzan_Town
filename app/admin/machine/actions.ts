@@ -79,6 +79,11 @@ const jobSchema = z.object({
   date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   data_source_id: z.string().regex(UUID).or(z.literal("")).optional(),
+  params: z.object({
+    spread: z.preprocess((v) => (v === "" || v === null || v === undefined ? undefined : v), z.coerce.number().min(0).max(50).optional()),
+    slippage: z.preprocess((v) => (v === "" || v === null || v === undefined ? undefined : v), z.coerce.number().min(0).max(50).optional()),
+    breakeven: z.boolean().optional(),
+  }).optional(),
 }).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] });
 
 export async function createBacktestJob(input: unknown): Promise<Result> {
@@ -90,7 +95,7 @@ export async function createBacktestJob(input: unknown): Promise<Result> {
   const { data: known } = await admin.db.from("strategies").select("key");
   const keys = new Set((known ?? []).map((row) => row.key));
   if (parsed.data.strategy_keys.some((key) => !keys.has(key))) return fail(t("common.error"));
-  const { error } = await admin.db.from("backtest_jobs").insert({ ...parsed.data, data_source_id: parsed.data.data_source_id || null, created_by: admin.user.id });
+  const { error } = await admin.db.from("backtest_jobs").insert({ ...parsed.data, params: parsed.data.params ?? {}, data_source_id: parsed.data.data_source_id || null, created_by: admin.user.id });
   if (error) return fail(error.message.includes("10 backtest jobs") ? error.message : t("common.error"), error);
   return done("/admin/machine/backtests", t("common.saved"));
 }
@@ -109,6 +114,16 @@ export async function moveBacktestJob(id: string, action: string): Promise<Resul
   const { data, error } = await admin.db.from("backtest_jobs").update({ status: move.to }).eq("id", id).in("status", move.from).select("id");
   if (error) return fail(error.message.includes("10 backtest jobs") ? error.message : t("common.error"), error);
   if (!data?.length) return fail(t("common.error"));
+  return done("/admin/machine/backtests", t("common.saved"));
+}
+
+/** Delete a finished, failed or cancelled job (its trades and report go with it). */
+export async function deleteBacktestJob(id: string): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin || !UUID.test(id)) return fail(t("common.error"));
+  const { data, error } = await admin.db.from("backtest_jobs").delete().eq("id", id).in("status", ["done", "failed", "cancelled"]).select("id");
+  if (error || !data?.length) return fail(t("common.error"), error);
   return done("/admin/machine/backtests", t("common.saved"));
 }
 

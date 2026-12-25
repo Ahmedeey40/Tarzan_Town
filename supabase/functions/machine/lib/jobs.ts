@@ -1,0 +1,261 @@
+// Backtest jobs, run a little at a time: each call downloads missing history or replays the next segment,
+// keeps the state in backtest_jobs.state, and stops well inside the function's time limits.
+import { newState, runSegment, type RunState } from "../engine/backtest.ts";
+import { report, type TradeLike } from "../engine/metrics.ts";
+import { frameSet, MAX_HOLD_HOURS, SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
+import type { Closed } from "../engine/sim.ts";
+import { BUILT, STRATEGIES } from "../engine/strategies/index.ts";
+import { isTF, type EngineSettings, type NewsEvent, type Params, type TF } from "../engine/types.ts";
+import { chunksFor, DATA_END, DATA_START, fetchChunk, missingChunks, SOURCE, type Chunk } from "./algospecial.ts";
+import { candles, log, must, type DB } from "./db.ts";
+
+export const ENGINE_VERSION = "1.0.0";
+const SYMBOL = "XAUUSD";
+const DAY = 86_400_000;
+
+interface JobRow {
+  id: string;
+  name: string;
+  strategy_keys: string[];
+  timeframes: string[];
+  date_from: string;
+  date_to: string;
+  params: Record<string, unknown>;
+  status: string;
+  progress: number;
+  state: JobState;
+}
+
+interface JobState {
+  phase?: "data" | "run" | "report";
+  tfs?: TF[];
+  tfIndex?: number;
+  cursor?: number;
+  from?: number;
+  to?: number;
+  run?: RunState;
+  chunksTotal?: number;
+  chunksDone?: number;
+  settings?: EngineSettings;
+  params?: Record<string, Params>;
+  costs?: { spread: number | null; minSpread: number; slippage: number; moveToBreakeven: boolean };
+  notes?: string[];
+  trades?: number;
+  counts?: Record<string, number>;
+}
+
+const toTrade = (jobId: string, t: Closed) => ({
+  job_id: jobId,
+  strategy: t.position.stream,
+  agree: t.position.strategies,
+  timeframe: t.position.timeframe,
+  direction: t.position.dir === 1 ? "buy" : "sell",
+  opened_at: new Date(t.position.filledAt ?? t.position.createdAt).toISOString(),
+  closed_at: new Date(t.closedAt).toISOString(),
+  entry: Math.round(t.position.fill * 1000) / 1000,
+  sl: Math.round(t.position.sl0 * 1000) / 1000,
+  tp1: Math.round(t.position.tp1 * 1000) / 1000,
+  tp2: Math.round(t.position.tp2 * 1000) / 1000,
+  tp3: t.position.tp3 === null ? null : Math.round(t.position.tp3 * 1000) / 1000,
+  outcome: t.outcome,
+  r_multiple: t.r,
+  session: t.position.session,
+  explanation: [...t.position.reasons, t.note].join(" · ").slice(0, 2000),
+});
+
+async function save(db: DB, job: JobRow, patch: Partial<JobRow> & { error?: string | null; finished_at?: string; started_at?: string }) {
+  await must(db.from("backtest_jobs").update({ ...patch, heartbeat_at: new Date().toISOString() }).eq("id", job.id), "save job");
+}
+
+function start(job: JobRow, settings: EngineSettings, params: Record<string, Params>): JobState {
+  const tfs = job.timeframes.filter(isTF) as TF[];
+  const notes: string[] = [];
+  const skipped = job.strategy_keys.filter((key) => !BUILT.has(key));
+  if (skipped.length) notes.push(`Not built yet, skipped: ${skipped.join(", ")}.`);
+  const dropped = job.timeframes.filter((tf) => !isTF(tf));
+  if (dropped.length) notes.push(`Timeframes not supported for entries: ${dropped.join(", ")}.`);
+  const asked = Date.parse(`${job.date_from}T00:00:00Z`);
+  const from = Math.max(asked, DATA_START + 60 * DAY);
+  if (from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
+  const to = Math.min(Date.parse(`${job.date_to}T00:00:00Z`) + DAY, DATA_END);
+  if (to < Date.parse(`${job.date_to}T00:00:00Z`) + DAY) notes.push("The free history ends on 2026-10-30, so the test stops there.");
+  const p = job.params ?? {};
+  return {
+    phase: "data", tfs, tfIndex: 0, from, to, cursor: from, run: newState(), chunksDone: 0, trades: 0,
+    settings, params,
+    costs: {
+      spread: typeof p.spread === "number" ? p.spread : null,
+      minSpread: typeof p.min_spread === "number" ? p.min_spread : 0.1,
+      slippage: typeof p.slippage === "number" ? p.slippage : 0.03,
+      moveToBreakeven: p.breakeven !== false,
+    },
+    notes,
+  };
+}
+
+function neededChunks(state: JobState): Chunk[] {
+  const out: Chunk[] = [];
+  const seen = new Set<string>();
+  for (const tf of state.tfs ?? []) {
+    const set = frameSet(tf);
+    for (const [frame, role] of [[set.entry, "entry"], [set.setup, "setup"], [set.context, "context"]] as const) {
+      for (const chunk of chunksFor(frame, state.from! - warmupMs(frame, role), state.to!)) {
+        const key = `${chunk.tf}|${chunk.from}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(chunk);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Work on one job until the budget is used. Returns true if the job still has work. */
+export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cpuMs: number }, live: { settings: EngineSettings; params: Record<string, Params> }) {
+  let state = job.state ?? {};
+  if (!state.phase) {
+    state = start(job, live.settings, live.params);
+    if (!state.tfs!.length || !job.strategy_keys.some((key) => BUILT.has(key))) {
+      await save(db, job, { status: "failed", error: "Choose at least one built strategy and one timeframe (M1 to D1).", state });
+      return false;
+    }
+    await save(db, job, { status: "running", started_at: new Date().toISOString(), state, engine_version: ENGINE_VERSION } as Partial<JobRow>);
+    await log(db, "backtester", "info", `Started "${job.name}"`, { job: job.id });
+  } else if (job.status === "queued") {
+    await save(db, job, { status: "running" }); // resumed after a pause
+  }
+  let cpu = 0;
+
+  // 1. Download the history the job needs (each chunk once, shared by all jobs).
+  if (state.phase === "data") {
+    const all = neededChunks(state);
+    state.chunksTotal = all.length;
+    const missing = await missingChunks(db, SYMBOL, all);
+    state.chunksDone = all.length - missing.length;
+    for (const chunk of missing) {
+      if (Date.now() > budget.deadline - 3000) break;
+      await fetchChunk(db, SYMBOL, chunk);
+      state.chunksDone++;
+      await new Promise((resolve) => setTimeout(resolve, 1100)); // stay under 60 requests a minute
+    }
+    if (state.chunksDone >= state.chunksTotal) state.phase = "run";
+    await save(db, job, { state, progress: Math.min(20, Math.round((state.chunksDone / Math.max(state.chunksTotal, 1)) * 20)) });
+    if (state.phase === "data") return true;
+  }
+
+  // 2. Replay segment after segment.
+  const { data: newsRows } = await db.from("news_events").select("name, impact, scheduled_at").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString());
+  const news: NewsEvent[] = (newsRows ?? []).map((n: { name: string; impact: "low" | "medium" | "high"; scheduled_at: string }) => ({ name: n.name, impact: n.impact, at: Date.parse(n.scheduled_at) }));
+  while (state.phase === "run" && Date.now() < budget.deadline - 5000 && cpu < budget.cpuMs) {
+    const tf = state.tfs![state.tfIndex!];
+    const set = frameSet(tf);
+    const segFrom = state.cursor!;
+    const segTo = Math.min(segFrom + SEGMENT_DAYS[tf] * DAY, state.to!);
+    const [entry, setup, context] = await Promise.all([
+      candles(db, SYMBOL, set.entry, segFrom - warmupMs(set.entry, "entry"), segTo),
+      candles(db, SYMBOL, set.setup, segFrom - warmupMs(set.setup, "setup"), segTo),
+      candles(db, SYMBOL, set.context, segFrom - warmupMs(set.context, "context"), segTo),
+    ]);
+    const final = segTo >= state.to!;
+    const started = performance.now();
+    const out = runSegment({
+      entry, setup, context, from: segFrom, to: segTo, strategies: job.strategy_keys, params: state.params!, settings: state.settings!, news,
+      costs: state.costs!, maxHoldHours: MAX_HOLD_HOURS[tf], final, state: state.run!,
+    });
+    cpu += performance.now() - started;
+    if (out.trades.length) {
+      for (let k = 0; k < out.trades.length; k += 500) {
+        await must(db.from("backtest_trades").insert(out.trades.slice(k, k + 500).map((t) => toTrade(job.id, t))), "store trades");
+      }
+      state.trades = (state.trades ?? 0) + out.trades.length;
+    }
+    state.run = out.state;
+    state.cursor = segTo;
+    if (final) {
+      state.tfIndex = state.tfIndex! + 1;
+      if (state.tfIndex >= state.tfs!.length) state.phase = "report";
+      else {
+        state.cursor = state.from;
+        state.counts = { ...(state.counts ?? {}), ...prefixed(tf, state.run!.counts) };
+        state.run = newState();
+      }
+      if (state.phase === "report") state.counts = { ...(state.counts ?? {}), ...prefixed(tf, state.run!.counts) };
+    }
+    const span = state.to! - state.from!;
+    const done = state.tfIndex! + (state.phase === "report" ? 0 : (state.cursor! - state.from!) / Math.max(span, 1));
+    const progress = 20 + Math.min(79, Math.round((done / state.tfs!.length) * 79));
+    // Re-read the status: the admin may have paused or cancelled meanwhile.
+    const { data: now } = await db.from("backtest_jobs").select("status").eq("id", job.id).single();
+    await save(db, job, { state, progress });
+    if (now && now.status !== "running") return false;
+  }
+
+  // 3. Report.
+  if (state.phase === "report") {
+    const rows: TradeLike[] = [];
+    for (let k = 0; ; k += 1000) {
+      const page = await must(db.from("backtest_trades").select("strategy, timeframe, direction, opened_at, closed_at, outcome, r_multiple, session").eq("job_id", job.id).order("opened_at").range(k, k + 999), "load trades") as
+        { strategy: string; timeframe: string; direction: "buy" | "sell"; opened_at: string; closed_at: string | null; outcome: string; r_multiple: number; session: string | null }[];
+      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session });
+      if (page.length < 1000) break;
+    }
+    const metrics = report(rows, {
+      engine_version: ENGINE_VERSION,
+      data_source: "AlgoSpecial (XAUUSD M1–D1, UTC, broker bid)",
+      period: { from: new Date(state.from!).toISOString().slice(0, 10), to: new Date(state.to! - DAY).toISOString().slice(0, 10) },
+      timeframes: state.tfs,
+      costs: state.costs,
+      consensus: state.settings!.consensus,
+      risk: state.settings!.risk,
+      counts: state.counts ?? {},
+      notes: [
+        ...(state.notes ?? []),
+        "Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round.",
+        "If the stop and a target are inside the same candle, the stop counts first. On the fill candle only the stop is checked.",
+        "Strategies see closed candles only. Swing points count only after the candles that confirm them have closed.",
+        news.length ? `${news.length} saved news events were used for the protection window.` : "No saved news events in this period: the news window could not be applied.",
+        "Results are in R (multiples of each trade's risk). Past results never guarantee future results.",
+      ],
+    }, state.tfs!.flatMap((tf) => expectedStreams(job.strategy_keys).map((key) => label(key, tf, state.tfs!))));
+    await must(db.from("backtest_results").upsert({ job_id: job.id, metrics, report: null }), "store result");
+    await save(db, job, { status: "done", progress: 100, state: { ...state, run: undefined }, finished_at: new Date().toISOString() } as Partial<JobRow>);
+    await log(db, "backtester", "info", `Finished "${job.name}": ${metrics.trades} trades, ${metrics.total_r} R (${metrics.headline})`, { job: job.id });
+    return false;
+  }
+  return true;
+}
+
+/** With several entry timeframes each stream is reported per timeframe ("sr · M15"). */
+const label = (stream: string, tf: string, tfs: string[]) => (tfs.length > 1 ? `${stream} · ${tf}` : stream);
+
+/** One stream per strategy that can trade alone, plus "consensus" when two or more strategies vote. */
+function expectedStreams(keys: string[]) {
+  const built = STRATEGIES.filter((s) => keys.includes(s.key));
+  const out = built.filter((s) => s.primary).map((s) => s.key);
+  if (built.filter((s) => s.key !== "news").length >= 2) out.unshift("consensus");
+  return out;
+}
+
+function prefixed(tf: string, counts: Record<string, number>) {
+  return Object.fromEntries(Object.entries(counts).map(([k, v]) => [`${tf} ${k}`, v]));
+}
+
+/** Pick the running job first, then the oldest queued one. */
+export async function nextJob(db: DB): Promise<JobRow | null> {
+  const rows = await must(db.from("backtest_jobs").select("*").in("status", ["running", "queued"]).order("status", { ascending: false }).order("created_at").limit(1), "next job") as JobRow[];
+  return rows[0] ?? null;
+}
+
+export async function failJob(db: DB, job: JobRow, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  // A rate limit is temporary: keep the job and try again next minute.
+  if (/rate limit/i.test(message)) {
+    await log(db, "backtester", "warning", message, { job: job.id });
+    return;
+  }
+  await save(db, job, { status: "failed", error: message.slice(0, 500) });
+  await log(db, "backtester", "error", `"${job.name}" failed: ${message}`, { job: job.id });
+}
+
+export { SOURCE };

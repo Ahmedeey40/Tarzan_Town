@@ -28,8 +28,8 @@ export default async function SiteHeader() {
     { href: "/help", label: t("nav.help") },
     main[5],
   ];
-  const first = settings.site.brand_first || "Ahmed";
-  const second = settings.site.brand_second || "Developer";
+  const first = settings.site.brand_first || settings.site.name || "";
+  const second = settings.site.brand_first ? settings.site.brand_second || "" : "";
   const name = viewer.profile?.full_name || viewer.user?.email || "";
   const account = viewer.user ? (
     <>
@@ -53,7 +53,7 @@ export default async function SiteHeader() {
     <header className="sticky top-0 z-50 border-b border-line bg-ink/80 backdrop-blur-xl">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:start-4 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-primary-500 focus:px-4 focus:py-2">{t("skip")}</a>
       <div className="wrap flex h-[68px] items-center justify-between gap-4">
-        <Link href="/" className="shrink-0 font-display text-lg font-bold tracking-tight text-white" aria-label={settings.site.name || "Tarzan Town"}>
+        <Link href="/" className="shrink-0 font-display text-lg font-bold tracking-tight text-white" aria-label={settings.site.name || first || t("nav.home")}>
           {first} <span className="gradient-text">{second}</span>
         </Link>
         <NavLinks links={main} />

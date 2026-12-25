@@ -12,3 +12,6 @@ export function formatDate(date: string | Date, locale: Locale, withTime = false
     timeZone: "Africa/Mogadishu",
   }).format(new Date(date));
 }
+
+/** A WhatsApp number as wa.me wants it: digits only (the admin may type +, spaces or dashes). */
+export const waDigits = (value?: string | null) => (value ?? "").replace(/\D/g, "");

@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BadgeCheck, Mail, Phone, Send } from "lucide-react";
+import { BadgeCheck, Mail, MessageCircle, Phone, Send } from "lucide-react";
 import { getSettings, listSkills } from "@/lib/data";
+import { waDigits } from "@/lib/format";
 import { pick } from "@/lib/i18n";
 import { Icon } from "@/lib/icons";
 import { getT } from "@/lib/locale";
@@ -54,10 +55,11 @@ export default async function AboutPage() {
           </div>
         )}
 
-        <div className="card grid gap-4 p-6 sm:grid-cols-3">
+        <div className="card grid gap-4 p-6 sm:grid-cols-2 lg:grid-cols-4">
           {contact.email && <a href={`mailto:${contact.email}`} className="flex items-center gap-3 text-sm text-slate-300 hover:text-white"><Mail size={18} className="text-primary-300" /> <span dir="ltr">{contact.email}</span></a>}
           {contact.telegram && <a href={contact.telegram} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 text-sm text-slate-300 hover:text-white"><Send size={18} className="text-primary-300" /> <span dir="ltr">{contact.telegram.replace(/^https?:\/\/t\.me\//, "@")}</span></a>}
           {contact.phone && <a href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`} className="flex items-center gap-3 text-sm text-slate-300 hover:text-white"><Phone size={18} className="text-primary-300" /> <span dir="ltr">{contact.phone}</span></a>}
+          {waDigits(contact.whatsapp) && <a href={`https://wa.me/${waDigits(contact.whatsapp)}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 text-sm text-slate-300 hover:text-white"><MessageCircle size={18} className="text-primary-300" /> <span dir="ltr">+{waDigits(contact.whatsapp)}</span></a>}
         </div>
       </div>
     </section>

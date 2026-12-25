@@ -10,15 +10,15 @@ import { siteUrl } from "@/lib/supabase/env";
 export async function generateMetadata(): Promise<Metadata> {
   const locale = getLocale();
   const settings = await getSettings();
-  const title = pick(settings.seo.title, locale) || settings.site.name || "Tarzan Town";
+  const title = pick(settings.seo.title, locale) || settings.site.name || "";
   const description = pick(settings.seo.description, locale) || pick(settings.site.tagline, locale);
   return {
     metadataBase: new URL(siteUrl("/")),
-    title: { default: title, template: `%s — ${settings.site.name || "Tarzan Town"}` },
+    title: { default: title, template: settings.site.name ? `%s — ${settings.site.name}` : "%s" },
     description,
     icons: { icon: [{ url: "/favicon-32x32.png", sizes: "32x32" }, { url: "/favicon-16x16.png", sizes: "16x16" }], apple: "/apple-touch-icon.png" },
     manifest: "/site.webmanifest",
-    openGraph: { title, description, type: "website", siteName: settings.site.name || "Tarzan Town", images: settings.hero.image_url ? [settings.hero.image_url] : [] },
+    openGraph: { title, description, type: "website", siteName: settings.site.name || undefined, images: settings.hero.image_url ? [settings.hero.image_url] : [] },
     twitter: { card: "summary_large_image", title, description },
   };
 }

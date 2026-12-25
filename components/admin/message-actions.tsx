@@ -8,7 +8,7 @@ export default function MessageActions({ id, status, email, subject, labels }: {
   const router = useRouter();
   const [pending, start] = useTransition();
   const run = (job: () => Promise<{ ok: boolean; message: string }>) => start(async () => { const result = await job(); if (!result.ok) alert(result.message); router.refresh(); });
-  const mail = `mailto:${email}?subject=${encodeURIComponent(`Re: ${subject || "Tarzan Town"}`)}`;
+  const mail = `mailto:${email}${subject ? `?subject=${encodeURIComponent(`Re: ${subject}`)}` : ""}`;
   return (
     <div className="flex flex-wrap gap-2">
       <a href={mail} onClick={() => { if (status === "new") run(() => setMessageStatus(id, "read")); }} className="btn-primary btn-sm"><Mail size={14} /> {labels.reply}</a>

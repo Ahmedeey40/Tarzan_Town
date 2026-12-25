@@ -87,7 +87,7 @@ create trigger machine_plans_audit after insert or update or delete on public.ma
 create table public.payment_methods (
   id             uuid primary key default gen_random_uuid(),
   name           jsonb not null default '{}'::jsonb,
-  kind           text not null default 'manual' check (kind in ('manual')),
+  kind           text not null default 'manual' check (kind in ('manual', 'nowpayments')),
   instructions   jsonb not null default '{}'::jsonb,
   account_name   text check (account_name is null or char_length(account_name) <= 80),
   account_number text check (account_number is null or char_length(account_number) <= 60),
@@ -114,6 +114,14 @@ create table public.payments (
   admin_note  text check (admin_note is null or char_length(admin_note) <= 500),
   reviewed_by uuid references public.profiles (id) on delete set null,
   reviewed_at timestamptz,
+  -- Online gateway (NOWPayments): filled only by the checked callback.
+  gateway            text check (gateway is null or gateway in ('nowpayments')),
+  gateway_invoice_id text unique,
+  gateway_payment_id text,
+  gateway_status     text,
+  pay_currency       text,
+  actually_paid      numeric(30, 10),
+  gateway_updated_at timestamptz,
   created_at  timestamptz not null default now()
 );
 -- The same transaction cannot be used twice for one payment method.
@@ -144,6 +152,13 @@ begin
   new.admin_note := null;
   new.reviewed_by := null;
   new.reviewed_at := null;
+  new.gateway := null;
+  new.gateway_invoice_id := null;
+  new.gateway_payment_id := null;
+  new.gateway_status := null;
+  new.pay_currency := null;
+  new.actually_paid := null;
+  new.gateway_updated_at := null;
   select count(*) into waiting from public.payments where user_id = new.user_id and status = 'submitted';
   if waiting >= 3 then raise exception 'You already have 3 payments waiting for review.'; end if;
   return new;
@@ -185,8 +200,8 @@ as $$
   );
 $$;
 
--- Admin: verify (and activate) or reject a payment, in one transaction.
-create or replace function public.admin_review_payment(p_payment uuid, p_approve boolean, p_note text default null)
+-- Activation itself (internal: called only after the admin, or a checked gateway callback, approved).
+create or replace function public.activate_payment(p_payment uuid, p_note text, p_actor uuid)
 returns uuid
 language plpgsql
 security definer
@@ -198,17 +213,9 @@ declare
   start_at timestamptz;
   sub_id uuid;
 begin
-  if not public.is_admin() then raise exception 'Only an admin can review payments.'; end if;
   select * into pay from public.payments where id = p_payment for update;
   if not found then raise exception 'Payment not found.'; end if;
   if pay.status <> 'submitted' then raise exception 'This payment was already reviewed.'; end if;
-
-  if not p_approve then
-    update public.payments set status = 'rejected', admin_note = left(p_note, 500), reviewed_by = auth.uid(), reviewed_at = now() where id = p_payment;
-    perform public.audit('reject', 'payments', p_payment::text, jsonb_build_object('note', p_note));
-    return null;
-  end if;
-
   select duration_days into days from public.machine_plans where id = pay.plan_id;
   -- A renewal starts when the current access ends, so no paid day is lost.
   select greatest(now(), coalesce(max(s.ends_at), now())) into start_at
@@ -216,9 +223,109 @@ begin
   insert into public.subscriptions (user_id, plan_id, payment_id, status, starts_at, ends_at, note)
     values (pay.user_id, pay.plan_id, pay.id, 'active', start_at, start_at + make_interval(days => days), left(p_note, 500))
     returning id into sub_id;
-  update public.payments set status = 'verified', admin_note = left(p_note, 500), reviewed_by = auth.uid(), reviewed_at = now() where id = p_payment;
-  perform public.audit('verify_and_activate', 'payments', p_payment::text, jsonb_build_object('subscription', sub_id, 'days', days, 'note', p_note));
+  update public.payments set status = 'verified', admin_note = left(p_note, 500), reviewed_by = p_actor, reviewed_at = now() where id = p_payment;
+  insert into public.audit_logs (actor_id, action, target_type, target_id, details)
+    values (p_actor, 'verify_and_activate', 'payments', p_payment::text, jsonb_build_object('subscription', sub_id, 'days', days, 'note', p_note));
   return sub_id;
+end;
+$$;
+revoke all on function public.activate_payment(uuid, text, uuid) from public, anon, authenticated;
+
+-- Admin: verify (and activate) or reject a payment, in one transaction.
+create or replace function public.admin_review_payment(p_payment uuid, p_approve boolean, p_note text default null)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  current_status text;
+begin
+  if not public.is_admin() then raise exception 'Only an admin can review payments.'; end if;
+  select status into current_status from public.payments where id = p_payment for update;
+  if not found then raise exception 'Payment not found.'; end if;
+  if current_status <> 'submitted' then raise exception 'This payment was already reviewed.'; end if;
+  if p_approve then
+    return public.activate_payment(p_payment, p_note, auth.uid());
+  end if;
+  update public.payments set status = 'rejected', admin_note = left(p_note, 500), reviewed_by = auth.uid(), reviewed_at = now() where id = p_payment;
+  perform public.audit('reject', 'payments', p_payment::text, jsonb_build_object('note', p_note));
+  return null;
+end;
+$$;
+
+-- NOWPayments: the buyer's own payment gets its invoice id (once).
+create or replace function public.attach_payment_invoice(p_payment uuid, p_invoice text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'Please log in first.'; end if;
+  if p_invoice is null or p_invoice !~ '^[A-Za-z0-9_-]{1,64}$' then raise exception 'Bad invoice id.'; end if;
+  update public.payments p set gateway = 'nowpayments', gateway_invoice_id = p_invoice, gateway_status = 'waiting', gateway_updated_at = now()
+    where p.id = p_payment and p.user_id = auth.uid() and p.status = 'submitted' and p.gateway_invoice_id is null
+      and exists (select 1 from public.payment_methods m where m.id = p.method_id and m.kind = 'nowpayments');
+  if not found then raise exception 'Payment not found.'; end if;
+end;
+$$;
+
+-- NOWPayments callback (the website has already checked the signature; the secret proves it is the website).
+create or replace function public.gateway_payment_event(
+  p_secret text, p_order uuid, p_invoice text, p_payment_id text, p_status text,
+  p_price numeric, p_price_currency text, p_paid numeric, p_pay_currency text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, private
+as $$
+declare
+  pay record;
+  auto boolean;
+begin
+  if p_secret is null or not exists (select 1 from private.secrets where key = 'nowpayments_ipn_sha256' and value = public.sha256_hex(p_secret)) then
+    raise exception 'Not allowed.';
+  end if;
+  select * into pay from public.payments where id = p_order for update;
+  if not found or pay.gateway is distinct from 'nowpayments' then return 'unknown'; end if;
+  if p_invoice is not null and pay.gateway_invoice_id is distinct from p_invoice then return 'unknown'; end if;
+  if p_status is null or p_status !~ '^[a-z_]{2,30}$' then return 'bad_status'; end if;
+  -- The price must be exactly the plan price that was charged.
+  if p_price is distinct from pay.amount or lower(p_price_currency) is distinct from lower(pay.currency) then
+    insert into public.audit_logs (action, target_type, target_id, details)
+      values ('gateway_amount_mismatch', 'payments', p_order::text, jsonb_build_object('price', p_price, 'currency', p_price_currency, 'expected', pay.amount, 'expected_currency', pay.currency));
+    return 'mismatch';
+  end if;
+  update public.payments set gateway_payment_id = left(p_payment_id, 64), gateway_status = p_status, actually_paid = p_paid,
+    pay_currency = left(p_pay_currency, 20), gateway_updated_at = now() where id = p_order;
+  insert into public.audit_logs (action, target_type, target_id, details)
+    values ('gateway_' || p_status, 'payments', p_order::text, jsonb_build_object('payment_id', p_payment_id, 'paid', p_paid, 'pay_currency', p_pay_currency));
+  if p_status = 'finished' and pay.status = 'submitted' then
+    select coalesce((value ->> 'auto_activate')::boolean, false) into auto from public.machine_settings where key = 'payments';
+    if coalesce(auto, false) then
+      perform public.activate_payment(p_order, 'NOWPayments: finished', null);
+      return 'activated';
+    end if;
+  end if;
+  return 'recorded';
+end;
+$$;
+grant execute on function public.gateway_payment_event(text, uuid, text, text, text, numeric, text, numeric, text) to anon, authenticated;
+
+create or replace function public.admin_set_payment_secret(p_hash text)
+returns void
+language plpgsql
+security definer
+set search_path = public, private
+as $$
+begin
+  if not public.is_admin() then raise exception 'Only an admin can connect payments.'; end if;
+  if p_hash !~ '^[0-9a-f]{64}$' then raise exception 'Bad secret hash.'; end if;
+  insert into private.secrets (key, value) values ('nowpayments_ipn_sha256', p_hash)
+    on conflict (key) do update set value = excluded.value;
+  perform public.audit('nowpayments_connect', 'private.secrets', 'nowpayments_ipn_sha256');
 end;
 $$;
 
@@ -701,6 +808,10 @@ revoke all on function public.admin_subscription_action(uuid, text, integer, tex
 revoke all on function public.create_telegram_link_token() from public, anon;
 revoke all on function public.unlink_telegram() from public, anon;
 revoke all on function public.admin_set_bot_secret(text) from public, anon;
+revoke all on function public.attach_payment_invoice(uuid, text) from public, anon;
+revoke all on function public.admin_set_payment_secret(text) from public, anon;
+grant execute on function public.attach_payment_invoice(uuid, text) to authenticated;
+grant execute on function public.admin_set_payment_secret(text) to authenticated;
 grant execute on function public.admin_review_payment(uuid, boolean, text) to authenticated;
 grant execute on function public.admin_subscription_action(uuid, text, integer, text) to authenticated;
 grant execute on function public.create_telegram_link_token() to authenticated;
@@ -718,7 +829,8 @@ insert into public.machine_settings (key, value) values
   ('news', '{"mode": "protection", "impacts": ["high"], "before_minutes": 30, "after_minutes": 30}'),
   ('timeframes', '{"context": ["D1", "H4"], "setup": ["H1", "M15"], "entry": ["M5", "M1"]}'),
   ('sessions', '{"display_tz": "Africa/Mogadishu", "second_tz": "America/New_York", "list": [{"key": "asia", "name": "Asian (Tokyo)", "tz": "Asia/Tokyo", "start": "09:00", "end": "18:00"}, {"key": "london", "name": "London", "tz": "Europe/London", "start": "08:00", "end": "17:00"}, {"key": "newyork", "name": "New York", "tz": "America/New_York", "start": "08:00", "end": "17:00"}]}'),
-  ('market_hours', '{"tz": "America/New_York", "open_day": 0, "open_time": "18:00", "close_day": 5, "close_time": "17:00", "break_start": "17:00", "break_end": "18:00"}')
+  ('market_hours', '{"tz": "America/New_York", "open_day": 0, "open_time": "18:00", "close_day": 5, "close_time": "17:00", "break_start": "17:00", "break_end": "18:00"}'),
+  ('payments', '{"auto_activate": false}')
 on conflict (key) do nothing;
 
 insert into public.strategies (key, name, family, sort, description) values

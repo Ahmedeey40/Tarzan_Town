@@ -2,6 +2,8 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getBotUsername } from "@/lib/machine/data";
+import { createInvoice, nowpaymentsConfigured } from "@/lib/nowpayments";
+import { siteUrl } from "@/lib/supabase/env";
 import { getT } from "@/lib/locale";
 import { supabaseServer } from "@/lib/supabase/server";
 
@@ -41,6 +43,42 @@ export async function submitPayment(_: MachineResult | null, form: FormData): Pr
   }
   revalidatePath("/dashboard/machine");
   return { ok: true, message: t("mp.submitted") };
+}
+
+/** Crypto payment: make our payment row, then a NOWPayments invoice for the plan price, and send the person there. */
+export async function startCryptoPayment(planId: string, methodId: string): Promise<MachineResult> {
+  const { t } = getT();
+  const { db, user } = await viewer();
+  if (!db || !user) return { ok: false, message: t("mp.loginToBuy") };
+  if (!UUID.test(planId) || !UUID.test(methodId) || !nowpaymentsConfigured()) return { ok: false, message: t("common.error") };
+  const { data: method } = await db.from("payment_methods").select("kind").eq("id", methodId).eq("published", true).maybeSingle();
+  if (method?.kind !== "nowpayments") return { ok: false, message: t("common.error") };
+  const reference = `NP-${crypto.randomUUID().slice(0, 13)}`;
+  const { data: payment, error } = await db.from("payments")
+    .insert({ user_id: user.id, plan_id: planId, method_id: methodId, reference, amount: 0, currency: "USD" })
+    .select("id, amount, currency").single();
+  if (error || !payment) {
+    if (error && /3 payments|not available/.test(error.message)) return { ok: false, message: error.message };
+    console.error("CRYPTO PAYMENT", error?.message);
+    return { ok: false, message: t("common.error") };
+  }
+  const { data: plan } = await db.from("machine_plans").select("name").eq("id", planId).maybeSingle();
+  const invoice = await createInvoice({
+    price_amount: Number(payment.amount),
+    price_currency: String(payment.currency).toLowerCase(),
+    order_id: payment.id,
+    order_description: `XAUUSD Machine — ${(plan?.name as { en?: string } | null)?.en ?? "plan"}`.slice(0, 120),
+    ipn_callback_url: siteUrl("/api/payments/nowpayments"),
+    success_url: siteUrl("/dashboard/machine?paid=1"),
+    cancel_url: siteUrl(`/checkout?plan=${planId}`),
+  });
+  if (!invoice.ok || !invoice.data?.invoice_url) return { ok: false, message: t("mp.gatewayDown") };
+  const { error: attachError } = await db.rpc("attach_payment_invoice", { p_payment: payment.id, p_invoice: String(invoice.data.id) });
+  if (attachError) {
+    console.error("CRYPTO ATTACH", attachError.message);
+    return { ok: false, message: t("common.error") };
+  }
+  return { ok: true, message: "", url: invoice.data.invoice_url };
 }
 
 /** A one-time link that opens the bot with this person's code. */

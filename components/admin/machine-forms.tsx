@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { OctagonX, Plus, Trash2 } from "lucide-react";
 import {
-  connectTelegramBot, createBacktestJob, emergencyStop, moveBacktestJob, reviewPayment, saveMachineSetting,
+  connectNowPayments, connectTelegramBot, createBacktestJob, emergencyStop, moveBacktestJob, reviewPayment, saveMachineSetting,
   saveStrategyVersion, sendTelegramTest, setStrategyEnabled, subscriptionAction, type Result,
 } from "@/app/admin/machine/actions";
 import { TIMEFRAMES } from "@/lib/machine/settings";
@@ -260,6 +260,24 @@ export function TelegramButtons({ configured, labels }: { configured: boolean; l
       <button disabled={pending || !configured} onClick={() => run(() => connectTelegramBot())} className="btn-primary btn-sm">{labels.connect}</button>
       <button disabled={pending || !configured} onClick={() => run(() => sendTelegramTest())} className="btn-ghost btn-sm">{labels.test}</button>
       <Status state={state} />
+    </div>
+  );
+}
+
+// ---- NOWPayments ----------------------------------------------------------------------------------
+export function NowPaymentsPanel({ configured, autoActivate, labels }: { configured: boolean; autoActivate: boolean; labels: L }) {
+  const [auto, setAuto] = useState(autoActivate);
+  const { pending, state, run } = useAction();
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <button disabled={pending || !configured} onClick={() => run(() => connectNowPayments())} className="btn-primary btn-sm">{labels.connect}</button>
+        <Status state={state} />
+      </div>
+      <div className="rounded-xl border border-line bg-surface/60 p-4">
+        <Toggle id="np-auto" checked={auto} onChange={(next) => { setAuto(next); run(() => saveMachineSetting("payments", { auto_activate: next })); }} label={labels.auto} />
+        <p className="hint mt-2">{labels.autoNote}</p>
+      </div>
     </div>
   );
 }

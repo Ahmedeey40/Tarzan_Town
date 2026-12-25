@@ -38,11 +38,11 @@ export default async function CheckoutPage({ searchParams }: { searchParams: { p
           </aside>
           <div className="card p-6 sm:p-8">
             <CheckoutForm planId={planId} amount={amount} methods={methods.map((method) => ({
-              id: method.id, name: pick(method.name, locale), instructions: pick(method.instructions, locale), account_name: method.account_name, account_number: method.account_number,
+              id: method.id, kind: method.kind, name: pick(method.name, locale), instructions: pick(method.instructions, locale), account_name: method.account_name, account_number: method.account_number,
             }))} labels={{
               payWith: t("mp.payWith"), sendTo: t("mp.sendTo"), afterPaying: t("mp.afterPaying"), reference: t("m.reference"), payerPhone: t("m.payerPhone"),
               optional: t("form.optional"), submit: t("mp.submitPayment"), sending: t("common.sending"), noMethods: t("mp.noMethods"), copy: t("common.copy"),
-              copied: t("common.copied"), dashboard: t("md.tab"),
+              copied: t("common.copied"), dashboard: t("md.tab"), payCrypto: t("mp.payCrypto"), redirecting: t("mp.redirecting"),
             }} />
           </div>
         </div>

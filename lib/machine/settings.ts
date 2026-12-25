@@ -36,6 +36,7 @@ export const SETTING_SCHEMAS = {
     display_tz: timeZone, second_tz: timeZone,
     list: z.array(z.object({ key: z.string().regex(/^[a-z_]{2,20}$/), name: z.string().trim().min(2).max(40), tz: timeZone, start: hhmm, end: hhmm })).min(1).max(8),
   }),
+  payments: z.object({ auto_activate: z.boolean() }),
   market_hours: z.object({
     tz: timeZone, open_day: num(0, 6), open_time: hhmm, close_day: num(0, 6), close_time: hhmm, break_start: hhmm.or(z.literal("")), break_end: hhmm.or(z.literal("")),
   }),
@@ -51,6 +52,7 @@ export type MachineSettings = {
   timeframes: z.infer<(typeof SETTING_SCHEMAS)["timeframes"]>;
   sessions: z.infer<(typeof SETTING_SCHEMAS)["sessions"]>;
   market_hours: z.infer<(typeof SETTING_SCHEMAS)["market_hours"]>;
+  payments: z.infer<(typeof SETTING_SCHEMAS)["payments"]>;
 };
 
 /** Used only if a row is missing; the same values the migration inserts. */
@@ -69,6 +71,7 @@ export const DEFAULT_SETTINGS: MachineSettings = {
     ],
   },
   market_hours: { tz: "America/New_York", open_day: 0, open_time: "18:00", close_day: 5, close_time: "17:00", break_start: "17:00", break_end: "18:00" },
+  payments: { auto_activate: false },
 };
 
 export function readSettings(rows: { key: string; value: unknown }[] | null): MachineSettings {

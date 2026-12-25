@@ -54,6 +54,18 @@ People sign up with email and password and get a dashboard: profile and photo, t
    - **Redirect URLs**: `https://YOUR-DOMAIN/auth/callback` (add the `*.vercel.app` address too while testing)
 4. Supabase's built-in email sender only sends a few emails an hour. For real sign-ups, add your own SMTP under Authentication → Emails.
 
+### Trading Machine: extra Vercel settings (secrets: add them only in Vercel, never in chat)
+
+| Name | What |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | from @BotFather (secret) |
+| `TELEGRAM_WEBHOOK_SECRET` | 16–256 letters, numbers, `_` or `-` you invent (secret) |
+| `NOWPAYMENTS_API_KEY` | NOWPayments → Settings → API keys (secret) |
+| `NOWPAYMENTS_IPN_SECRET` | NOWPayments → Settings → IPN secret (secret) |
+| `NOWPAYMENTS_SANDBOX` | `true` only while testing with the NOWPayments sandbox account |
+
+Then in the admin: Trading Machine → Telegram → **Connect the bot**, and Payments → **Connect NOWPayments**.
+
 Old addresses of the static site (`/About`, `/take.html`, `/Help Center`, …) redirect to the new pages.
 
 ## Local development

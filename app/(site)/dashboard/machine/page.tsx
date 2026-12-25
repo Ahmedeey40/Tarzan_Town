@@ -9,7 +9,7 @@ import { getT } from "@/lib/locale";
 
 const PAY_TONE: Record<string, string> = { submitted: "text-amber-300", verified: "text-emerald-300", rejected: "text-rose-300", refunded: "text-slate-400" };
 
-export default async function MyMachine() {
+export default async function MyMachine({ searchParams }: { searchParams: { paid?: string } }) {
   const { locale, t } = getT();
   const { user } = await getViewer();
   if (!user) return null;
@@ -30,6 +30,7 @@ export default async function MyMachine() {
         ) : (
           <p className="text-muted">{t("md.noSub")}</p>
         )}
+        {searchParams.paid === "1" && <p className="notice-ok">{t("md.paidReturn")}</p>}
         {waiting && <p className="notice-info">{t("md.waiting")}</p>}
         <Link href={plansHref} className={current ? "btn-ghost btn-sm" : "btn-primary btn-sm"}>{t("md.choosePlan")}</Link>
       </section>
@@ -66,7 +67,7 @@ export default async function MyMachine() {
               <li key={payment.id} className="flex flex-col gap-1 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
                 <span className="text-white">{pick(payment.plan?.name, locale)} · {money(payment.amount, payment.currency, locale)}</span>
                 <span className="font-mono text-xs text-muted" dir="ltr">{pick(payment.method?.name, locale)} · {payment.reference}</span>
-                <span className={`text-xs font-semibold ${PAY_TONE[payment.status]}`}>{t(`m.pay_${payment.status}`)}{payment.admin_note ? ` · ${payment.admin_note}` : ""}</span>
+                <span className={`text-xs font-semibold ${PAY_TONE[payment.status]}`}>{t(`m.pay_${payment.status}`)}{payment.gateway_status && payment.status === "submitted" ? ` · NOWPayments: ${payment.gateway_status}` : ""}{payment.admin_note ? ` · ${payment.admin_note}` : ""}</span>
               </li>
             ))}
           </ul>

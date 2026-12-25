@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, SETTING_SCHEMAS, TIMEFRAMES, isSettingKey } from "@/l
 import { botLang, botText } from "@/lib/machine/bot-texts";
 import { siteUrl } from "@/lib/supabase/env";
 import { sendMessage, telegramConfigured, tg, webhookSecret } from "@/lib/telegram";
+import { nowpaymentsConfigured, npIpnSecret, npStatus } from "@/lib/nowpayments";
 
 export type Result = { ok: boolean; message: string };
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -160,4 +161,31 @@ export async function sendTelegramTest(): Promise<Result> {
   if (!link) return fail(t("m.linkYourself"));
   const sent = await sendMessage(Number(link.chat_id), botText("test", botLang(locale)));
   return sent.ok ? { ok: true, message: t("m.testSent") } : fail(t("m.telegramError"));
+}
+
+/** Check the NOWPayments key, store the IPN secret's hash, and add the crypto payment method once. */
+export async function connectNowPayments(): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin) return fail(t("common.error"));
+  if (!nowpaymentsConfigured()) return fail(t("m.npNotSet"));
+  const status = await npStatus();
+  if (!status.ok) return fail(t("m.npDown"));
+  const { error } = await admin.db.rpc("admin_set_payment_secret", { p_hash: createHash("sha256").update(npIpnSecret()).digest("hex") });
+  if (error) return fail(t("common.error"), error);
+  const { data: existing } = await admin.db.from("payment_methods").select("id").eq("kind", "nowpayments").limit(1).maybeSingle();
+  if (!existing) {
+    const { error: insertError } = await admin.db.from("payment_methods").insert({
+      kind: "nowpayments", sort: 0, published: true,
+      name: { en: "Crypto (NOWPayments)", so: "Crypto (NOWPayments)", ar: "عملات رقمية (NOWPayments)" },
+      instructions: {
+        en: "You will pay on the secure NOWPayments page (USDT and other coins). Your payment is checked automatically.",
+        so: "Waxaad ku bixin doontaa bogga ammaanka ah ee NOWPayments (USDT iyo lacagaha kale ee crypto). Lacag-bixintaada si toos ah ayaa loo hubinayaa.",
+        ar: "ستدفع عبر صفحة NOWPayments الآمنة (USDT وعملات أخرى). يتم التحقق من دفعتك تلقائياً.",
+      },
+    });
+    if (insertError) return fail(t("common.error"), insertError);
+  }
+  revalidatePath("/admin/payment-methods");
+  return done("/admin/machine/payments", t("m.npConnected"));
 }

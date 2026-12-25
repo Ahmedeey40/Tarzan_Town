@@ -1,0 +1,4 @@
+# Settings read by the Supabase CLI when deploying functions.
+[functions.telegram-bot]
+# Telegram calls this function without a Supabase login; the function checks Telegram's secret header itself.
+verify_jwt = false

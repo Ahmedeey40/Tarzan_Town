@@ -17,7 +17,7 @@ export type Settings = {
 
 export type Product = {
   id: string; slug: string; name: Text; summary: Text; description: Text; price: number | null; currency: string;
-  image_url: string | null; buy_url: string | null; tags: string[]; featured: boolean; published: boolean; sort: number;
+  image_url: string | null; buy_url: string | null; tags: string[]; featured: boolean; published: boolean; sort: number; kind?: "standard" | "machine";
 };
 export type Website = {
   id: string; title: Text; description: Text; url: string; image_url: string | null; client: string | null;

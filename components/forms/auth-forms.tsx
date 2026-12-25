@@ -51,7 +51,7 @@ export function LoginForm({ labels, next }: { labels: L; next?: string }) {
   );
 }
 
-export function RegisterForm({ labels }: { labels: L }) {
+export function RegisterForm({ labels, next }: { labels: L; next?: string }) {
   const [state, setState] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -63,12 +63,12 @@ export function RegisterForm({ labels }: { labels: L }) {
     const { data, error } = await supabaseBrowser().auth.signUp({
       email: String(form.get("email")).trim(),
       password: String(form.get("password")),
-      options: { data: { full_name: name }, emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard` },
+      options: { data: { full_name: name }, emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}` },
     });
     setBusy(false);
     if (error) return setState({ ok: false, text: /password/i.test(error.message) ? labels.passwordHint : labels.error });
     // With email confirmation on, there is no session until the link is opened.
-    if (data.session) window.location.href = "/dashboard";
+    if (data.session) window.location.href = safeNext(next);
     else setState({ ok: true, text: labels.checkEmail });
   }
   if (state?.ok) return <p role="status" className="notice-ok">{state.text}</p>;

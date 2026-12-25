@@ -12,7 +12,11 @@ type Row = Record<string, unknown>;
 
 function startValue(field: Field, row: Row | null) {
   const value = row?.[field.name];
-  if (value !== undefined && value !== null) return field.type === "tags" && Array.isArray(value) ? value.join(", ") : value;
+  if (value !== undefined && value !== null) {
+    if (field.type === "tags" && Array.isArray(value)) return value.join(", ");
+    if (field.type === "datetime") return new Date(String(value)).toISOString().slice(0, 16);
+    return value;
+  }
   if (field.type === "boolean") return Boolean(field.on);
   if (field.type === "i18n" || field.type === "i18n-long") return {};
   if (field.type === "select") return field.options?.[0]?.value ?? "";
@@ -64,6 +68,8 @@ export default function RowForm({ resourceKey, id, row, locale, labels }: { reso
       case "number":
       case "price":
         return <input id={inputId} type="number" inputMode="decimal" step={field.type === "price" ? "0.01" : "1"} min={field.min ?? 0} max={field.max} required={field.required} value={String(value ?? "")} onChange={(event) => set(field.name, event.target.value)} className="input max-w-xs" />;
+      case "datetime":
+        return <input id={inputId} type="datetime-local" required={field.required} value={String(value ?? "")} onChange={(event) => set(field.name, event.target.value)} className="input max-w-xs" />;
       case "youtube": {
         const video = youtubeId(String(value ?? ""));
         return (
@@ -105,7 +111,7 @@ export default function RowForm({ resourceKey, id, row, locale, labels }: { reso
           </div>
         ))}
       </div>
-      <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center gap-3 border-t border-line bg-ink/90 px-5 py-4 backdrop-blur sm:-mx-8 sm:px-8">
+      <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-3 border-t border-line bg-ink/90 px-4 py-4 backdrop-blur sm:-mx-8 sm:px-8">
         <button type="submit" disabled={pending} className="btn-primary">{pending ? labels.saving : labels.save}</button>
         <Link href={`/admin/${resource.key}`} className="btn-ghost">{labels.back}</Link>
         {state && <p role="status" className={state.ok ? "text-sm text-emerald-300" : "text-sm text-rose-300"}>{state.message}</p>}

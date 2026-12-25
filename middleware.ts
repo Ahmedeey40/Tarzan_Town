@@ -36,10 +36,10 @@ export async function middleware(request: NextRequest) {
 
   const { data } = await supabase.auth.getUser();
   const path = request.nextUrl.pathname;
-  if (!data.user && (path.startsWith("/dashboard") || path.startsWith("/admin"))) {
+  if (!data.user && (path.startsWith("/dashboard") || path.startsWith("/admin") || path.startsWith("/checkout"))) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.search = `?next=${encodeURIComponent(path)}`;
+    url.search = `?next=${encodeURIComponent(path + request.nextUrl.search)}`;
     return NextResponse.redirect(url);
   }
   return response;

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink, MessageCircle } from "lucide-react";
+import MachineProduct from "@/components/machine/machine-product";
 import { Price } from "@/components/site/ui";
 import { getProduct, getSettings } from "@/lib/data";
 import { pick } from "@/lib/i18n";
@@ -21,6 +22,7 @@ export default async function ProductPage({ params }: Props) {
   const { locale, t } = getT();
   const [product, settings] = await Promise.all([getProduct(params.slug), getSettings()]);
   if (!product) notFound();
+  if (product.kind === "machine") return <MachineProduct product={product} />;
   const name = pick(product.name, locale);
   const telegram = settings.contact.telegram;
   const whatsapp = settings.contact.whatsapp?.replace(/\D/g, "");

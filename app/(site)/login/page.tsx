@@ -16,7 +16,7 @@ export default async function LoginPage({ searchParams }: { searchParams: { next
   const { user } = await getViewer();
   if (user) redirect(safeNext(searchParams.next));
   return (
-    <AuthShell title={t("auth.loginTitle")} text={t("auth.loginText")} footer={<>{t("auth.noAccount")} <Link href="/register" className="text-primary-300 hover:text-primary-400">{t("nav.signup")}</Link></>}>
+    <AuthShell title={t("auth.loginTitle")} text={t("auth.loginText")} footer={<>{t("auth.noAccount")} <Link href={searchParams.next ? `/register?next=${encodeURIComponent(safeNext(searchParams.next))}` : "/register"} className="text-primary-300 hover:text-primary-400">{t("nav.signup")}</Link></>}>
       <LoginForm next={searchParams.next} labels={{ email: t("form.email"), password: t("form.password"), forgot: t("auth.forgot"), submit: t("nav.login"), loading: t("common.loading"), badLogin: t("auth.badLogin") }} />
     </AuthShell>
   );

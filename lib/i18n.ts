@@ -1,3 +1,4 @@
+import { MACHINE_ENTRIES } from "./i18n-machine";
 /** Languages of the site. Text from the database is {en, so, ar}; the words of the interface are below. */
 export const LOCALES = ["en", "so", "ar"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -290,7 +291,7 @@ const ENTRIES: [string, string, string, string][] = [
 
 type Dict = Record<string, string>;
 const DICTS: Record<Locale, Dict> = { en: {}, so: {}, ar: {} };
-for (const [key, en, so, ar] of ENTRIES) {
+for (const [key, en, so, ar] of [...ENTRIES, ...MACHINE_ENTRIES]) {
   DICTS.en[key] = en;
   DICTS.so[key] = so;
   DICTS.ar[key] = ar;

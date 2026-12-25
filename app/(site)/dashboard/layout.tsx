@@ -30,6 +30,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
         </div>
         <DashTabs tabs={[
           { href: "/dashboard", label: t("dash.overview") },
+          { href: "/dashboard/machine", label: t("md.tab") },
           { href: "/dashboard/profile", label: t("dash.profile") },
           { href: "/dashboard/posts", label: t("dash.myPosts") },
           { href: "/dashboard/takes", label: t("dash.myTakes") },

@@ -15,6 +15,7 @@ function cell(field: Field, value: unknown, locale: Locale, t: Translate) {
   if (field.type === "boolean") return value ? t("common.yes") : t("common.no");
   if (field.type === "select") return pick(field.options?.find((option) => option.value === value)?.label, locale) || String(value);
   if (field.type === "price") return Number(value) === 0 ? t("common.free") : String(value);
+  if (field.type === "datetime") return new Date(String(value)).toISOString().slice(0, 16).replace("T", " ") + " UTC";
   if (typeof value === "object") return pick(value as Text, locale);
   const text = String(value);
   return text.length > 90 ? `${text.slice(0, 90)}…` : text;
@@ -22,7 +23,7 @@ function cell(field: Field, value: unknown, locale: Locale, t: Translate) {
 
 const PUBLIC_LINK: Record<string, (row: Row) => string | null> = {
   products: (row) => `/products/${row.slug}`,
-  pages: (row) => ({ learn: "/learn", "how-it-works": "/how-it-works", help: "/help", community: "/community", products: "/products", websites: "/websites", services: "/services", contact: "/contact", takes: "/takes", library: "/library", terms: "/terms", privacy: "/privacy" } as Record<string, string>)[String(row.slug)] ?? null,
+  pages: (row) => ({ learn: "/learn", "how-it-works": "/how-it-works", help: "/help", community: "/community", products: "/products", websites: "/websites", services: "/services", contact: "/contact", takes: "/takes", library: "/library", terms: "/terms", privacy: "/privacy", "risk-disclosure": "/risk-disclosure" } as Record<string, string>)[String(row.slug)] ?? null,
   posts: (row) => `/community/${row.id}`,
   comments: (row) => `/community/${row.post_id}`,
   websites: (row) => String(row.url),

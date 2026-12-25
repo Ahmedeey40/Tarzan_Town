@@ -4,7 +4,7 @@ import type { Text } from "../i18n";
 
 export type FieldType =
   | "text" | "textarea" | "i18n" | "i18n-long" | "url" | "image" | "number" | "price"
-  | "boolean" | "select" | "tags" | "youtube" | "slug" | "icon";
+  | "boolean" | "select" | "tags" | "youtube" | "slug" | "icon" | "datetime";
 
 export type Field = {
   name: string;
@@ -219,5 +219,70 @@ export const RESOURCES: Resource[] = [
     ],
   },
 ];
+
+const CURRENCIES = ["USD", "EUR", "SOS", "KES", "AED", "SAR"].map((c) => ({ value: c, label: L(c, c, c) }));
+
+/** Tables of the Trading Machine that use the same list and edit pages. */
+RESOURCES.push(
+  {
+    key: "plans", table: "machine_plans", label: "m.plans", idField: "id", titleField: "name",
+    order: [{ column: "sort", ascending: true }, { column: "created_at", ascending: true }], canCreate: true, canDelete: true,
+    quick: [{ label: "admin.hide", set: { published: false }, when: { published: true } }, { label: "admin.publish", set: { published: true }, when: { published: false } }],
+    fields: [
+      { name: "name", label: L("Plan name", "Magaca qorshaha", "اسم الخطة"), type: "i18n", required: true, max: 80 },
+      { name: "description", label: L("What is included", "Waxa ku jira", "ما يتضمنه"), type: "i18n-long" },
+      { name: "price", label: L("Price", "Qiimaha", "السعر"), type: "price", required: true, list: true },
+      { name: "currency", label: L("Currency", "Lacagta", "العملة"), type: "select", options: CURRENCIES, list: true },
+      { name: "duration_days", label: L("Access length (days)", "Muddada gelitaanka (maalmood)", "مدة الوصول (أيام)"), type: "number", required: true, min: 1, max: 3660, list: true },
+      published, sort,
+    ],
+  },
+  {
+    key: "payment-methods", table: "payment_methods", label: "m.methods", idField: "id", titleField: "name",
+    order: [{ column: "sort", ascending: true }, { column: "created_at", ascending: true }], canCreate: true, canDelete: true,
+    quick: [{ label: "admin.hide", set: { published: false }, when: { published: true } }, { label: "admin.publish", set: { published: true }, when: { published: false } }],
+    fields: [
+      { name: "name", label: L("Method name (e.g. EVC Plus)", "Magaca habka (tusaale EVC Plus)", "اسم الطريقة (مثل EVC Plus)"), type: "i18n", required: true, max: 60 },
+      { name: "account_name", label: L("Account name", "Magaca akoonka", "اسم الحساب"), type: "text", max: 80, list: true },
+      { name: "account_number", label: L("Number or account to pay to", "Lambarka ama akoonka lacagta loo dirayo", "الرقم أو الحساب المراد الدفع إليه"), type: "text", max: 60, list: true },
+      { name: "instructions", label: L("How to pay (steps)", "Sida loo bixiyo (tallaabooyin)", "طريقة الدفع (الخطوات)"), type: "i18n-long" },
+      published, sort,
+    ],
+  },
+  {
+    key: "data-sources", table: "market_data_sources", label: "m.sources", idField: "id", titleField: "name",
+    order: [{ column: "priority", ascending: true }, { column: "created_at", ascending: true }], canCreate: true, canDelete: true,
+    fields: [
+      { name: "name", label: L("Name", "Magaca", "الاسم"), type: "text", required: true, max: 80 },
+      { name: "kind", label: L("Data", "Xogta", "البيانات"), type: "select", list: true, options: [
+        { value: "live", label: L("Live prices", "Qiimaha live-ka", "أسعار مباشرة") },
+        { value: "historical", label: L("Historical prices", "Qiimayaashii hore", "أسعار تاريخية") },
+        { value: "news", label: L("News / calendar", "Warar / jadwal", "أخبار / تقويم") },
+        { value: "correlated", label: L("DXY / correlated", "DXY / la xiriira", "DXY / مرتبطة") },
+      ] },
+      { name: "base_url", label: L("API address", "Cinwaanka API", "عنوان API"), type: "url", absolute: true },
+      { name: "enabled", label: L("Use this source", "Isticmaal isha", "استخدم هذا المصدر"), type: "boolean", list: true },
+      { name: "priority", label: L("Priority (small first)", "Mudnaan (yar ayaa hore)", "الأولوية (الأصغر أولاً)"), type: "number", min: 0, max: 99, fallback: 0 },
+      { name: "limits", label: L("Free limits, coverage, licence", "Xadka bilaashka, inta ay daboosho, liisanka", "حدود المجانية والتغطية والترخيص"), type: "textarea", max: 2000 },
+    ],
+  },
+  {
+    key: "news-events", table: "news_events", label: "m.newsEvents", idField: "id", titleField: "name",
+    order: [{ column: "scheduled_at", ascending: false }], canCreate: true, canDelete: true,
+    fields: [
+      { name: "name", label: L("Event (e.g. CPI m/m)", "Dhacdada (tusaale CPI m/m)", "الحدث (مثل CPI m/m)"), type: "text", required: true, max: 160 },
+      { name: "country", label: L("Country code", "Koodhka dalka", "رمز الدولة"), type: "text", max: 8, list: true },
+      { name: "impact", label: L("Impact", "Saamaynta", "التأثير"), type: "select", required: true, list: true, options: [
+        { value: "high", label: L("High", "Sare", "مرتفع") }, { value: "medium", label: L("Medium", "Dhexe", "متوسط") }, { value: "low", label: L("Low", "Hoose", "منخفض") },
+      ] },
+      { name: "scheduled_at", label: L("Time (UTC)", "Waqtiga (UTC)", "الوقت (UTC)"), type: "datetime", required: true, list: true },
+      { name: "forecast", label: L("Forecast", "Saadaal", "المتوقع"), type: "text", max: 40 },
+      { name: "previous", label: L("Previous", "Hore", "السابق"), type: "text", max: 40 },
+      { name: "actual", label: L("Actual", "Dhab", "الفعلي"), type: "text", max: 40, list: true },
+      { name: "revised_previous", label: L("Revised previous", "Kii hore ee la saxay", "السابق المعدّل"), type: "text", max: 40 },
+      { name: "source", label: L("Source", "Isha", "المصدر"), type: "text", max: 160 },
+    ],
+  },
+);
 
 export const resourceByKey = (key: string) => RESOURCES.find((resource) => resource.key === key) ?? null;

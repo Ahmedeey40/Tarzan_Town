@@ -80,6 +80,13 @@ function cleanField(field: Field, raw: unknown): { ok: boolean; value?: unknown 
       const value = youtubeId(str(raw));
       return value ? { ok: true, value } : { ok: false };
     }
+    case "datetime": {
+      // "2026-12-26T13:30" typed in the admin is UTC.
+      const text = str(raw);
+      if (!text) return field.required ? { ok: false } : { ok: true, value: null };
+      const date = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(text) ? text : `${text}Z`);
+      return Number.isNaN(date.getTime()) ? { ok: false } : { ok: true, value: date.toISOString() };
+    }
     case "slug": {
       const value = str(raw).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
       return value ? { ok: true, value } : { ok: false };

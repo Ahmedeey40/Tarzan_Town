@@ -63,7 +63,9 @@ export function ProductCard({ product, locale, t }: { product: Product; locale: 
         {product.tags.length > 0 && <div className="flex flex-wrap gap-2">{product.tags.slice(0, 4).map((tag) => <span key={tag} className="chip">{tag}</span>)}</div>}
         <div className="mt-2 flex items-center justify-between gap-3">
           <Price product={product} locale={locale} t={t} />
-          <Link href={`/products/${product.slug}`} className="btn-ghost btn-sm">{t("common.viewDetails")}</Link>
+          {product.kind === "machine"
+            ? <Link href={`/products/${product.slug}`} className="btn-primary btn-sm">{t("mp.getStarted")}</Link>
+            : <Link href={`/products/${product.slug}`} className="btn-ghost btn-sm">{t("common.viewDetails")}</Link>}
         </div>
       </div>
     </article>

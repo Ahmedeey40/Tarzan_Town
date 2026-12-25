@@ -41,6 +41,12 @@ export async function saveRow(resourceKey: string, id: string | null, input: Rec
     return { ok: true, message: t("common.saved"), id };
   }
   if (!resource.canCreate) return { ok: false, message: t("common.error") };
+  if (resource.key === "plans") {
+    // Plans belong to the Trading Machine product.
+    const { data: product } = await admin.db.from("products").select("id").eq("kind", "machine").order("created_at").limit(1).maybeSingle();
+    if (!product) return { ok: false, message: t("common.error") };
+    clean.row.product_id = product.id;
+  }
   const { data, error } = await table.insert(clean.row).select(resource.idField).single();
   if (error) return failure(t, error);
   refresh();

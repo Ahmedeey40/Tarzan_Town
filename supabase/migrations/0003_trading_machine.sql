@@ -487,7 +487,7 @@ begin
 end;
 $$;
 
--- Admin stores only the hash of the webhook secret (the secret stays in Vercel).
+-- Admin stores only the hash of the webhook secret (the secret stays in the bot's Supabase Edge Function secrets).
 create or replace function public.admin_set_bot_secret(p_hash text)
 returns void
 language plpgsql

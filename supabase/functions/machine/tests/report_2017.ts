@@ -11,7 +11,7 @@ const started = performance.now();
 const out = runSegment({
   entry: data.M5, setup: data.H1, context: data.H4, from: data.M5.t[0], to: Infinity, strategies, params: {},
   settings: { ...SETTINGS, consensus: { mode, min_agree: 3 } }, news: [],
-  costs: { spread: null, minSpread: 0.15, slippage: 0.03, moveToBreakeven: true }, maxHoldHours: 24, final: true, state: newState(),
+  costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(),
 });
 const ms = performance.now() - started;
 const rows = out.trades.map((t) => ({

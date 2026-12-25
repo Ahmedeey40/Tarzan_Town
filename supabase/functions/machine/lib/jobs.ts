@@ -2,11 +2,13 @@
 // keeps the state in backtest_jobs.state, and stops well inside the function's time limits.
 import { newState, runSegment, type RunState } from "../engine/backtest.ts";
 import { report, type TradeLike } from "../engine/metrics.ts";
-import { frameSet, MAX_HOLD_HOURS, SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
+import { frameSet, SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
+import { maxHoldHours } from "../engine/trade.ts";
 import type { Closed } from "../engine/sim.ts";
 import { BUILT, STRATEGIES } from "../engine/strategies/index.ts";
-import { isTF, type EngineSettings, type NewsEvent, type Params, type TF } from "../engine/types.ts";
-import { chunksFor, DATA_END, DATA_START, fetchChunk, missingChunks, SOURCE, type Chunk } from "./algospecial.ts";
+import { isTF, TF_MS, type EngineSettings, type NewsEvent, type Params, type TF } from "../engine/types.ts";
+import { chunksFor, DATA_START, fetchChunk, historyEnd, missingChunks, SOURCE, type Chunk } from "./algospecial.ts";
+import { storeWindow } from "./biquote.ts";
 import { candles, log, must, type DB } from "./db.ts";
 
 export const ENGINE_VERSION = "1.0.0";
@@ -38,7 +40,9 @@ interface JobState {
   chunksDone?: number;
   settings?: EngineSettings;
   params?: Record<string, Params>;
-  costs?: { spread: number | null; minSpread: number; slippage: number; moveToBreakeven: boolean };
+  costs?: { spread: number | null; minSpread: number; slippage: number };
+  archiveEnd?: Record<string, number>;
+  liveDone?: boolean;
   notes?: string[];
   trades?: number;
   counts?: Record<string, number>;
@@ -67,7 +71,7 @@ async function save(db: DB, job: JobRow, patch: Partial<JobRow> & { error?: stri
   await must(db.from("backtest_jobs").update({ ...patch, heartbeat_at: new Date().toISOString() }).eq("id", job.id), "save job");
 }
 
-function start(job: JobRow, settings: EngineSettings, params: Record<string, Params>): JobState {
+function start(job: JobRow, live: EngineSettings, params: Record<string, Params>): JobState {
   const tfs = job.timeframes.filter(isTF) as TF[];
   const notes: string[] = [];
   const skipped = job.strategy_keys.filter((key) => !BUILT.has(key));
@@ -77,38 +81,51 @@ function start(job: JobRow, settings: EngineSettings, params: Record<string, Par
   const asked = Date.parse(`${job.date_from}T00:00:00Z`);
   const from = Math.max(asked, DATA_START + 60 * DAY);
   if (from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
-  const to = Math.min(Date.parse(`${job.date_to}T00:00:00Z`) + DAY, DATA_END);
-  if (to < Date.parse(`${job.date_to}T00:00:00Z`) + DAY) notes.push("The free history ends on 2026-10-30, so the test stops there.");
-  const p = job.params ?? {};
+  const to = Math.min(Date.parse(`${job.date_to}T00:00:00Z`) + DAY, Date.now());
+  // The job's own rules override Admin → Controls for this test only.
+  const p = (job.params ?? {}) as Record<string, unknown>;
+  const settings: EngineSettings = structuredClone(live);
+  if (p.risk && typeof p.risk === "object") Object.assign(settings.risk, p.risk);
+  if (p.trade && typeof p.trade === "object") Object.assign(settings.trade, p.trade);
+  if (p.breakeven === false) settings.trade.breakeven = "never";
+  if (p.risk || p.trade) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
   return {
     phase: "data", tfs, tfIndex: 0, from, to, cursor: from, run: newState(), chunksDone: 0, trades: 0,
     settings, params,
     costs: {
       spread: typeof p.spread === "number" ? p.spread : null,
-      minSpread: typeof p.min_spread === "number" ? p.min_spread : 0.1,
-      slippage: typeof p.slippage === "number" ? p.slippage : 0.03,
-      moveToBreakeven: p.breakeven !== false,
+      minSpread: settings.trade.min_spread,
+      slippage: typeof p.slippage === "number" ? p.slippage : settings.trade.slippage,
     },
     notes,
   };
 }
 
-function neededChunks(state: JobState): Chunk[] {
-  const out: Chunk[] = [];
-  const seen = new Set<string>();
+/** Every timeframe the job reads, with the history each one needs before the start. */
+function frames(state: JobState): { tf: TF; from: number }[] {
+  const out = new Map<TF, number>();
   for (const tf of state.tfs ?? []) {
     const set = frameSet(tf);
     for (const [frame, role] of [[set.entry, "entry"], [set.setup, "setup"], [set.context, "context"]] as const) {
-      for (const chunk of chunksFor(frame, state.from! - warmupMs(frame, role), state.to!)) {
-        const key = `${chunk.tf}|${chunk.from}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          out.push(chunk);
-        }
-      }
+      const from = state.from! - warmupMs(frame, role);
+      out.set(frame, Math.min(out.get(frame) ?? Infinity, from));
     }
   }
-  return out;
+  return [...out].map(([tf, from]) => ({ tf, from }));
+}
+
+function neededChunks(state: JobState): Chunk[] {
+  return frames(state).flatMap(({ tf, from }) => chunksFor(tf, from, state.to!, state.archiveEnd?.[tf] ?? 0));
+}
+
+/** Share of the expected candles that are stored for the entry timeframe in [from, to): gold trades about 23 h, 5 days a week. */
+async function coverage(db: DB, tf: TF, from: number, to: number) {
+  if (to <= from) return 1;
+  const { count } = await db.from("market_candles").select("t", { count: "exact", head: true }).eq("symbol", SYMBOL).eq("tf", tf)
+    .gte("t", new Date(from).toISOString()).lt("t", new Date(to).toISOString());
+  const weeks = (to - from) / (7 * DAY);
+  const expected = Math.max(1, Math.floor((weeks * 5 * 23 * 3_600_000) / TF_MS[tf]));
+  return Math.min(1, (count ?? 0) / expected);
 }
 
 /** Work on one job until the budget is used. Returns true if the job still has work. */
@@ -127,8 +144,12 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   }
   let cpu = 0;
 
-  // 1. Download the history the job needs (each chunk once, shared by all jobs).
+  // 1. Download the history the job needs: the archive (AlgoSpecial) where it exists, then the live windows (biquote).
   if (state.phase === "data") {
+    if (!state.archiveEnd) {
+      state.archiveEnd = {};
+      for (const { tf } of frames(state)) state.archiveEnd[tf] = await historyEnd(SYMBOL, tf);
+    }
     const all = neededChunks(state);
     state.chunksTotal = all.length;
     const missing = await missingChunks(db, SYMBOL, all);
@@ -139,7 +160,28 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       state.chunksDone++;
       await new Promise((resolve) => setTimeout(resolve, 1100)); // stay under 60 requests a minute
     }
-    if (state.chunksDone >= state.chunksTotal) state.phase = "run";
+    if (state.chunksDone >= state.chunksTotal) {
+      const archiveEnd = Math.min(...Object.values(state.archiveEnd));
+      if (state.to! > archiveEnd && !state.liveDone) {
+        for (const { tf } of frames(state)) {
+          try {
+            await storeWindow(db, SYMBOL, tf);
+          } catch (error) {
+            state.notes!.push(`Live candles for ${tf} could not be downloaded: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        state.liveDone = true;
+      }
+      if (state.to! > archiveEnd) {
+        const lines: string[] = [];
+        for (const tf of state.tfs!) {
+          const share = await coverage(db, tf, Math.max(state.from!, archiveEnd), state.to!);
+          lines.push(`${tf} ${Math.round(share * 100)}%`);
+        }
+        state.notes!.push(`After ${new Date(archiveEnd).toISOString().slice(0, 10)} the candles come from biquote.io (MetaTrader 5), stored as the machine runs. Candles available after that day: ${lines.join(", ")} of the expected. Missing periods are skipped like a closed market.`);
+      }
+      state.phase = "run";
+    }
     await save(db, job, { state, progress: Math.min(20, Math.round((state.chunksDone / Math.max(state.chunksTotal, 1)) * 20)) });
     if (state.phase === "data") return true;
   }
@@ -161,7 +203,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     const started = performance.now();
     const out = runSegment({
       entry, setup, context, from: segFrom, to: segTo, strategies: job.strategy_keys, params: state.params!, settings: state.settings!, news,
-      costs: state.costs!, maxHoldHours: MAX_HOLD_HOURS[tf], final, state: state.run!,
+      costs: state.costs!, maxHoldHours: maxHoldHours(state.settings!.trade, tf), final, state: state.run!,
     });
     cpu += performance.now() - started;
     if (out.trades.length) {
@@ -195,17 +237,18 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   if (state.phase === "report") {
     const rows: TradeLike[] = [];
     for (let k = 0; ; k += 1000) {
-      const page = await must(db.from("backtest_trades").select("strategy, timeframe, direction, opened_at, closed_at, outcome, r_multiple, session").eq("job_id", job.id).order("opened_at").range(k, k + 999), "load trades") as
-        { strategy: string; timeframe: string; direction: "buy" | "sell"; opened_at: string; closed_at: string | null; outcome: string; r_multiple: number; session: string | null }[];
-      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session });
+      const page = await must(db.from("backtest_trades").select("strategy, timeframe, direction, opened_at, closed_at, outcome, r_multiple, session, entry, sl").eq("job_id", job.id).order("opened_at").range(k, k + 999), "load trades") as
+        { strategy: string; timeframe: string; direction: "buy" | "sell"; opened_at: string; closed_at: string | null; outcome: string; r_multiple: number; session: string | null; entry: number; sl: number }[];
+      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session, risk: Math.abs(Number(r.entry) - Number(r.sl)) });
       if (page.length < 1000) break;
     }
     const metrics = report(rows, {
       engine_version: ENGINE_VERSION,
-      data_source: "AlgoSpecial (XAUUSD M1–D1, UTC, broker bid)",
+      data_source: "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io after the archive ends (MetaTrader 5)",
       period: { from: new Date(state.from!).toISOString().slice(0, 10), to: new Date(state.to! - DAY).toISOString().slice(0, 10) },
       timeframes: state.tfs,
       costs: state.costs,
+      trade: state.settings!.trade,
       consensus: state.settings!.consensus,
       risk: state.settings!.risk,
       counts: state.counts ?? {},

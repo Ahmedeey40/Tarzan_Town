@@ -8,6 +8,7 @@ import { closeNow, step, type Closed, type Costs, type Position } from "./sim.ts
 import { STRATEGIES } from "./strategies/index.ts";
 import { tradingDay } from "./time.ts";
 import type { Candles, EngineSettings, NewsEvent, Params } from "./types.ts";
+import { exitPlan, shapeSetup } from "./trade.ts";
 import { validate } from "./validate.ts";
 
 export interface RunState {
@@ -117,7 +118,9 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
     const busy = (stream: string) => state.open.some((p) => p.stream === stream);
     const open = (stream: string, setup: NonNullable<ReturnType<NonNullable<typeof primaries[number]["setup"]>>>, agree: string[]) => {
       state.seq++;
+      const plan = exitPlan(settings.trade, setup.tp3 !== null);
       state.open.push({
+        ...plan,
         id: `${stream}-${state.seq}`, stream, strategies: agree, dir: setup.dir, type: setup.type, entry: setup.entry, sl0: setup.sl, sl: setup.sl,
         tp1: setup.tp1, tp2: setup.tp2, tp3: setup.tp3, trigger: setup.trigger, status: "pending", createdAt: now,
         expiresAt: setup.type === "market" ? now + ms : now + setup.expiryBars * ms,
@@ -129,8 +132,9 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
     };
     let consensusDone = false;
     for (const strategy of primaries) {
-      const setup = strategy.setup!(ctx, params[strategy.key]);
-      if (!setup) continue;
+      const raw = strategy.setup!(ctx, params[strategy.key]);
+      if (!raw) continue;
+      const setup = shapeSetup(raw, settings.trade);
       count(`${strategy.key}:setups`);
       const solo = validate(setup, ctx, { news: blocked, dailyCount: daily(strategy.key), busy: busy(strategy.key) });
       if (solo) count(`${strategy.key}:${solo}`);

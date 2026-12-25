@@ -32,6 +32,11 @@ export interface Position {
   session: string;
   reasons: string[];
   timeframe: string;
+  /** Share closed at each target (sums to 1). */
+  shares: number[];
+  /** Target index (1 = TP1, 2 = TP2) after which the stop moves to entry; 0 = never. */
+  beAfter: number;
+  beLockR: number;
 }
 
 export interface Closed {
@@ -47,7 +52,6 @@ export interface Costs {
   spread: number | null;
   minSpread: number;
   slippage: number;
-  moveToBreakeven: boolean;
 }
 
 export interface Bar {
@@ -59,7 +63,13 @@ export interface Bar {
   sp: number;
 }
 
-const portions = (p: Position) => (p.tp3 !== null ? [1 / 3, 1 / 3, 1 / 3] : [0.5, 0.5]);
+/** Shares closed at TP1, TP2 (and TP3) from the percentages in the settings. */
+export function shares(tp1Pct: number, tp2Pct: number, hasTp3: boolean): number[] {
+  const a = Math.min(Math.max(tp1Pct, 0), 100) / 100;
+  if (!hasTp3) return [a, 1 - a];
+  const b = Math.min(Math.max(tp2Pct, 0), 100 - a * 100) / 100;
+  return [a, b, 1 - a - b];
+}
 
 export function spreadOf(bar: Bar, costs: Costs) {
   return costs.spread !== null ? costs.spread : Math.max(bar.sp || 0, costs.minSpread);
@@ -122,15 +132,15 @@ export function step(p: Position, bar: Bar, ms: number, costs: Costs, lateLimit:
     return finish(p, bar.t + ms, p.hits === 0 ? "sl" : outcome, p.hits === 0 ? "stopped out" : "stopped at break-even after targets");
   }
   if (filledNow) return null;
-  const share = portions(p);
+  const share = p.shares;
   const levels = p.tp3 !== null ? [p.tp1, p.tp2, p.tp3] : [p.tp1, p.tp2];
   while (p.hits < levels.length) {
     const level = levels[p.hits];
     const reached = d === 1 ? exitHigh >= level : exitLow <= level;
     if (!reached) break;
-    book(level, share[p.hits]);
+    book(level, share[p.hits] ?? 0);
     p.hits++;
-    if (p.hits === 1 && costs.moveToBreakeven) p.sl = p.fill;
+    if (p.beAfter > 0 && p.hits === p.beAfter) p.sl = p.fill + d * p.beLockR * risk;
   }
   if (p.hits === levels.length || p.left <= 1e-9) {
     return finish(p, bar.t + ms, (["tp1", "tp2", "tp3"][p.hits - 1]) as Closed["outcome"], "all targets reached");

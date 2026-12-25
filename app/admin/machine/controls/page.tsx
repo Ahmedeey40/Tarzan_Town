@@ -31,6 +31,23 @@ export default async function MachineControls() {
           { name: "stale_data_seconds", label: t("m.riskStale"), type: "number", step: 1, min: 5, max: 86400 },
         ]} />
       </Panel>
+      <Panel title={t("m.trade")} note={t("m.tradeNote")}>
+        <SettingForm settingKey="trade" initial={m.settings.trade} labels={saveLabels} fields={[
+          { name: "tp1_r", label: t("m.tp1R"), type: "number", step: 0.1, min: 0.1, max: 20 },
+          { name: "tp_mode", label: t("m.tpMode"), type: "select", options: [{ value: "liquidity", label: t("m.tpLiquidity") }, { value: "fixed", label: t("m.tpFixed") }] },
+          { name: "tp2_r", label: t("m.tp2R"), type: "number", step: 0.1, min: 0.2, max: 50 },
+          { name: "tp3_r", label: t("m.tp3R"), type: "number", step: 0.1, min: 0, max: 100, optional: true },
+          { name: "tp_min_r", label: t("m.tpMinR"), type: "number", step: 0.05, min: 0, max: 10 },
+          { name: "tp1_close_pct", label: t("m.tp1Pct"), type: "number", step: 1, min: 0, max: 100 },
+          { name: "tp2_close_pct", label: t("m.tp2Pct"), type: "number", step: 1, min: 0, max: 100 },
+          { name: "breakeven", label: t("m.beRule"), type: "select", options: [{ value: "tp1", label: t("m.beTp1") }, { value: "tp2", label: t("m.beTp2") }, { value: "never", label: t("m.beNever") }] },
+          { name: "breakeven_lock_r", label: t("m.beLock"), type: "number", step: 0.05, min: 0, max: 5 },
+          { name: "max_hold_intraday_hours", label: t("m.holdIntraday"), type: "number", step: 1, min: 1, max: 240 },
+          { name: "max_hold_swing_hours", label: t("m.holdSwing"), type: "number", step: 1, min: 1, max: 2000 },
+          { name: "min_spread", label: t("m.minSpread"), type: "number", step: 0.01, min: 0, max: 20 },
+          { name: "slippage", label: t("m.slippageField"), type: "number", step: 0.01, min: 0, max: 20 },
+        ]} />
+      </Panel>
       <Panel title={t("m.consensus")}>
         <SettingForm settingKey="consensus" initial={m.settings.consensus} labels={saveLabels} fields={[
           { name: "mode", label: t("m.consMode"), type: "select", options: [{ value: "strict", label: t("m.cons_strict") }, { value: "weighted", label: t("m.cons_weighted") }, { value: "min", label: t("m.cons_min") }] },

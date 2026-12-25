@@ -5,9 +5,23 @@ import { must } from "./db.ts";
 
 export const SOURCE = "algospecial";
 export const BASE = () => Deno.env.get("ALGOSPECIAL_BASE") ?? "https://www.algospecial.com";
-/** Last candle of the free history (checked 2026-12-25). Requests past it return no rows. */
+/** First day of the free history. */
 export const DATA_START = Date.parse("2017-01-19T00:00:00Z");
-export const DATA_END = Date.parse("2026-10-31T00:00:00Z");
+/** Used only if the source cannot be asked where its history ends. */
+export const FALLBACK_END = Date.parse("2026-10-31T00:00:00Z");
+
+/** Where the archive of one timeframe ends today (the source updates it from time to time). */
+export async function historyEnd(symbol: string, tf: TF): Promise<number> {
+  try {
+    const response = await fetch(`${BASE()}/api/data-quality.php?symbol=${encodeURIComponent(symbol)}&tf=${tf}`, { signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) return FALLBACK_END;
+    const body = await response.json() as { end?: string };
+    const end = body.end ? Date.parse(`${body.end.slice(0, 10).replaceAll(".", "-")}T${body.end.slice(11, 19) || "00:00:00"}Z`) : NaN;
+    return Number.isFinite(end) ? end + 60_000 : FALLBACK_END;
+  } catch {
+    return FALLBACK_END;
+  }
+}
 
 /** Calendar days per request that stay under 2,000 rows (gold trades about 23 hours, 5 days a week). */
 export const CHUNK_DAYS: Record<TF, number> = { M1: 1, M5: 7, M15: 28, M30: 31, H1: 31, H4: 31, D1: 31 };
@@ -22,10 +36,10 @@ export interface Chunk {
 }
 
 /** Chunks that cover [from, to) for one timeframe, aligned to fixed boundaries so they are shared between jobs. */
-export function chunksFor(tf: TF, from: number, to: number): Chunk[] {
+export function chunksFor(tf: TF, from: number, to: number, archiveEnd: number): Chunk[] {
   const size = CHUNK_DAYS[tf] * DAY;
   const start = Math.max(from, DATA_START);
-  const end = Math.min(to, DATA_END);
+  const end = Math.min(to, archiveEnd);
   const out: Chunk[] = [];
   for (let a = Math.floor(start / size) * size; a < end; a += size) out.push({ tf, from: day(a), to: day(a + size - DAY) });
   return out;

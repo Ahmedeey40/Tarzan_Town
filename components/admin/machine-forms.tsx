@@ -167,14 +167,27 @@ export function StrategyControls({ id, enabled, params, labels }: { id: string; 
 }
 
 // ---- backtests --------------------------------------------------------------------------
-export function JobForm({ strategies, sources, labels }: { strategies: { key: string; name: string }[]; sources: { id: string; name: string }[]; labels: L }) {
+type Rules = { risk: Record<string, number | null>; trade: Record<string, string | number | null> };
+type RuleField = { group: "risk" | "trade"; name: string; label: string; step?: number; options?: { value: string; label: string }[]; optional?: boolean };
+
+export function JobForm({ strategies, sources, labels, rules, ruleFields }: {
+  strategies: { key: string; name: string }[]; sources: { id: string; name: string }[]; labels: L; rules: Rules; ruleFields: RuleField[];
+}) {
   const today = new Date().toISOString().slice(0, 10);
-  const [job, setJob] = useState({ name: "", strategy_keys: [] as string[], timeframes: ["M5"] as string[], date_from: "2025-11-01", date_to: "2026-10-30", data_source_id: "", params: { spread: "", slippage: "0.03", breakeven: true } as { spread: string; slippage: string; breakeven: boolean } });
+  const [job, setJob] = useState({ name: "", strategy_keys: [] as string[], timeframes: ["H4"] as string[], date_from: `${today.slice(0, 8)}01`, date_to: today, data_source_id: "" });
+  const [costs, setCosts] = useState({ spread: "", slippage: String(rules.trade.slippage ?? "") });
+  const [own, setOwn] = useState(rules);
+  const [useOwn, setUseOwn] = useState(false);
   const { pending, state, run } = useAction();
   const toggle = (name: "strategy_keys" | "timeframes", value: string) =>
     setJob((current) => ({ ...current, [name]: current[name].includes(value) ? current[name].filter((item) => item !== value) : [...current[name], value] }));
+  const setRule = (group: "risk" | "trade", name: string, value: string | number | null) => setOwn((current) => ({ ...current, [group]: { ...current[group], [name]: value } }));
+  const submit = () => run(() => createBacktestJob({
+    ...job,
+    params: { spread: costs.spread, slippage: costs.slippage, ...(useOwn ? { risk: own.risk, trade: own.trade } : {}) },
+  }));
   return (
-    <form onSubmit={(event) => { event.preventDefault(); run(() => createBacktestJob(job)); }} className="space-y-4">
+    <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="space-y-4">
       <label className="block"><span className="label">{labels.name}</span><input required minLength={2} maxLength={120} value={job.name} onChange={(event) => setJob({ ...job, name: event.target.value })} className="input" /></label>
       <div>
         <span className="label">{labels.strategies}</span>
@@ -206,10 +219,31 @@ export function JobForm({ strategies, sources, labels }: { strategies: { key: st
       </div>
       <details className="rounded-xl border border-line p-3">
         <summary className="cursor-pointer text-sm text-slate-300">{labels.costs}</summary>
-        <div className="mt-3 grid gap-4 sm:grid-cols-3">
-          <label className="block"><span className="label">{labels.spread}</span><input inputMode="decimal" value={job.params.spread} onChange={(event) => setJob({ ...job, params: { ...job.params, spread: event.target.value } })} className="input" /></label>
-          <label className="block"><span className="label">{labels.slippage}</span><input inputMode="decimal" value={job.params.slippage} onChange={(event) => setJob({ ...job, params: { ...job.params, slippage: event.target.value } })} className="input" /></label>
-          <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-300"><input type="checkbox" checked={job.params.breakeven} onChange={(event) => setJob({ ...job, params: { ...job.params, breakeven: event.target.checked } })} /> {labels.breakeven}</label>
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+          <label className="block"><span className="label">{labels.spread}</span><input inputMode="decimal" value={costs.spread} onChange={(event) => setCosts({ ...costs, spread: event.target.value })} className="input" /></label>
+          <label className="block"><span className="label">{labels.slippage}</span><input inputMode="decimal" value={costs.slippage} onChange={(event) => setCosts({ ...costs, slippage: event.target.value })} className="input" /></label>
+        </div>
+      </details>
+      <details className="rounded-xl border border-line p-3" onToggle={(event) => setUseOwn((event.target as HTMLDetailsElement).open)}>
+        <summary className="cursor-pointer text-sm text-slate-300">{labels.rules}</summary>
+        <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {ruleFields.map((field) => {
+            const current = own[field.group][field.name];
+            const id = `job-${field.group}-${field.name}`;
+            return (
+              <div key={id}>
+                <label htmlFor={id} className="label">{field.label}</label>
+                {field.options ? (
+                  <select id={id} value={String(current ?? "")} onChange={(event) => setRule(field.group, field.name, event.target.value)} className="input">
+                    {field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                ) : (
+                  <input id={id} type="number" inputMode="decimal" step={field.step ?? "any"} value={current === null || current === undefined ? "" : String(current)}
+                    onChange={(event) => setRule(field.group, field.name, event.target.value === "" ? (field.optional ? null : "") : Number(event.target.value))} className="input" />
+                )}
+              </div>
+            );
+          })}
         </div>
       </details>
       <div className="flex flex-wrap items-center gap-3">

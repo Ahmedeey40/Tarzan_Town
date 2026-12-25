@@ -7,6 +7,7 @@ import { local, tradingDay, offsetMinutes } from "../engine/time.ts";
 import { summarize } from "../engine/metrics.ts";
 import { DayTracker } from "../engine/context.ts";
 import { SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
+import { exitPlan, shapeSetup } from "../engine/trade.ts";
 import { loadCsv, prefix, SETTINGS, frames, slice } from "./helpers.ts";
 
 const DATA = Deno.env.get("XAU_CSV") ?? "/home/claude/enginework/xau_2017_m5.csv";
@@ -68,11 +69,11 @@ Deno.test("sessions: Asian range closes before London", () => {
 });
 
 // ---- simulator: hand-made candles ----
-const costs = { spread: 0.2, minSpread: 0, slippage: 0, moveToBreakeven: true };
+const costs = { spread: 0.2, minSpread: 0, slippage: 0 };
 const position = (over: Partial<Position>): Position => ({
   id: "x", stream: "test", strategies: ["test"], dir: 1, type: "limit", entry: 100, sl0: 99, sl: 99, tp1: 101, tp2: 102, tp3: 103,
   trigger: 100.5, status: "pending", createdAt: 0, expiresAt: 10_000_000, filledAt: null, fill: 100, left: 1, hits: 0, realized: 0, lastT: -1,
-  session: "", reasons: [], timeframe: "M5", ...over,
+  session: "", reasons: [], timeframe: "M5", shares: [1 / 3, 1 / 3, 1 / 3], beAfter: 1, beLockR: 0, ...over,
 });
 const bar = (t: number, o: number, h: number, l: number, c: number) => ({ t, o, h, l, c, sp: 0 });
 
@@ -118,7 +119,7 @@ Deno.test("sim: a limit order is dropped when the stop trades first", () => {
 });
 
 Deno.test("sim: sell stop is checked on the ask", () => {
-  const p = position({ dir: -1, entry: 100, sl0: 101, sl: 101, tp1: 99, tp2: 98, tp3: null, status: "open", fill: 100, filledAt: 0 });
+  const p = position({ dir: -1, entry: 100, sl0: 101, sl: 101, tp1: 99, tp2: 98, tp3: null, status: "open", fill: 100, filledAt: 0, shares: [0.5, 0.5] });
   // bid high 100.85 + spread 0.2 = 101.05 >= stop
   const r = step(p, bar(1, 100, 100.85, 99.5, 100), 300_000, costs, 9);
   assert(r && r !== "drop");
@@ -130,7 +131,7 @@ function run(over: Partial<RunInput>, data = frames(m5)) {
   return runSegment({
     entry: data.M5, setup: data.H1, context: data.H4, from: data.M5.t[0], to: Infinity,
     strategies: ["ict", "smc", "amd", "sr", "price_action", "technical"], params: {}, settings: SETTINGS, news: [],
-    costs: { spread: null, minSpread: 0.15, slippage: 0.03, moveToBreakeven: true }, maxHoldHours: 24, final: true, state: newState(), ...over,
+    costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(), ...over,
   });
 }
 
@@ -156,7 +157,7 @@ Deno.test("segments (as the function runs them) give the same trades as one run"
     const part = { M5: slice(data.M5, from - warmupMs("M5", "entry"), to), H1: slice(data.H1, from - warmupMs("H1", "setup"), to), H4: slice(data.H4, from - warmupMs("H4", "context"), to) };
     const out = runSegment({
       entry: part.M5, setup: part.H1, context: part.H4, from, to, strategies: ["ict", "smc", "amd", "sr", "price_action", "technical"], params: {}, settings: SETTINGS, news: [],
-      costs: { spread: null, minSpread: 0.15, slippage: 0.03, moveToBreakeven: true }, maxHoldHours: 24, final: to === end, state,
+      costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: to === end, state,
     });
     for (const t of out.trades) all.push(`${t.position.stream}|${t.position.createdAt}|${t.r}`);
   }
@@ -165,6 +166,27 @@ Deno.test("segments (as the function runs them) give the same trades as one run"
   const ratio = same / Math.max(wholeFrom.length, 1);
   console.log(`segmented: ${all.length} trades, single run: ${wholeFrom.length}, identical: ${same} (${(ratio * 100).toFixed(1)}%)`);
   assert(ratio > 0.97, `only ${(ratio * 100).toFixed(1)}% identical`);
+});
+
+Deno.test("trade settings: fixed targets, partial exits and break-even after TP2", () => {
+  const base = { strategy: "x", dir: 1 as const, type: "market" as const, entry: 100, sl: 99, tp1: 101, tp2: 104.5, tp3: 107, trigger: 100, expiryBars: 1, reasons: [] };
+  const fixed = shapeSetup(base, { ...SETTINGS.trade, tp_mode: "fixed", tp1_r: 1.5, tp2_r: 2.5, tp3_r: null });
+  assertEquals([fixed.tp1, fixed.tp2, fixed.tp3], [101.5, 102.5, null]);
+  const liquidity = shapeSetup(base, { ...SETTINGS.trade, tp_mode: "liquidity", tp1_r: 0.8, tp3_r: 3 });
+  assertEquals([liquidity.tp1, liquidity.tp2, liquidity.tp3], [100.8, 104.5, 107]);
+  const plan = exitPlan({ ...SETTINGS.trade, tp1_close_pct: 50, tp2_close_pct: 30, breakeven: "tp2", breakeven_lock_r: 0.2 }, true);
+  assertEquals(plan.shares.map((x) => Math.round(x * 100)), [50, 30, 20]);
+  assertEquals(plan.beAfter, 2);
+  // the position follows its plan: TP1 hit, stop stays; TP2 hit, stop to entry + 0.2 R
+  const p = position({ status: "open", fill: 100, filledAt: 0, tp1: 101, tp2: 102, tp3: 103, ...plan });
+  step(p, bar(1, 100, 101.2, 99.8, 101), 300_000, costs, 9);
+  assertEquals([p.hits, p.sl], [1, 99]);
+  step(p, bar(2, 101, 102.2, 100.9, 102), 300_000, costs, 9);
+  assertEquals(p.hits, 2);
+  assertAlmostEquals(p.sl, 100.2, 1e-9);
+  const r = step(p, bar(3, 101, 101.1, 100.1, 100.5), 300_000, costs, 9);
+  assert(r && r !== "drop");
+  assertAlmostEquals(r.r, 0.5 * 1 + 0.3 * 2 + 0.2 * 0.2, 1e-3);
 });
 
 Deno.test("metrics add up", () => {

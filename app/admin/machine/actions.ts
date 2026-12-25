@@ -83,6 +83,8 @@ const jobSchema = z.object({
     spread: z.preprocess((v) => (v === "" || v === null || v === undefined ? undefined : v), z.coerce.number().min(0).max(50).optional()),
     slippage: z.preprocess((v) => (v === "" || v === null || v === undefined ? undefined : v), z.coerce.number().min(0).max(50).optional()),
     breakeven: z.boolean().optional(),
+    risk: SETTING_SCHEMAS.risk.optional(),
+    trade: SETTING_SCHEMAS.trade.optional(),
   }).optional(),
 }).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] });
 

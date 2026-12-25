@@ -1,7 +1,7 @@
 // Database access for the engine (service role: the function is the only writer of engine tables).
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import type { Candles, EngineSettings, Params, TF } from "../engine/types.ts";
-import { TF_MS } from "../engine/types.ts";
+import { DEFAULT_TRADE, TF_MS } from "../engine/types.ts";
 
 export type DB = SupabaseClient;
 
@@ -33,6 +33,7 @@ export async function loadSettings(db: DB): Promise<{ engine: EngineSettings; co
   return {
     controls: { master: false, auto: false, scanner: false, signals: false, telegram: false, backtesting: false, ...(get("controls") as Partial<Controls>) },
     engine: {
+      trade: { ...DEFAULT_TRADE, ...(get("trade") as Partial<EngineSettings["trade"]>) },
       consensus: { mode: "strict", min_agree: 3, ...(get("consensus") as object) } as EngineSettings["consensus"],
       risk: { min_rr: 2, max_signals_per_day: 3, atr_period: 14, sl_atr_min: 0.5, sl_atr_max: 3, max_spread_points: null, late_entry_atr: 0.5, stale_data_seconds: 120, ...risk },
       news: { mode: "protection", impacts: ["high"], before_minutes: 30, after_minutes: 30, ...(get("news") as object) } as EngineSettings["news"],
@@ -63,4 +64,15 @@ export async function heartbeat(db: DB, worker: string, status: string, info: Re
 
 export async function log(db: DB, worker: string, level: "info" | "warning" | "error", message: string, details: Record<string, unknown> = {}) {
   await db.from("machine_logs").insert({ worker, level, message: message.slice(0, 500), details });
+}
+
+/** Is a data source switched on in Admin → System → Data sources? (matched by its address) */
+export async function sourceEnabled(db: DB, urlPart: string): Promise<boolean> {
+  const { data } = await db.from("market_data_sources").select("enabled").ilike("base_url", `%${urlPart}%`).limit(1);
+  return data?.[0]?.enabled !== false;
+}
+
+export async function markSource(db: DB, urlPart: string, error: string | null) {
+  const patch = error ? { last_error: error.slice(0, 300) } : { last_ok_at: new Date().toISOString(), last_error: null };
+  await db.from("market_data_sources").update(patch).ilike("base_url", `%${urlPart}%`);
 }

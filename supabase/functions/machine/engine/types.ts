@@ -72,7 +72,39 @@ export interface RiskSettings {
   stale_data_seconds: number;
 }
 
+/** How trades are managed: every value comes from Admin → Controls → Trade management (or a job's own values). */
+export interface TradeSettings {
+  /** TP1 distance in R (multiples of the risk). */
+  tp1_r: number;
+  /** "liquidity": TP2/TP3 at the nearest liquidity; "fixed": TP2/TP3 at fixed R. */
+  tp_mode: "liquidity" | "fixed";
+  tp2_r: number;
+  /** null or 0: no TP3. */
+  tp3_r: number | null;
+  /** Liquidity targets closer than this (in R) are skipped. */
+  tp_min_r: number;
+  /** Percent of the position closed at TP1 and at TP2; the rest closes at TP3 (or at TP2 without TP3). */
+  tp1_close_pct: number;
+  tp2_close_pct: number;
+  /** Move the stop to entry after this target. */
+  breakeven: "tp1" | "tp2" | "never";
+  /** Profit to lock when moving the stop (in R, 0 = exactly entry). */
+  breakeven_lock_r: number;
+  max_hold_intraday_hours: number;
+  max_hold_swing_hours: number;
+  /** Lowest spread assumed for fills (USD), when the data has none or less. */
+  min_spread: number;
+  /** Slippage on market fills and stops (USD). */
+  slippage: number;
+}
+
+export const DEFAULT_TRADE: TradeSettings = {
+  tp1_r: 1, tp_mode: "liquidity", tp2_r: 2, tp3_r: 3, tp_min_r: 0.3, tp1_close_pct: 33, tp2_close_pct: 33,
+  breakeven: "tp1", breakeven_lock_r: 0, max_hold_intraday_hours: 24, max_hold_swing_hours: 120, min_spread: 0.15, slippage: 0.03,
+};
+
 export interface EngineSettings {
+  trade: TradeSettings;
   consensus: { mode: "strict" | "weighted" | "min"; min_agree: number };
   risk: RiskSettings;
   news: { mode: "adaptive" | "protection" | "both"; impacts: ("low" | "medium" | "high")[]; before_minutes: number; after_minutes: number };

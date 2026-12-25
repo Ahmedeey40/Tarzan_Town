@@ -32,7 +32,7 @@ export function liquidity(ctx: Ctx, dir: Dir, from: number, merge: number): numb
 }
 
 /** TP1 at 1R (configurable), TP2 at the nearest liquidity at least `minR` away, TP3 at the next one. */
-export function targets(ctx: Ctx, dir: Dir, entry: number, sl: number, tp1R = 1, minR = 0.3) {
+export function targets(ctx: Ctx, dir: Dir, entry: number, sl: number, tp1R = ctx.settings.trade.tp1_r, minR = ctx.settings.trade.tp_min_r) {
   const risk = Math.abs(entry - sl);
   const atr = ctx.E.atr[ctx.i];
   const pools = liquidity(ctx, dir, entry + dir * risk * minR, Number.isFinite(atr) ? 0.2 * atr : 0);

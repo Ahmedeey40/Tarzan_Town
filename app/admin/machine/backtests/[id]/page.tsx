@@ -10,13 +10,14 @@ export const dynamic = "force-dynamic";
 
 type Summary = {
   trades: number; win_rate: number; profit_factor: number | null; total_r: number; expectancy_r: number; max_drawdown_r: number;
-  wins: number; losses: number; breakeven: number; longest_losing_streak: number; avg_hold_minutes: number;
+  wins: number; losses: number; breakeven: number; longest_losing_streak: number; avg_hold_minutes: number; total_usd?: number;
 };
 type Metrics = {
   headline: string; summary: Summary; streams: Record<string, Summary>; by_session: Record<string, Summary>; by_direction: Record<string, Summary>;
   by_month: Record<string, Summary>; by_outcome: Record<string, number>; equity: Record<string, { t: string; r: number }[]>;
   counts: Record<string, number>; notes: string[]; period: { from: string; to: string }; timeframes: string[];
-  costs: { spread: number | null; minSpread: number; slippage: number; moveToBreakeven: boolean };
+  costs: { spread: number | null; minSpread: number; slippage: number; moveToBreakeven?: boolean };
+  trade?: Record<string, string | number | null>;
   consensus: { mode: string; min_agree: number }; risk: Record<string, number | null>; data_source: string; engine_version: string;
 };
 type Trade = {
@@ -83,20 +84,21 @@ export default async function BacktestReport({ params, searchParams }: { params:
         </div>
         {job.error && <p className="mt-3 text-sm text-rose-300">{job.error}</p>}
         {!metrics && <p className="notice-info mt-4">{t("m.notFinished")} {Math.round(Number(job.progress))}%</p>}
-        <p className="mt-3 text-xs text-muted">{t("m.dataRange")}</p>
+        <p className="mt-3 text-xs text-muted">{t("m.dataRange2")}</p>
       </Panel>
 
       {metrics && s && (
         <>
           <div>
             <p className="mb-3 text-xs text-muted">{t("m.headline")}: <span className="font-semibold text-white">{stream}</span></p>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
               <Stat label={t("m.trades")} value={s.trades} />
               <Stat label={t("m.winRate")} value={`${s.win_rate}%`} />
               <Stat label={t("m.profitFactor")} value={s.trades === 0 ? "—" : pf(s.profit_factor)} tone={s.trades === 0 ? "muted" : s.profit_factor === null || s.profit_factor >= 1.2 ? "ok" : s.profit_factor >= 1 ? "warn" : "bad"} />
               <Stat label={t("m.totalR")} value={s.total_r.toFixed(2)} tone={rTone(s.total_r)} />
               <Stat label={t("m.expectancy")} value={s.expectancy_r.toFixed(3)} tone={rTone(s.expectancy_r)} />
               <Stat label={t("m.maxDd")} value={s.max_drawdown_r.toFixed(2)} tone="warn" />
+              <Stat label={t("m.totalUsd")} value={`${(s.total_usd ?? 0) >= 0 ? "+" : ""}${(s.total_usd ?? 0).toFixed(2)}`} tone={rTone(s.total_usd ?? 0)} />
             </div>
           </div>
           <Panel title={t("m.equity")}>
@@ -158,7 +160,8 @@ export default async function BacktestReport({ params, searchParams }: { params:
           <Panel title={t("m.assumptions")}>
             <ul className="list-disc space-y-1.5 ps-5 text-sm text-slate-300">
               <li>{metrics.data_source} · engine {metrics.engine_version}</li>
-              <li>{t("m.costs")}: {metrics.costs.spread === null ? `${t("m.spreadFromData")} (≥ ${metrics.costs.minSpread})` : `spread ${metrics.costs.spread}`} · slippage {metrics.costs.slippage} · {t("m.breakevenField")}: {metrics.costs.moveToBreakeven ? t("m.on") : t("m.off")}</li>
+              <li>{t("m.costs")}: {metrics.costs.spread === null ? `${t("m.spreadFromData")} (≥ ${metrics.costs.minSpread})` : `spread ${metrics.costs.spread}`} · slippage {metrics.costs.slippage}</li>
+              {metrics.trade && <li>{t("m.trade")}: TP1 {String(metrics.trade.tp1_r)}R · TP2/TP3 {metrics.trade.tp_mode === "fixed" ? `${metrics.trade.tp2_r}R / ${metrics.trade.tp3_r ?? "—"}R` : t("m.tpLiquidity")} · {String(metrics.trade.tp1_close_pct)}% / {String(metrics.trade.tp2_close_pct)}% · {t("m.beRule")}: {t(`m.be${String(metrics.trade.breakeven).charAt(0).toUpperCase()}${String(metrics.trade.breakeven).slice(1)}`)}{Number(metrics.trade.breakeven_lock_r) ? ` +${metrics.trade.breakeven_lock_r}R` : ""}</li>}
               <li>{t("m.consensus")}: {t(`m.cons_${metrics.consensus.mode}`)} · {metrics.consensus.min_agree}</li>
               <li>min R:R {String(metrics.risk.min_rr)} · SL {String(metrics.risk.sl_atr_min)}–{String(metrics.risk.sl_atr_max)} ATR · {String(metrics.risk.max_signals_per_day)}/day</li>
               {metrics.notes.map((note) => <li key={note}>{note}</li>)}
@@ -170,7 +173,7 @@ export default async function BacktestReport({ params, searchParams }: { params:
       <Panel title={`${t("m.tradeList")}${stream ? ` · ${stream}` : ""} (${count ?? 0})`}>
         {(trades ?? []).length === 0 ? <Empty text={t("m.noResults")} /> : (
           <>
-            <Table head={[t("m.time"), t("m.stream"), t("m.side"), "Entry", "SL", "TP1 / TP2 / TP3", t("m.result"), "R"]}>
+            <Table head={[t("m.time"), t("m.stream"), t("m.side"), "Entry", "SL", "TP1 / TP2 / TP3", t("m.rr"), t("m.result"), "R", t("m.usd")]}>
               {((trades ?? []) as Trade[]).map((trade) => (
                 <tr key={trade.id}>
                   <Td className="whitespace-nowrap text-xs">{twoZones(trade.opened_at, zones, locale)}</Td>
@@ -179,11 +182,13 @@ export default async function BacktestReport({ params, searchParams }: { params:
                   <Td className="font-mono text-xs">{Number(trade.entry).toFixed(2)}</Td>
                   <Td className="font-mono text-xs">{Number(trade.sl).toFixed(2)}</Td>
                   <Td className="font-mono text-xs">{[trade.tp1, trade.tp2, trade.tp3].map((v) => (v === null ? "—" : Number(v).toFixed(2))).join(" / ")}</Td>
+                  <Td className="font-mono text-xs">{trade.tp2 === null ? "—" : `1:${(Math.abs(Number(trade.tp2) - Number(trade.entry)) / Math.max(Math.abs(Number(trade.entry) - Number(trade.sl)), 1e-9)).toFixed(2)}`}</Td>
                   <Td>
                     <span className="text-xs">{trade.outcome === "time" ? t("m.out_time") : trade.outcome === "open" ? t("m.out_open") : (trade.outcome ?? "").toUpperCase()}</span>
                     {trade.explanation && <span className="mt-1 block max-w-md text-xs leading-5 text-muted">{trade.explanation}</span>}
                   </Td>
-                  <Td><Pill tone={rTone(Number(trade.r_multiple))}>{Number(trade.r_multiple).toFixed(2)}</Pill></Td>
+                  <Td><Pill tone={rTone(Number(trade.r_multiple))}>{Number(trade.r_multiple) > 0 ? "+" : ""}{Number(trade.r_multiple).toFixed(2)}</Pill></Td>
+                  <Td className={`font-mono text-xs ${Number(trade.r_multiple) >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{(() => { const usd = Number(trade.r_multiple) * Math.abs(Number(trade.entry) - Number(trade.sl)); return `${usd >= 0 ? "+" : ""}${usd.toFixed(2)}`; })()}</Td>
                 </tr>
               ))}
             </Table>

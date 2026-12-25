@@ -1,5 +1,5 @@
 import { aggregate } from "../engine/aggregate.ts";
-import { TF_MS, type Candles, type EngineSettings, type TF } from "../engine/types.ts";
+import { DEFAULT_TRADE, TF_MS, type Candles, type EngineSettings, type TF } from "../engine/types.ts";
 
 export function loadCsv(path: string, tf: TF = "M5"): Candles {
   const text = Deno.readTextFileSync(path);
@@ -25,6 +25,7 @@ export const slice = (c: Candles, from: number, to: number): Candles => {
 export const prefix = (c: Candles, n: number): Candles => ({ ...c, t: c.t.slice(0, n), o: c.o.slice(0, n), h: c.h.slice(0, n), l: c.l.slice(0, n), c: c.c.slice(0, n), v: c.v.slice(0, n), sp: c.sp.slice(0, n) });
 
 export const SETTINGS: EngineSettings = {
+  trade: { ...DEFAULT_TRADE, tp1_close_pct: 100 / 3, tp2_close_pct: 100 / 3 },
   consensus: { mode: "min", min_agree: 3 },
   risk: { min_rr: 2, max_signals_per_day: 3, atr_period: 14, sl_atr_min: 0.5, sl_atr_max: 3, max_spread_points: null, late_entry_atr: 0.5, stale_data_seconds: 120 },
   news: { mode: "protection", impacts: ["high"], before_minutes: 30, after_minutes: 30 },

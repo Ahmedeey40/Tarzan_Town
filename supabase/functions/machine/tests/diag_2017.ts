@@ -8,7 +8,7 @@ const f = frames(m5);
 const strategies = ["ict", "smc", "amd", "sr", "price_action", "technical"];
 const setups: Record<string, [typeof f.M5, typeof f.M5, typeof f.M5]> = { M5: [f.M5, f.H1, f.H4], M15: [f.M15, f.H1, f.H4], H1: [f.H1, f.H4, f.D1] };
 for (const tf of ["M5", "M15", "H1"]) {
-  for (const [label, costs] of [["no costs", { spread: 0, minSpread: 0, slippage: 0, moveToBreakeven: true }], ["real spread", { spread: null, minSpread: 0.15, slippage: 0.03, moveToBreakeven: true }]] as const) {
+  for (const [label, costs] of [["no costs", { spread: 0, minSpread: 0, slippage: 0 }], ["real spread", { spread: null, minSpread: 0.15, slippage: 0.03 }]] as const) {
     const [e, s, c] = setups[tf];
     const out = runSegment({ entry: e, setup: s, context: c, from: e.t[0], to: Infinity, strategies, params: {}, settings: { ...SETTINGS, consensus: { mode: "min", min_agree: 3 } }, news: [], costs, maxHoldHours: tf === "H1" ? 120 : 24, final: true, state: newState() });
     const byStream = new Map<string, typeof out.trades>();

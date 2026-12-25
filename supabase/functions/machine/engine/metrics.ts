@@ -8,6 +8,8 @@ export interface TradeLike {
   outcome: string;
   r_multiple: number;
   session: string | null;
+  /** Distance from entry to stop in USD (per ounce), to show results in money as well as R. */
+  risk?: number;
 }
 
 export interface Summary {
@@ -22,6 +24,8 @@ export interface Summary {
   breakeven: number;
   longest_losing_streak: number;
   avg_hold_minutes: number;
+  /** Sum of the price moves won or lost, in USD per ounce (1 lot of 100 oz = x100). */
+  total_usd: number;
 }
 
 const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
@@ -39,8 +43,10 @@ export function summarize(trades: TradeLike[]): Summary {
   let worst = 0;
   let hold = 0;
   let held = 0;
+  let usd = 0;
   for (const trade of trades) {
     const r = trade.r_multiple;
+    usd += r * (trade.risk ?? 0);
     if (r > 0.02) {
       wins++;
       gross += r;
@@ -70,6 +76,7 @@ export function summarize(trades: TradeLike[]): Summary {
     wins, losses, breakeven: even,
     longest_losing_streak: worst,
     avg_hold_minutes: held ? Math.round(hold / held) : 0,
+    total_usd: round(usd),
   };
 }
 

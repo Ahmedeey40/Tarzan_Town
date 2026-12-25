@@ -13,6 +13,8 @@ export function validate(setup: Setup, ctx: Ctx, extra: { news: boolean; dailyCo
   const risk = dir * (entry - sl);
   if (!(risk > 0) || !(dir * (tp1 - entry) > 0)) return "bad_levels";
   if (!Number.isFinite(tp2) || dir * (tp2 - entry) <= 0) return "no_target";
+  if (dir * (tp2 - tp1) <= 0) return "bad_levels";
+  if (setup.tp3 !== null && dir * (setup.tp3 - tp2) <= 0) return "bad_levels";
   const r = ctx.settings.risk;
   if (dir * (tp2 - entry) / risk < r.min_rr) return "low_rr";
   const atr = ctx.E.atr[ctx.i];

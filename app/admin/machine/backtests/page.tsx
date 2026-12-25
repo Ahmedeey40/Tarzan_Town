@@ -26,11 +26,27 @@ export default async function MachineBacktests() {
       <PageTitle title={t("m.backtests")} text={t("m.jobsNote")} action={<Pill tone={active >= 10 ? "warn" : "info"}>{active}/10 {t("m.jobSlots")}</Pill>} />
       {!m.online("backtester") && <p className="notice-info">{t("m.noBacktestWorker")}</p>}
       <Panel title={t("m.newJob")}>
-        <JobForm strategies={(strategies ?? []) as { key: string; name: string }[]} sources={(sources ?? []) as { id: string; name: string }[]} labels={{
+        <JobForm strategies={(strategies ?? []) as { key: string; name: string }[]} sources={(sources ?? []) as { id: string; name: string }[]}
+          rules={{ risk: m.settings.risk as Record<string, number | null>, trade: m.settings.trade as Record<string, string | number | null> }}
+          ruleFields={[
+            { group: "risk", name: "min_rr", label: t("m.riskMinRR"), step: 0.1 },
+            { group: "risk", name: "sl_atr_min", label: t("m.riskSlMin"), step: 0.05 },
+            { group: "risk", name: "sl_atr_max", label: t("m.riskSlMax"), step: 0.05 },
+            { group: "risk", name: "max_signals_per_day", label: t("m.riskMaxDay"), step: 1 },
+            { group: "trade", name: "tp1_r", label: t("m.tp1R"), step: 0.1 },
+            { group: "trade", name: "tp_mode", label: t("m.tpMode"), options: [{ value: "liquidity", label: t("m.tpLiquidity") }, { value: "fixed", label: t("m.tpFixed") }] },
+            { group: "trade", name: "tp2_r", label: t("m.tp2R"), step: 0.1 },
+            { group: "trade", name: "tp3_r", label: t("m.tp3R"), step: 0.1, optional: true },
+            { group: "trade", name: "tp1_close_pct", label: t("m.tp1Pct"), step: 1 },
+            { group: "trade", name: "tp2_close_pct", label: t("m.tp2Pct"), step: 1 },
+            { group: "trade", name: "breakeven", label: t("m.beRule"), options: [{ value: "tp1", label: t("m.beTp1") }, { value: "tp2", label: t("m.beTp2") }, { value: "never", label: t("m.beNever") }] },
+            { group: "trade", name: "breakeven_lock_r", label: t("m.beLock"), step: 0.05 },
+          ]}
+          labels={{
           name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"), source: t("m.dataSource"), create: t("m.jobCreate"),
-          costs: t("m.costsOptional"), spread: t("m.spreadField"), slippage: t("m.slippageField"), breakeven: t("m.breakevenField"),
+          costs: t("m.costsOptional"), spread: t("m.spreadField"), slippage: t("m.slippageField"), rules: t("m.jobRules"),
         }} />
-        <p className="mt-3 text-xs text-muted">{t("m.dataRange")}</p>
+        <p className="mt-3 text-xs text-muted">{t("m.dataRange2")}</p>
       </Panel>
       <Panel title={t("m.jobs")}>
         {list.length === 0 ? <Empty text={t("m.noJobs")} /> : (

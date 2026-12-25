@@ -37,6 +37,24 @@ export const SETTING_SCHEMAS = {
     list: z.array(z.object({ key: z.string().regex(/^[a-z_]{2,20}$/), name: z.string().trim().min(2).max(40), tz: timeZone, start: hhmm, end: hhmm })).min(1).max(8),
   }),
   payments: z.object({ auto_activate: z.boolean() }),
+  trade: z.object({
+    tp1_r: num(0.1, 20),
+    tp_mode: z.enum(["liquidity", "fixed"]),
+    tp2_r: num(0.2, 50),
+    tp3_r: optionalNum(0, 100),
+    tp_min_r: num(0, 10),
+    tp1_close_pct: num(0, 100),
+    tp2_close_pct: num(0, 100),
+    breakeven: z.enum(["tp1", "tp2", "never"]),
+    breakeven_lock_r: num(0, 5),
+    max_hold_intraday_hours: num(1, 240),
+    max_hold_swing_hours: num(1, 2000),
+    min_spread: num(0, 20),
+    slippage: num(0, 20),
+  })
+    .refine((v) => v.tp2_r > v.tp1_r, { path: ["tp2_r"] })
+    .refine((v) => v.tp3_r === null || v.tp3_r === 0 || v.tp3_r > v.tp2_r, { path: ["tp3_r"] })
+    .refine((v) => v.tp1_close_pct + v.tp2_close_pct <= 100, { path: ["tp2_close_pct"] }),
   market_hours: z.object({
     tz: timeZone, open_day: num(0, 6), open_time: hhmm, close_day: num(0, 6), close_time: hhmm, break_start: hhmm.or(z.literal("")), break_end: hhmm.or(z.literal("")),
   }),
@@ -53,6 +71,7 @@ export type MachineSettings = {
   sessions: z.infer<(typeof SETTING_SCHEMAS)["sessions"]>;
   market_hours: z.infer<(typeof SETTING_SCHEMAS)["market_hours"]>;
   payments: z.infer<(typeof SETTING_SCHEMAS)["payments"]>;
+  trade: z.infer<(typeof SETTING_SCHEMAS)["trade"]>;
 };
 
 /** Used only if a row is missing; the same values the migration inserts. */
@@ -72,6 +91,10 @@ export const DEFAULT_SETTINGS: MachineSettings = {
   },
   market_hours: { tz: "America/New_York", open_day: 0, open_time: "18:00", close_day: 5, close_time: "17:00", break_start: "17:00", break_end: "18:00" },
   payments: { auto_activate: false },
+  trade: {
+    tp1_r: 1, tp_mode: "liquidity", tp2_r: 2, tp3_r: 3, tp_min_r: 0.3, tp1_close_pct: 33, tp2_close_pct: 33,
+    breakeven: "tp1", breakeven_lock_r: 0, max_hold_intraday_hours: 24, max_hold_swing_hours: 120, min_spread: 0.15, slippage: 0.03,
+  },
 };
 
 export function readSettings(rows: { key: string; value: unknown }[] | null): MachineSettings {

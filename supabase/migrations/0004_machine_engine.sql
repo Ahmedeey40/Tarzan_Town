@@ -114,13 +114,20 @@ grant execute on function public.machine_unlock(text) to service_role;
 grant execute on function public.machine_cron_ok(text) to service_role;
 grant execute on function public.machine_candles(text, text, timestamptz, timestamptz) to service_role;
 
+-- Trade management (TP, partial exits, break-even, costs): edited in Admin → Controls.
+insert into public.machine_settings (key, value) values
+  ('trade', '{"tp1_r": 1, "tp_mode": "liquidity", "tp2_r": 2, "tp3_r": 3, "tp_min_r": 0.3, "tp1_close_pct": 33, "tp2_close_pct": 33, "breakeven": "tp1", "breakeven_lock_r": 0, "max_hold_intraday_hours": 24, "max_hold_swing_hours": 120, "min_spread": 0.15, "slippage": 0.03}')
+on conflict (key) do nothing;
+
 -- Data sources (no keys needed for these).
 insert into public.market_data_sources (name, kind, base_url, enabled, priority, limits)
 select * from (values
   ('AlgoSpecial (XAUUSD history)', 'historical', 'https://www.algospecial.com/api/ohlc.php', true, 1,
    'Free, no key. 60 requests a minute and 1,000 a day per server address; 2,000 candles and 31 days per request. UTC times, broker bid prices, history from 2017-01-19 to 2026-10-30. Free for backtesting and commercial apps, not for resale as a data service. Attribution: AlgoSpecial.'),
-  ('xaus.com (live gold)', 'live', 'https://xaus.com/api/v1/chart', false, 1,
-   'Free, no key, commercial use allowed with a link to xaus.com. 20 chart requests a minute. Mid-market reference prices (not broker quotes). 1m candles for 1 day, 5m for 5 days, 1h for 3 months.'),
+  ('biquote.io (live XAUUSD, MT5)', 'live', 'https://biquote.io/api/XAUUSD/ohlc', true, 1,
+   'Free, no key, commercial use allowed (no resale of the raw feed). MetaTrader 5 prices, same feed type as the history. Rolling windows only: M1 300, M5 288, M15/M30 192, H1 168, H4 180, D1 500 candles; the engine stores every closed candle so the history grows.'),
+  ('xaus.com (gold reference price)', 'live', 'https://xaus.com/api/v1/spot', false, 2,
+   'Free, no key, commercial use allowed with a link to xaus.com. Its chart candles differ from spot by 10-15 USD (futures-style), so the engine does not use them for candles.'),
   ('Forex Factory calendar (this week)', 'news', 'https://nfs.faireconomy.media/ff_calendar_thisweek.json', false, 1,
    'Free weekly calendar (impact, forecast, previous). No history: backtests can only use events saved here.')
 ) as v(name, kind, base_url, enabled, priority, limits)

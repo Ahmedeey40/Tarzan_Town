@@ -5,7 +5,7 @@ const f = frames(loadCsv("/home/claude/enginework/xau_2017_m5.csv"));
 const out = runSegment({
   entry: f.M5, setup: f.H1, context: f.H4, from: Date.parse("2017-04-01T00:00:00Z"), to: Date.parse("2017-07-01T00:00:00Z"),
   strategies: ["ict", "smc", "amd", "sr", "price_action", "technical"], params: {}, settings: { ...SETTINGS, consensus: { mode: "strict", min_agree: 3 } }, news: [],
-  costs: { spread: null, minSpread: 0.1, slippage: 0.03, moveToBreakeven: true }, maxHoldHours: 24, final: true, state: newState(),
+  costs: { spread: null, minSpread: 0.1, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(),
 });
 const by: Record<string, [number, number]> = {};
 for (const t of out.trades) { const k = t.position.stream; by[k] = by[k] ?? [0, 0]; by[k][0]++; by[k][1] += t.r; }

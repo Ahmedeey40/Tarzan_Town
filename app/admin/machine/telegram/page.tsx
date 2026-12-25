@@ -3,8 +3,7 @@ import { Empty, PageTitle, Panel, Pill, Table, Td } from "@/components/admin/mac
 import { emailsById, machineAdmin } from "@/lib/machine/admin-data";
 import { getBotUsername } from "@/lib/machine/data";
 import { twoZones } from "@/lib/machine/time";
-import { botToken, telegramConfigured, tg, webhookSecret } from "@/lib/telegram";
-import { siteUrl } from "@/lib/supabase/env";
+import { callBot, type BotStatus } from "@/lib/bot";
 import { getT } from "@/lib/locale";
 
 export const dynamic = "force-dynamic";
@@ -14,25 +13,27 @@ export default async function MachineTelegram() {
   const m = await machineAdmin();
   if (!m) return null;
   const zones: [string, string] = [m.settings.sessions.display_tz, m.settings.sessions.second_tz];
-  const configured = telegramConfigured();
-  const [username, hook, { data: links }, { data: deliveries }, people] = await Promise.all([
+  const [username, bot, { data: links }, { data: deliveries }, people] = await Promise.all([
     getBotUsername(),
-    configured ? tg<{ url: string; pending_update_count: number; last_error_message?: string }>("getWebhookInfo") : Promise.resolve(null),
+    callBot<BotStatus>(m.db, { action: "status" }),
     m.db.from("telegram_links").select("user_id, username, linked_at").order("linked_at", { ascending: false }).limit(200),
     m.db.from("telegram_deliveries").select("id, chat_id, status, error, created_at").order("created_at", { ascending: false }).limit(50),
     emailsById(m.db),
   ]);
-  const hookOk = Boolean(hook?.ok && hook.result?.url === siteUrl("/api/telegram/webhook"));
+  const reachable = bot.ok;
+  const configured = Boolean(bot.token && bot.secret);
+  const hookOk = Boolean(bot.webhook);
+  const note = !reachable ? t("m.noFunction") : !configured ? t("m.botNotSet") : bot.reachable === false ? t("m.telegramError") : undefined;
   return (
     <div className="space-y-6">
       <PageTitle title={t("m.telegram")} />
-      <Panel title={username ? `@${username}` : t("m.telegram")} note={configured ? undefined : t("m.botNotSet")}>
+      <Panel title={username ? `@${username}` : t("m.telegram")} note={note}>
         <div className="mb-5 grid gap-3 sm:grid-cols-3">
-          <div className="space-y-1"><p className="text-xs text-muted">{t("m.botToken")}</p><Pill tone={botToken() ? "ok" : "bad"}>{botToken() ? t("m.present") : t("m.missing")}</Pill></div>
-          <div className="space-y-1"><p className="text-xs text-muted">{t("m.webhookSecret")}</p><Pill tone={webhookSecret() ? "ok" : "bad"}>{webhookSecret() ? t("m.present") : t("m.missing")}</Pill></div>
-          <div className="space-y-1"><p className="text-xs text-muted">{t("m.webhook")}</p><Pill tone={hookOk ? "ok" : "warn"}>{hookOk ? t("m.webhookOk") : t("m.webhookBad")}</Pill>{hook?.result?.last_error_message && <p className="text-xs text-rose-300">{hook.result.last_error_message}</p>}</div>
+          <div className="space-y-1"><p className="text-xs text-muted">{t("m.botToken")}</p><Pill tone={bot.token ? "ok" : "bad"}>{bot.token ? t("m.present") : t("m.missing")}</Pill></div>
+          <div className="space-y-1"><p className="text-xs text-muted">{t("m.webhookSecret")}</p><Pill tone={bot.secret ? "ok" : "bad"}>{bot.secret ? t("m.present") : t("m.missing")}</Pill></div>
+          <div className="space-y-1"><p className="text-xs text-muted">{t("m.webhook")}</p><Pill tone={hookOk ? "ok" : "warn"}>{hookOk ? t("m.webhookOk") : t("m.webhookBad")}</Pill>{bot.last_error && <p className="text-xs text-rose-300">{bot.last_error}</p>}</div>
         </div>
-        <TelegramButtons configured={configured} labels={{ connect: t("m.connectBot"), test: t("m.sendTest") }} />
+        <TelegramButtons configured={reachable && configured} labels={{ connect: t("m.connectBot"), test: t("m.sendTest") }} />
       </Panel>
       <Panel title={`${t("m.linkedUsers")} (${(links ?? []).length})`}>
         {(links ?? []).length === 0 ? <Empty text={t("m.nothing")} /> : (

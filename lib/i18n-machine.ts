@@ -216,11 +216,13 @@ export const MACHINE_ENTRIES: [string, string, string, string][] = [
   ["m.gwWaiting", "NOWPayments", "NOWPayments", "NOWPayments"],
 
   // telegram
-  ["m.botToken", "Bot token (Vercel)", "Token-ka bot-ka (Vercel)", "رمز البوت (Vercel)"],
-  ["m.webhookSecret", "Webhook secret (Vercel)", "Sirta webhook-ka (Vercel)", "سر الويب هوك (Vercel)"],
+  ["m.botToken", "Bot token (Supabase)", "Token-ka bot-ka (Supabase)", "رمز البوت (Supabase)"],
+  ["m.webhookSecret", "Webhook secret (Supabase)", "Sirta webhook-ka (Supabase)", "سر الويب هوك (Supabase)"],
   ["m.missing", "Missing", "Ma jiro", "مفقود"],
   ["m.present", "Set", "Waa la dhigay", "مضبوط"],
-  ["m.botNotSet", "Add TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET in Vercel → Settings → Environment Variables, redeploy, then press Connect the bot.", "Ku dar TELEGRAM_BOT_TOKEN iyo TELEGRAM_WEBHOOK_SECRET Vercel → Settings → Environment Variables, dib u deploy garee, kadib riix Ku xir bot-ka.", "أضف TELEGRAM_BOT_TOKEN وTELEGRAM_WEBHOOK_SECRET في Vercel ← Settings ← Environment Variables، ثم أعد النشر واضغط ربط البوت."],
+  ["m.botNotSet", "Add TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET in Supabase → Edge Functions → Secrets, then press Connect the bot.", "Ku dar TELEGRAM_BOT_TOKEN iyo TELEGRAM_WEBHOOK_SECRET Supabase → Edge Functions → Secrets, kadib riix Ku xir bot-ka.", "أضف TELEGRAM_BOT_TOKEN وTELEGRAM_WEBHOOK_SECRET في Supabase ← Edge Functions ← Secrets، ثم اضغط ربط البوت."],
+  ["m.noFunction", "The telegram-bot function is not running on Supabase yet.", "Function-ka telegram-bot weli kuma shaqaynayo Supabase.", "دالة telegram-bot لا تعمل على Supabase بعد."],
+  ["m.badSecret", "TELEGRAM_WEBHOOK_SECRET must be 16 to 256 letters, numbers, _ or -.", "TELEGRAM_WEBHOOK_SECRET waa inuu noqdaa 16 ilaa 256 xaraf, lambar, _ ama -.", "يجب أن يكون TELEGRAM_WEBHOOK_SECRET من 16 إلى 256 حرفاً أو رقماً أو _ أو -."],
   ["m.connectBot", "Connect the bot", "Ku xir bot-ka", "ربط البوت"],
   ["m.botConnected", "Bot connected", "Bot-ka waa ku xiran yahay", "البوت متصل"],
   ["m.webhook", "Webhook", "Webhook", "الويب هوك"],
@@ -232,7 +234,7 @@ export const MACHINE_ENTRIES: [string, string, string, string][] = [
   ["m.linkedUsers", "Linked users", "Isticmaalayaasha ku xiran", "المستخدمون المرتبطون"],
   ["m.deliveries", "Messages sent", "Fariimaha la diray", "الرسائل المرسلة"],
   ["m.noDeliveries", "No messages sent yet.", "Weli fariin lama dirin.", "لم تُرسل رسائل بعد."],
-  ["m.telegramError", "Telegram did not answer. Check the bot token in Vercel.", "Telegram ma jawaabin. Hubi token-ka bot-ka ee Vercel.", "لم يستجب تيليجرام. تحقق من رمز البوت في Vercel."],
+  ["m.telegramError", "Telegram did not answer. Check the bot token in Supabase.", "Telegram ma jawaabin. Hubi token-ka bot-ka ee Supabase.", "لم يستجب تيليجرام. تحقق من رمز البوت في Supabase."],
 
   // system
   ["m.heartbeats", "Worker heartbeats", "Garaaca workers-ka", "نبض العمّال"],

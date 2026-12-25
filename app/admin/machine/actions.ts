@@ -5,9 +5,7 @@ import { z } from "zod";
 import { adminDb } from "@/lib/admin/guard";
 import { getT } from "@/lib/locale";
 import { DEFAULT_SETTINGS, SETTING_SCHEMAS, TIMEFRAMES, isSettingKey } from "@/lib/machine/settings";
-import { botLang, botText } from "@/lib/machine/bot-texts";
-import { siteUrl } from "@/lib/supabase/env";
-import { sendMessage, telegramConfigured, tg, webhookSecret } from "@/lib/telegram";
+import { callBot } from "@/lib/bot";
 import { nowpaymentsConfigured, npIpnSecret, npStatus } from "@/lib/nowpayments";
 
 export type Result = { ok: boolean; message: string };
@@ -134,22 +132,19 @@ export async function subscriptionAction(id: string, action: string, days: numbe
 }
 
 /** Point Telegram at our webhook, store the secret's hash in the database and the bot's @username. */
+const BOT_ERRORS: Record<string, string> = {
+  not_set: "m.botNotSet", bad_secret: "m.badSecret", telegram: "m.telegramError", no_function: "m.noFunction", not_linked: "m.linkYourself",
+};
+const botFail = (t: (key: string) => string, code?: string, detail?: string | null) =>
+  fail(`${t(BOT_ERRORS[code ?? ""] ?? "common.error")}${detail ? ` ${detail}` : ""}`);
+
+/** Ask the Supabase bot function to check the token, store the secret's hash, and point Telegram's webhook at itself. */
 export async function connectTelegramBot(): Promise<Result> {
   const { t } = getT();
   const admin = await adminDb();
   if (!admin) return fail(t("common.error"));
-  if (!telegramConfigured()) return fail(t("m.botNotSet"));
-  const secret = webhookSecret();
-  if (!/^[A-Za-z0-9_-]{16,256}$/.test(secret)) return fail("TELEGRAM_WEBHOOK_SECRET: use 16 to 256 letters, numbers, _ or -.");
-  const me = await tg<{ username: string }>("getMe");
-  if (!me.ok || !me.result?.username) return fail(t("m.telegramError"));
-  const { error } = await admin.db.rpc("admin_set_bot_secret", { p_hash: createHash("sha256").update(secret).digest("hex") });
-  if (error) return fail(t("common.error"), error);
-  const hook = await tg("setWebhook", { url: siteUrl("/api/telegram/webhook"), secret_token: secret, allowed_updates: ["message"], drop_pending_updates: true });
-  if (!hook.ok) return fail(`${t("m.telegramError")} ${hook.description ?? ""}`.trim());
-  await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }] });
-  const { error: saveError } = await admin.db.from("settings").upsert({ key: "telegram_bot", value: { username: me.result.username }, updated_at: new Date().toISOString() });
-  if (saveError) return fail(t("common.error"), saveError);
+  const result = await callBot<{ ok: boolean; code?: string; detail?: string | null }>(admin.db, { action: "connect" });
+  if (!result.ok) return botFail(t, result.code, result.detail);
   return done("/admin/machine/telegram", t("m.botConnected"));
 }
 
@@ -157,10 +152,8 @@ export async function sendTelegramTest(): Promise<Result> {
   const { t, locale } = getT();
   const admin = await adminDb();
   if (!admin) return fail(t("common.error"));
-  const { data: link } = await admin.db.from("telegram_links").select("chat_id").eq("user_id", admin.user.id).maybeSingle();
-  if (!link) return fail(t("m.linkYourself"));
-  const sent = await sendMessage(Number(link.chat_id), botText("test", botLang(locale)));
-  return sent.ok ? { ok: true, message: t("m.testSent") } : fail(t("m.telegramError"));
+  const result = await callBot(admin.db, { action: "test", lang: locale });
+  return result.ok ? { ok: true, message: t("m.testSent") } : botFail(t, result.code);
 }
 
 /** Check the NOWPayments key, store the IPN secret's hash, and add the crypto payment method once. */

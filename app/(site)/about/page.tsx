@@ -25,7 +25,7 @@ export default async function AboutPage() {
           {about.image_url && <img src={about.image_url} alt={about.name || ""} className="card aspect-square w-full max-w-xs rounded-3xl object-cover" />}
           <div className="space-y-5">
             <p className="eyebrow">{t("nav.about")}</p>
-            <h1 className="h-display flex flex-wrap items-center gap-3 text-white">{about.name} <span className="chip border-emerald-500/40 text-emerald-300"><BadgeCheck size={14} /> {t("contact.verified")}</span></h1>
+            <h1 className="h-display flex flex-wrap items-center gap-3 text-white">{about.name} <span className="chip border-emerald-500/40 font-sans tracking-normal text-emerald-300"><BadgeCheck size={14} /> {t("contact.verified")}</span></h1>
             {pick(about.role, locale) && <p className="text-lg font-medium text-primary-300">{pick(about.role, locale)}</p>}
             <p className="lead">{pick(about.bio, locale)}</p>
             <div className="flex flex-wrap gap-3">

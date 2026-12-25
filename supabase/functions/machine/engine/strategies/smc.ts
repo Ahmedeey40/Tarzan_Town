@@ -21,7 +21,9 @@ function latestBos(ctx: Ctx, dir: 1 | -1, maxAge: number): StructEvent | null {
 export const smc: Strategy = {
   key: "smc",
   primary: true,
-  defaults: { zone_age_bars: 30, touch_bars: 12, sl_buffer_atr: 0.1, premium_discount: true },
+  // disp_atr: a setup candle between the order block and the break must have a body of at least this many ATR (0 = off).
+  // fresh: the order block must not have been touched since the break (first retest only).
+  defaults: { zone_age_bars: 30, touch_bars: 12, sl_buffer_atr: 0.1, premium_discount: true, disp_atr: 1, fresh: true },
   vote(ctx) {
     const trend = ctx.s >= 0 ? ctx.S.st.trend[ctx.s] : 0;
     return { dir: trend as -1 | 0 | 1, reason: trend ? `setup trend ${trend === 1 ? "up" : "down"}` : undefined };
@@ -34,11 +36,28 @@ export const smc: Strategy = {
     if (!bos) return null;
     const zone = orderBlock(ctx.S.c, bos);
     if (!zone) return null;
+    if (num(p, "disp_atr") > 0) {
+      const S = ctx.S;
+      let displaced = false;
+      for (let j = zone.k + 1; j <= bos.i && !displaced; j++) {
+        const a = S.atr[j];
+        displaced = Number.isFinite(a) && dir * (S.c.c[j] - S.c.o[j]) >= num(p, "disp_atr") * a;
+      }
+      if (!displaced) return null;
+    }
     const c = ctx.E.c;
     const i = ctx.i;
     const atr = atrE(ctx);
     if (!finite(atr)) return null;
     // Price must have touched the zone in the last few entry candles, without closing through it.
+    if (bool(p, "fresh")) {
+      // Any touch of the zone after the break and before the current touch window makes it used, not fresh.
+      const after = ctx.S.c.t[bos.i] + ctx.S.c.ms;
+      const windowStart = Math.max(0, i - num(p, "touch_bars"));
+      for (let j = windowStart - 1; j >= 0 && c.t[j] >= after; j--) {
+        if (c.l[j] <= zone.top && c.h[j] >= zone.bottom) return null;
+      }
+    }
     let touched = -1;
     let extreme = dir === 1 ? Infinity : -Infinity;
     for (let j = Math.max(0, i - num(p, "touch_bars")); j <= i; j++) {

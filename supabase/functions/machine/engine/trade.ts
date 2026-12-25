@@ -9,6 +9,17 @@ export function shapeSetup(setup: Setup, trade: TradeSettings): Setup {
   if (trade.tp_mode === "fixed") {
     out.tp2 = setup.entry + d * trade.tp2_r * risk;
     out.tp3 = trade.tp3_r && trade.tp3_r > 0 ? setup.entry + d * trade.tp3_r * risk : null;
+  } else if (trade.tp_mode === "capped") {
+    // Fixed R targets, but a target never goes beyond the liquidity that comes first (then that liquidity is the target).
+    const f2 = setup.entry + d * trade.tp2_r * risk;
+    const liq2 = setup.tp2;
+    out.tp2 = Number.isFinite(liq2) && d * (liq2 - setup.entry) > 0 && d * (liq2 - f2) < 0 ? liq2 : f2;
+    if (trade.tp3_r && trade.tp3_r > 0) {
+      const f3 = setup.entry + d * trade.tp3_r * risk;
+      const liq3 = setup.tp3 ?? NaN;
+      const t3 = Number.isFinite(liq3) && d * (liq3 - f3) < 0 ? liq3 : f3;
+      out.tp3 = d * (t3 - out.tp2) > 0 ? t3 : null;
+    } else out.tp3 = null;
   } else if (out.tp3 !== null && !(trade.tp3_r && trade.tp3_r > 0)) {
     out.tp3 = null; // TP3 switched off in the settings
   }
@@ -21,6 +32,9 @@ export function exitPlan(trade: TradeSettings, hasTp3: boolean) {
     shares: shares(trade.tp1_close_pct, trade.tp2_close_pct, hasTp3),
     beAfter: trade.breakeven === "tp1" ? 1 : trade.breakeven === "tp2" ? 2 : 0,
     beLockR: trade.breakeven_lock_r,
+    beAtR: trade.breakeven === "r" ? (trade.breakeven_r ?? 1) : 0,
+    trail: trade.trail ?? "none",
+    trailAtr: trade.trail_atr ?? 2,
   };
 }
 

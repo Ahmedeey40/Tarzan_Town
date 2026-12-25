@@ -3,12 +3,12 @@ import { knownSwings } from "../analysis.ts";
 import { clusterLevels, pattern, type Level } from "../structure.ts";
 import type { Ctx } from "../context.ts";
 import type { Params, Setup, Vote } from "../types.ts";
-import { atrE, finite, fmt, num, type Strategy } from "./common.ts";
+import { atrE, bool, finite, fmt, num, type Strategy } from "./common.ts";
 
 let cacheKey = "";
 let cacheLevels: Level[] = [];
 
-function levels(ctx: Ctx, p: Params): Level[] {
+export function levels(ctx: Ctx, p: Params): Level[] {
   if (ctx.s < 0) return [];
   const atrS = ctx.S.atr[ctx.s];
   if (!finite(atrS)) return [];
@@ -27,7 +27,8 @@ function levels(ctx: Ctx, p: Params): Level[] {
 export const sr: Strategy = {
   key: "sr",
   primary: true,
-  defaults: { touches: 2, tol_atr: 0.3, lookback_swings: 40, sl_buffer_atr: 0.15 },
+  // require_structure: Model E step 3, the entry timeframe's structure must already point the trade's way.
+  defaults: { touches: 2, tol_atr: 0.3, lookback_swings: 40, sl_buffer_atr: 0.15, require_structure: true },
   vote(ctx, p): Vote {
     const list = levels(ctx, p);
     if (!list.length || ctx.s < 0) return { dir: 0 };
@@ -58,6 +59,7 @@ export const sr: Strategy = {
     const dir = pat.dir;
     const contextTrend = ctx.cx >= 0 ? ctx.C.st.trend[ctx.cx] : 0;
     if (contextTrend === -dir) return null;
+    if (bool(p, "require_structure") && ctx.E.st.trend[i] !== dir) return null;
     // The level that was tested: the candle reached it and closed on the right side.
     const tested = list.filter((level) => dir === 1 ? c.l[i] <= level.price + tol && c.c[i] > level.price : c.h[i] >= level.price - tol && c.c[i] < level.price);
     if (!tested.length) return null;
@@ -68,7 +70,7 @@ export const sr: Strategy = {
     const next = list.map((x) => x.price).filter((price) => dir * (price - entry) > 0.3 * risk).sort((a, b) => dir * (a - b));
     return {
       strategy: "sr", dir, type: "market", entry, sl, tp1: entry + dir * risk, tp2: next[0] ?? NaN, tp3: next[1] ?? null, trigger: entry, expiryBars: 1,
-      reasons: [`${dir === 1 ? "support" : "resistance"} ${fmt(level.price)} (${level.touches} touches)`, `${pat.name} rejection`, contextTrend ? "context trend agrees" : "context trend neutral"],
+      reasons: [`${dir === 1 ? "support" : "resistance"} ${fmt(level.price)} (${level.touches} touches)`, `${pat.name} rejection`, contextTrend ? "context trend agrees" : "context trend neutral", ...(bool(p, "require_structure") ? ["entry structure agrees"] : [])],
     };
   },
 };

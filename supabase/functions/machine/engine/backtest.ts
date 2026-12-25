@@ -1,7 +1,7 @@
 // Replay entry candles one by one. At each close the strategies see only closed candles of every timeframe;
 // trades are filled and managed on later candles only. A run can be split into time segments: open trades and
 // counters live in the state and continue in the next segment.
-import { analyse, closedIndex } from "./analysis.ts";
+import { analyse, closedIndex, knownSwings } from "./analysis.ts";
 import { agreement } from "./consensus.ts";
 import { DayTracker, minutesToWeeklyClose, newsBlocked, nyTime, periodLevels, type Ctx } from "./context.ts";
 import { closeNow, step, type Closed, type Costs, type Position } from "./sim.ts";
@@ -11,15 +11,32 @@ import type { Candles, EngineSettings, NewsEvent, Params } from "./types.ts";
 import { exitPlan, shapeSetup } from "./trade.ts";
 import { validate } from "./validate.ts";
 
+/** Closed-trade results per stream, for the loss limits (rulebook Section 16). */
+export interface StreamPnl {
+  day: string;
+  dayR: number;
+  week: string;
+  weekR: number;
+  streak: number;
+  pausedDay: string;
+}
+
 export interface RunState {
   open: Position[];
   daily: Record<string, { day: string; n: number }>;
+  pnl?: Record<string, StreamPnl>;
   counts: Record<string, number>;
   lastT: number;
   seq: number;
 }
 
-export const newState = (): RunState => ({ open: [], daily: {}, counts: {}, lastT: 0, seq: 0 });
+export const newState = (): RunState => ({ open: [], daily: {}, pnl: {}, counts: {}, lastT: 0, seq: 0 });
+
+/** Monday of the trading day's week (YYYY-MM-DD). */
+function weekOf(day: string) {
+  const d = new Date(`${day}T00:00:00Z`);
+  return new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86_400_000).toISOString().slice(0, 10);
+}
 
 export interface RunInput {
   entry: Candles;
@@ -61,6 +78,33 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
   const ms = entry.ms;
   const maxHold = input.maxHoldHours * 3_600_000;
   const count = (key: string) => (state.counts[key] = (state.counts[key] ?? 0) + 1);
+  const pnl = (state.pnl ??= {});
+  const risk = settings.risk;
+  /** Book a closed trade: counts, and the stream's day/week results and losing streak. */
+  const closed = (result: Closed) => {
+    trades.push(result);
+    const stream = result.position.stream;
+    if (result.position.ambiguous) count(`${stream}:ambiguous`);
+    const day = tradingDay(result.closedAt);
+    const week = weekOf(day);
+    const st = (pnl[stream] ??= { day, dayR: 0, week, weekR: 0, streak: 0, pausedDay: "" });
+    if (st.day !== day) { st.day = day; st.dayR = 0; }
+    if (st.week !== week) { st.week = week; st.weekR = 0; }
+    st.dayR += result.r;
+    st.weekR += result.r;
+    if (result.outcome === "sl" && result.r < 0) st.streak++;
+    else if (result.r > 0) st.streak = 0;
+    if (risk.max_consecutive_losses && st.streak >= risk.max_consecutive_losses) { st.pausedDay = day; st.streak = 0; }
+  };
+  /** Loss limits: no new trades for the rest of the day/week, or a pause after a losing streak. */
+  const limit = (stream: string, day: string): "daily_loss" | "weekly_loss" | "loss_pause" | null => {
+    const st = pnl[stream];
+    if (!st) return null;
+    if (st.pausedDay === day) return "loss_pause";
+    if (risk.daily_loss_r && st.day === day && st.dayR <= -risk.daily_loss_r) return "daily_loss";
+    if (risk.weekly_loss_r && st.week === weekOf(day) && st.weekR <= -risk.weekly_loss_r) return "weekly_loss";
+    return null;
+  };
   let lastBar = -1;
 
   for (let i = 0; i < entry.t.length; i++) {
@@ -88,12 +132,22 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
         continue;
       }
       if (result) {
-        trades.push(result);
+        closed(result);
         continue;
       }
       if (p.status === "open" && (toClose <= 15 || (p.filledAt !== null && now - p.filledAt >= maxHold))) {
-        trades.push(closeNow(p, bar, ms, input.costs, "time", toClose <= 15 ? "closed before the weekend" : "time limit"));
+        closed(closeNow(p, bar, ms, input.costs, "time", toClose <= 15 ? "closed before the weekend" : "time limit"));
         continue;
+      }
+      // Trailing stop after TP1, from closed-candle information only; it only ever tightens.
+      if (p.status === "open" && p.hits >= 1 && p.trail && p.trail !== "none" && Number.isFinite(E.atr[i])) {
+        let level = NaN;
+        if (p.trail === "atr") level = bar.c - p.dir * (p.trailAtr ?? 2) * E.atr[i];
+        else {
+          const sw = knownSwings(p.dir === 1 ? E.lows : E.highs, i, 1)[0];
+          if (sw) level = sw.price - p.dir * 0.1 * E.atr[i];
+        }
+        if (Number.isFinite(level) && p.dir * (level - p.sl) > 0 && p.dir * (bar.c - level) > 0) p.sl = level;
       }
       if (p.status === "pending" && toClose <= 15) {
         count(`${p.stream}:not_filled`);
@@ -142,7 +196,7 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
       if (!raw) continue;
       const setup = shapeSetup(raw, settings.trade);
       count(`${strategy.key}:setups`);
-      const solo = validate(setup, ctx, { news: blocked, dailyCount: daily(strategy.key), busy: busy(strategy.key) });
+      const solo = validate(setup, ctx, { news: blocked, dailyCount: daily(strategy.key), busy: busy(strategy.key) }) ?? limit(strategy.key, day);
       if (solo) count(`${strategy.key}:${solo}`);
       else open(strategy.key, setup, [strategy.key]);
       if (withConsensus && !consensusDone) {
@@ -151,7 +205,7 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
           count("consensus:no_agreement");
           continue;
         }
-        const reason = validate(setup, ctx, { news: blocked, dailyCount: daily("consensus"), busy: busy("consensus") });
+        const reason = validate(setup, ctx, { news: blocked, dailyCount: daily("consensus"), busy: busy("consensus") }) ?? limit("consensus", day);
         if (reason) count(`consensus:${reason}`);
         else {
           open("consensus", { ...setup, reasons: [...setup.reasons, `agreed: ${agree.agree.join(", ")}`] }, agree.agree);
@@ -164,7 +218,7 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
   if (input.final && lastBar >= 0) {
     const bar = { t: entry.t[lastBar], o: entry.o[lastBar], h: entry.h[lastBar], l: entry.l[lastBar], c: entry.c[lastBar], sp: entry.sp[lastBar] };
     for (const p of state.open) {
-      if (p.status === "open") trades.push(closeNow(p, bar, ms, input.costs, "open", "still open when the test period ended"));
+      if (p.status === "open") closed(closeNow(p, bar, ms, input.costs, "open", "still open when the test period ended"));
       else count(`${p.stream}:not_filled`);
     }
     state.open = [];

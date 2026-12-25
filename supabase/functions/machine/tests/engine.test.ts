@@ -227,3 +227,71 @@ Deno.test("metrics add up", () => {
   assertEquals(s.longest_losing_streak, 2);
   assertEquals(s.avg_hold_minutes, 80);
 });
+
+// ---- Rulebook v1.0 additions ----
+
+Deno.test("rulebook TP model 'capped': fixed 1R/2R/3R, but never beyond the first liquidity", () => {
+  const base = { strategy: "x", dir: 1 as const, type: "market" as const, entry: 100, sl: 99, tp1: 101, tp2: 101.6, tp3: 105, trigger: 100, expiryBars: 1, reasons: [] };
+  const trade = { ...SETTINGS.trade, tp_mode: "capped" as const, tp1_r: 1, tp2_r: 2, tp3_r: 3 };
+  // Liquidity at 101.6 comes before 2R: TP2 is the liquidity; the second pool (105) is beyond 3R: TP3 = 3R.
+  let s = shapeSetup(base, trade);
+  assertAlmostEquals(s.tp1, 101, 1e-9); assertAlmostEquals(s.tp2, 101.6, 1e-9); assertAlmostEquals(s.tp3!, 103, 1e-9);
+  // Liquidity far away: plain 1R/2R/3R.
+  s = shapeSetup({ ...base, tp2: 110, tp3: 120 }, trade);
+  assertAlmostEquals(s.tp2, 102, 1e-9); assertAlmostEquals(s.tp3!, 103, 1e-9);
+  // Liquidity closer than TP1: TP2 < TP1, so validation rejects the trade (bad levels) rather than inventing a target.
+  s = shapeSetup({ ...base, tp2: 100.5, tp3: 100.8 }, trade);
+  assert(s.tp2 < s.tp1);
+});
+
+Deno.test("rulebook break-even at +1R (without waiting for TP1)", () => {
+  const p = position({ type: "market", trigger: 100, tp1: 102, tp2: 103, tp3: 104, beAfter: 0, beAtR: 1 });
+  step(p, bar(1, 100, 100.1, 99.9, 100), 300_000, { spread: 0, minSpread: 0, slippage: 0 }, 9); // fills at 100
+  step(p, bar(2, 100, 101.2, 100, 101), 300_000, { spread: 0, minSpread: 0, slippage: 0 }, 9); // +1.2R: stop to entry
+  assertAlmostEquals(p.sl, 100, 1e-9);
+  const out = step(p, bar(3, 100.5, 100.6, 99.5, 99.8), 300_000, { spread: 0, minSpread: 0, slippage: 0 }, 9);
+  assert(out && out !== "drop");
+  assertAlmostEquals((out as { r: number }).r, 0, 1e-9);
+});
+
+Deno.test("rulebook: a candle that touches the stop and the next target is marked ambiguous (stop counted)", () => {
+  const p = position({ type: "market", trigger: 100 });
+  step(p, bar(1, 100, 100.1, 99.9, 100), 300_000, { spread: 0, minSpread: 0, slippage: 0 }, 9);
+  const out = step(p, bar(2, 100, 101.5, 98.5, 100), 300_000, { spread: 0, minSpread: 0, slippage: 0 }, 9);
+  assert(out && out !== "drop");
+  assertEquals((out as { outcome: string }).outcome, "sl");
+  assertEquals(p.ambiguous, true);
+});
+
+Deno.test("rulebook loss limits: daily loss, weekly loss and the losing-streak pause stop new trades", () => {
+  const data = frames(m5);
+  const go = (risk: Record<string, unknown>) => runSegment({
+    entry: data.M5, setup: data.H1, context: data.H4, from: data.M5.t[0], to: Infinity, strategies: ["price_action"], params: { price_action: { model: "trend" } },
+    settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null, ...risk } }, news: [],
+    costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(),
+  });
+  const free = go({});
+  const capped = go({ daily_loss_r: 2, weekly_loss_r: 5, max_consecutive_losses: 3 });
+  assert(capped.trades.length < free.trades.length, "limits must remove trades");
+  assert((capped.state.counts["price_action:loss_pause"] ?? 0) + (capped.state.counts["price_action:daily_loss"] ?? 0) + (capped.state.counts["price_action:weekly_loss"] ?? 0) > 0);
+  // No trading day may lose more than the 2R limit plus the trades already open when it was reached.
+  const byDay: Record<string, number> = {};
+  for (const t of capped.trades) { const d = tradingDay(t.closedAt); byDay[d] = (byDay[d] ?? 0) + t.r; }
+  assert(Object.values(byDay).every((r) => r > -6), "a day lost far more than the limit");
+});
+
+Deno.test("no look-ahead for the new models (breakout, price action G, rulebook S/R, SMC, AMD)", () => {
+  const strategies = ["breakout", "price_action", "sr", "smc", "amd"];
+  const go = (data: ReturnType<typeof frames>) => runSegment({
+    entry: data.M5, setup: data.H1, context: data.H4, from: data.M5.t[0], to: Infinity, strategies, params: {},
+    settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null } }, news: [],
+    costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(),
+  });
+  const cut = Date.parse("2017-07-01T00:00:00Z");
+  const full = go(frames(m5));
+  const part = go(frames(slice(m5, 0, cut)));
+  const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.stream}|${t.position.createdAt}|${t.position.dir}|${t.r}`);
+  assertEquals(settled(part.trades), settled(full.trades));
+  const streams = new Set(full.trades.map((t) => t.position.stream));
+  assert(streams.has("breakout"), "Model C made no trades on 2017 data");
+});

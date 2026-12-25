@@ -37,6 +37,13 @@ export interface Position {
   /** Target index (1 = TP1, 2 = TP2) after which the stop moves to entry; 0 = never. */
   beAfter: number;
   beLockR: number;
+  /** Move the stop to entry once price has gone this many R in profit (0 = off). */
+  beAtR?: number;
+  /** Trailing stop after TP1 (managed by the backtester, which knows ATR and swings). */
+  trail?: "none" | "atr" | "swing";
+  trailAtr?: number;
+  /** The stop and the next target were both inside one candle: counted as the stop (conservative), marked here. */
+  ambiguous?: boolean;
 }
 
 export interface Closed {
@@ -125,9 +132,12 @@ export function step(p: Position, bar: Bar, ms: number, costs: Costs, lateLimit:
     p.realized += (share * d * (price - p.fill)) / risk;
     p.left -= share;
   };
+  const levels = p.tp3 !== null ? [p.tp1, p.tp2, p.tp3] : [p.tp1, p.tp2];
   // Stop first (a gap through the stop exits at the open, worse than the stop).
   const stopHit = d === 1 ? exitLow <= p.sl : exitHigh >= p.sl;
   if (stopHit) {
+    const next = levels[p.hits];
+    if (!filledNow && next !== undefined && (d === 1 ? exitHigh >= next : exitLow <= next)) p.ambiguous = true;
     const gapped = d === 1 ? exitOpen < p.sl : exitOpen > p.sl;
     const price = (gapped ? exitOpen : p.sl) - d * costs.slippage;
     book(price, p.left);
@@ -136,7 +146,6 @@ export function step(p: Position, bar: Bar, ms: number, costs: Costs, lateLimit:
   }
   if (filledNow) return null;
   const share = p.shares;
-  const levels = p.tp3 !== null ? [p.tp1, p.tp2, p.tp3] : [p.tp1, p.tp2];
   while (p.hits < levels.length) {
     const level = levels[p.hits];
     const reached = d === 1 ? exitHigh >= level : exitLow <= level;
@@ -144,6 +153,9 @@ export function step(p: Position, bar: Bar, ms: number, costs: Costs, lateLimit:
     book(level, share[p.hits] ?? 0);
     p.hits++;
     if (p.beAfter > 0 && p.hits === p.beAfter) p.sl = p.fill + d * p.beLockR * risk;
+  }
+  if (p.beAtR && p.beAtR > 0 && d * (p.sl - p.fill) < 0 && (d === 1 ? exitHigh : exitLow) * d >= (p.fill + d * p.beAtR * risk) * d) {
+    p.sl = p.fill + d * p.beLockR * risk;
   }
   if (p.hits === levels.length || p.left <= 1e-9) {
     return finish(p, bar.t + ms, (["tp1", "tp2", "tp3"][p.hits - 1]) as Closed["outcome"], "all targets reached");

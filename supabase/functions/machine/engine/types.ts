@@ -63,21 +63,29 @@ export interface NewsEvent {
 
 export interface RiskSettings {
   min_rr: number;
-  max_signals_per_day: number;
+  /** null or 0: no limit on the number of signals a day. */
+  max_signals_per_day: number | null;
   atr_period: number;
   sl_atr_min: number;
   sl_atr_max: number;
   max_spread_points: number | null;
   late_entry_atr: number;
   stale_data_seconds: number;
+  /** Stop new trades for the rest of the trading day after this loss in R (null: off). Rulebook: candidate 2R. */
+  daily_loss_r?: number | null;
+  /** Stop new trades for the rest of the week after this loss in R (null: off). Candidate 5R. */
+  weekly_loss_r?: number | null;
+  /** Pause for the rest of the trading day after this many losses in a row (null: off). Candidate 3. */
+  max_consecutive_losses?: number | null;
 }
 
 /** How trades are managed: every value comes from Admin → Controls → Trade management (or a job's own values). */
 export interface TradeSettings {
   /** TP1 distance in R (multiples of the risk). */
   tp1_r: number;
-  /** "liquidity": TP2/TP3 at the nearest liquidity; "fixed": TP2/TP3 at fixed R. */
-  tp_mode: "liquidity" | "fixed";
+  /** "liquidity": TP2/TP3 at the nearest liquidity; "fixed": TP2/TP3 at fixed R;
+   *  "capped": TP2/TP3 at fixed R, but never beyond the nearest liquidity (rulebook Section 15). */
+  tp_mode: "liquidity" | "fixed" | "capped";
   tp2_r: number;
   /** null or 0: no TP3. */
   tp3_r: number | null;
@@ -86,10 +94,15 @@ export interface TradeSettings {
   /** Percent of the position closed at TP1 and at TP2; the rest closes at TP3 (or at TP2 without TP3). */
   tp1_close_pct: number;
   tp2_close_pct: number;
-  /** Move the stop to entry after this target. */
-  breakeven: "tp1" | "tp2" | "never";
+  /** Move the stop to entry after this target, or ("r") once price has gone breakeven_r in profit. */
+  breakeven: "tp1" | "tp2" | "r" | "never";
   /** Profit to lock when moving the stop (in R, 0 = exactly entry). */
   breakeven_lock_r: number;
+  /** With breakeven "r": the profit in R that moves the stop. */
+  breakeven_r?: number;
+  /** Trailing stop after TP1: by ATR (trail_atr × ATR from the close) or behind the last confirmed swing. */
+  trail?: "none" | "atr" | "swing";
+  trail_atr?: number;
   max_hold_intraday_hours: number;
   max_hold_swing_hours: number;
   /** Lowest spread assumed for fills (USD), when the data has none or less. */
@@ -102,7 +115,7 @@ export interface TradeSettings {
 
 export const DEFAULT_TRADE: TradeSettings = {
   tp1_r: 1, tp_mode: "liquidity", tp2_r: 2, tp3_r: 3, tp_min_r: 0.3, tp1_close_pct: 33, tp2_close_pct: 33,
-  breakeven: "tp1", breakeven_lock_r: 0, max_hold_intraday_hours: 24, max_hold_swing_hours: 120, min_spread: 0.15, slippage: 0.03, commission: 0,
+  breakeven: "tp1", breakeven_lock_r: 0, breakeven_r: 1, trail: "none", trail_atr: 2, max_hold_intraday_hours: 24, max_hold_swing_hours: 120, min_spread: 0.15, slippage: 0.03, commission: 0,
 };
 
 export interface EngineSettings {

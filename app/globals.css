@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation: none !important; transition: none !important; } }
+body { @apply bg-ink text-slate-100 font-sans antialiased; }
+[dir="rtl"] body { font-family: "Noto Sans Arabic", Inter, system-ui, sans-serif; }
+::selection { background: rgba(99, 102, 241, 0.45); }
+
+@layer components {
+  .wrap { @apply mx-auto w-full max-w-6xl px-5 sm:px-8; }
+  .section { @apply py-16 sm:py-24; }
+  .eyebrow { @apply inline-flex items-center gap-2 rounded-full border border-primary-500/30 bg-primary-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-primary-300; }
+  .h-display { @apply font-display text-4xl font-bold leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl; }
+  .h-section { @apply font-display text-3xl font-bold tracking-tight sm:text-4xl; }
+  .lead { @apply text-base leading-8 text-muted sm:text-lg; }
+  .card { @apply rounded-2xl border border-line bg-card/80 shadow-card; }
+  .card-hover { @apply transition duration-300 hover:-translate-y-1 hover:border-primary-500/40; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:ring-offset-2 focus-visible:ring-offset-ink disabled:cursor-not-allowed disabled:opacity-60; }
+  .btn-primary { @apply btn bg-primary-500 text-white shadow-glow hover:bg-primary-400; }
+  .btn-ghost { @apply btn border border-line bg-white/[0.03] text-slate-100 hover:border-primary-500/50 hover:bg-white/[0.06]; }
+  .btn-danger { @apply btn border border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20; }
+  .btn-sm { @apply px-3 py-2 text-xs; }
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.04] px-3 py-1 text-xs font-medium text-slate-300; }
+  .input { @apply w-full rounded-xl border border-line bg-surface px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 transition focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30; }
+  .label { @apply mb-1.5 block text-sm font-medium text-slate-200; }
+  .hint { @apply mt-1 text-xs text-muted; }
+  .notice { @apply rounded-xl border px-4 py-3 text-sm; }
+  .notice-ok { @apply notice border-emerald-500/30 bg-emerald-500/10 text-emerald-200; }
+  .notice-error { @apply notice border-rose-500/30 bg-rose-500/10 text-rose-200; }
+  .notice-info { @apply notice border-primary-500/30 bg-primary-500/10 text-primary-300; }
+  .gradient-text { @apply bg-gradient-to-r from-primary-400 via-primary-300 to-accent bg-clip-text text-transparent; }
+}
+
+.prose-tt { @apply max-w-3xl text-[15px] leading-8 text-slate-300; }
+.prose-tt h2 { @apply mt-10 mb-3 font-display text-2xl font-bold text-white; }
+.prose-tt h3 { @apply mt-8 mb-2 font-display text-xl font-semibold text-white; }
+.prose-tt p { @apply my-4; }
+.prose-tt ul { @apply my-4 list-disc space-y-2 ps-6; }
+.prose-tt ol { @apply my-4 list-decimal space-y-2 ps-6; }
+.prose-tt strong { @apply font-semibold text-white; }
+.prose-tt a { @apply font-medium text-primary-300 underline underline-offset-4 hover:text-primary-400; }
+
+.bg-grid { background-image: linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px); background-size: 56px 56px; }

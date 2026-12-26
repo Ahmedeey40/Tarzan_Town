@@ -34,13 +34,13 @@ export function shapeSetup(setup: FixedSetup, trade: TradeSettings): Setup {
 }
 
 /** The exit plan stored on each position (so a position keeps its plan even if the settings change). */
-export function exitPlan(trade: TradeSettings, hasTp3: boolean) {
+export function exitPlan(trade: TradeSettings, hasTp3: boolean, fixedRR = false) {
   return {
     shares: shares(trade.tp1_close_pct, trade.tp2_close_pct, hasTp3),
-    beAfter: trade.breakeven === "tp1" ? 1 : trade.breakeven === "tp2" ? 2 : 0,
+    beAfter: fixedRR ? 0 : trade.breakeven === "tp1" ? 1 : trade.breakeven === "tp2" ? 2 : 0,
     beLockR: trade.breakeven_lock_r,
     beAtR: trade.breakeven === "r" ? (trade.breakeven_r ?? 1) : 0,
-    trail: trade.trail ?? "none",
+    trail: fixedRR ? "none" : trade.trail ?? "none",
     trailAtr: trade.trail_atr ?? 2,
   };
 }

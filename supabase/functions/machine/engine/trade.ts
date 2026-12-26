@@ -2,9 +2,16 @@
 import { shares } from "./sim.ts";
 import type { Setup, TradeSettings } from "./types.ts";
 
-export function shapeSetup(setup: Setup, trade: TradeSettings): Setup {
+/** fixedRR: one target at this many R, whatever the trade management says about TP levels. */
+export type FixedSetup = Setup & { fixedRR?: number };
+
+export function shapeSetup(setup: FixedSetup, trade: TradeSettings): Setup {
   const risk = Math.abs(setup.entry - setup.sl);
   const d = setup.dir;
+  if (setup.fixedRR) {
+    // tp2 sits a hair beyond tp1 only because checks require an order; nothing is left open after tp1.
+    return { ...setup, tp1: setup.entry + d * setup.fixedRR * risk, tp2: setup.entry + d * (setup.fixedRR + 0.001) * risk, tp3: null };
+  }
   const out = { ...setup, tp1: setup.entry + d * trade.tp1_r * risk };
   if (trade.tp_mode === "fixed") {
     out.tp2 = setup.entry + d * trade.tp2_r * risk;

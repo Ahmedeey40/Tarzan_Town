@@ -234,6 +234,55 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
   }
 }
 
+/** Send one Telegram warning per machine-state transition; retries failed deliveries without cron spam. */
+async function notifyMachineState(db: DB, secret: string, controls: Awaited<ReturnType<typeof loadSettings>>["controls"], marketDataResult: unknown, scannerResult: unknown) {
+  if (!controls.telegram_machine_alerts || !controls.master) return;
+  const now = Date.now();
+  const [{ data: beats }, { data: sources }, { data: candles }, { data: previous }] = await Promise.all([
+    db.from("worker_heartbeats").select("worker,status,last_seen").in("worker", ["market_data", "signal_scanner"]),
+    db.from("market_data_sources").select("name,kind,last_ok_at,last_error").eq("enabled", true),
+    db.from("market_candles").select("t,o,h,l,c,sp").eq("symbol", "XAUUSD").eq("tf", "M5").order("t", { ascending: false }).limit(100),
+    db.from("worker_heartbeats").select("status,last_seen").eq("worker", "machine_alerts").maybeSingle(),
+  ]);
+  const beat = (name: string) => (beats ?? []).find((row: {worker:string}) => row.worker === name);
+  const marketBeat = beat("market_data");
+  const scannerBeat = beat("signal_scanner");
+  const liveSource = (sources ?? []).find((row: {kind:string}) => row.kind === "live");
+  const marketFresh = Boolean(marketBeat?.last_seen && now - Date.parse(marketBeat.last_seen) < 3 * 60_000 && liveSource?.last_ok_at && now - Date.parse(liveSource.last_ok_at) < 15 * 60_000 && marketDataResult !== "error");
+  const scanner = scannerResult as {status?: string} | string;
+  const scannerStatus = typeof scanner === "string" ? scanner : scanner?.status ?? "unknown";
+  const scannerBad = controls.auto && controls.scanner && (!scannerBeat?.last_seen || now - Date.parse(scannerBeat.last_seen) >= 3 * 60_000 || ["error", "stale", "warning", "news_unavailable", "insufficient_history", "data_mismatch"].includes(scannerStatus));
+  const bars = [...(candles ?? [])].reverse().filter((bar: {t:string}) => Date.parse(bar.t) + 5 * 60_000 <= now);
+  let condition = "normal";
+  if (bars.length < 40 || !bars.at(-1)?.t || now - (Date.parse(bars.at(-1).t) + 5 * 60_000) > 10 * 60_000) condition = "no_fresh_data";
+  else {
+    const tr = bars.map((bar: {o:number;h:number;l:number;c:number}, i: number) => { const previousClose = bars[i - 1]?.c ?? bar.o; return Math.max(bar.h - bar.l, Math.abs(bar.h - previousClose), Math.abs(bar.l - previousClose)); });
+    const baselineValues = tr.slice(-96, -12).sort((a: number,b: number) => a-b);
+    const baseline = baselineValues[Math.floor(baselineValues.length / 2)] ?? 0;
+    const recentAtr = tr.slice(-12).reduce((sum: number, value: number) => sum + value, 0) / 12;
+    const latestRatio = baseline > 0 ? tr.at(-1) / baseline : 0;
+    const atrRatio = baseline > 0 ? recentAtr / baseline : 0;
+    const window = bars.slice(-12);
+    const netMove = Math.abs(window.at(-1).c - window[0].o);
+    const pathMove = window.reduce((sum: number, bar: {o:number;c:number}) => sum + Math.abs(bar.c - bar.o), 0);
+    const efficiency = pathMove > 0 ? netMove / pathMove : 0;
+    if (latestRatio >= 2.5) condition = "unusual"; else if (atrRatio >= 1.6) condition = "heavy"; else if (efficiency <= 0.2 && atrRatio < 1.3) condition = "range";
+  }
+  const issues: string[] = [];
+  if (!marketFresh) issues.push("market_data_warning");
+  if (scannerBad) issues.push("scanner_warning");
+  if (["unusual", "heavy", "range", "no_fresh_data"].includes(condition)) issues.push(condition);
+  const stateKey = issues.length ? issues.sort().join("+") : "healthy";
+  if (previous?.status === stateKey || (!previous && stateKey === "healthy")) return;
+  const labels: Record<string, string> = { market_data_warning: "Market data is stale, unavailable, or its live source is not updating.", scanner_warning: "The XAUUSD signal scanner is offline or reporting a warning/error.", unusual: "Unusual XAUUSD movement detected from closed M5 candles (latest range >= 2.5x baseline).", heavy: "Heavy XAUUSD market conditions detected (12-bar ATR >= 1.6x baseline).", range: "Range-bound XAUUSD conditions detected (efficiency <= 0.20).", no_fresh_data: "No sufficiently fresh closed XAUUSD M5 candle data is available." };
+  const message = stateKey === "healthy" ? "✅ <b>Tarzan Town — MACHINE RECOVERED</b>\nXAUUSD machine and market data are healthy again." : "⚠️ <b>Tarzan Town — MACHINE WARNING</b>\n" + issues.map((key) => "• " + labels[key]).join("\n");
+  const eventKey = "machine:" + stateKey + ":" + (previous?.last_seen ?? "initial");
+  const response = await fetch((Deno.env.get("SUPABASE_URL") ?? "") + "/functions/v1/telegram-bot", { method: "POST", headers: { "content-type": "application/json", "x-machine-secret": secret }, body: JSON.stringify({ action: "machine_alert", event_key: eventKey, state_key: stateKey, message }), signal: AbortSignal.timeout(20_000) });
+  const result = await response.json().catch(() => ({ ok: false }));
+  if (!response.ok || result?.ok !== true) { await log(db, "machine_alerts", "warning", "Telegram machine alert delivery failed", { state_key: stateKey, response: result }).catch(() => {}); return; }
+  await heartbeat(db, "machine_alerts", stateKey, { message, event_key: eventKey, sent: result.sent ?? 0 });
+  await log(db, "machine_alerts", "info", stateKey === "healthy" ? "Machine recovered; Telegram alert sent" : "Machine warning; Telegram alert sent", { state_key: stateKey, sent: result.sent ?? 0 }).catch(() => {});
+}
 async function tick(secret: string) {
   const db = serviceDb();
   const started = Date.now();
@@ -244,6 +293,7 @@ async function tick(secret: string) {
   result.news_calendar = calendar;
   try {
     result.signal_scanner = await scanLiveSignal(db, Date.now(), secret, calendar.status === "fresh", engine, controls);
+    await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await log(db, "signal_scanner", "error", message).catch(() => {});

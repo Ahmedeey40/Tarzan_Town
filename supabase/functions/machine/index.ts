@@ -328,6 +328,13 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
   const { data: previous } = await db.from("worker_heartbeats").select("status,info").eq("worker", "daily_backtest").maybeSingle();
   const previousInfo = (previous?.info ?? {}) as Record<string, unknown>;
   const checkedAt = typeof previousInfo.checked_at === "string" ? Date.parse(previousInfo.checked_at) : 0;
+  if (previousInfo.run_date === runDate && typeof previousInfo.job_id === "string") {
+    const { data: currentJob } = await db.from("backtest_jobs").select("status").eq("id", previousInfo.job_id).maybeSingle();
+    if (currentJob) {
+      await heartbeat(db, "daily_backtest", currentJob.status, { ...previousInfo, checked_at: now.toISOString() });
+      return;
+    }
+  }
   if (previousInfo.run_date === runDate && previous?.status !== "waiting_for_data" && previous?.status !== "waiting_for_slot") return;
   if (previousInfo.run_date === runDate && checkedAt && Date.now() - checkedAt < 60 * 60_000) return;
   const { data: locked } = await db.rpc("machine_lock", { p_name: "daily_backtest", p_seconds: 45 });
@@ -337,6 +344,11 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
     const { data: existing } = await db.from("backtest_jobs").select("id,status").eq("name", name).limit(1).maybeSingle();
     if (existing) {
       await heartbeat(db, "daily_backtest", existing.status, { run_date: runDate, job_id: existing.id, checked_at: now.toISOString() });
+      return;
+    }
+    const { data: previousDaily } = await db.from("backtest_jobs").select("id,name,status").like("name", "Daily auto test — BBR FVG M5 — %").in("status", ["queued", "running", "paused"]).limit(1).maybeSingle();
+    if (previousDaily) {
+      await heartbeat(db, "daily_backtest", "waiting_for_previous_job", { run_date: runDate, previous_job_id: previousDaily.id, previous_job_name: previousDaily.name, checked_at: now.toISOString(), reason: "Waiting for the previous daily backtest to finish." });
       return;
     }
     const dateTo = new Date(Date.UTC(Number(get("year")), Number(get("month")) - 1, Number(get("day")) - 1));

@@ -87,7 +87,7 @@ const jobSchema = z.object({
     trade: SETTING_SCHEMAS.trade.optional(),
     strategy_params: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   }).optional(),
-}).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] });
+}).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] }).refine((job) => !job.strategy_keys.includes("bbr_fvg") || job.timeframes.includes("M5"), { path: ["timeframes"] });
 
 export async function createBacktestJob(input: unknown): Promise<Result> {
   const { t } = getT();

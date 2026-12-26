@@ -174,7 +174,28 @@ async function handleMachine(request: Request) {
   const { data: authorized, error: authError } = await db.rpc("machine_cron_ok", { p_secret: secret });
   if (authError || authorized !== true) return json({ ok: false }, 401);
 
-  const body = (await request.json().catch(() => ({}))) as { action?: string; signal_id?: string };
+  const body = (await request.json().catch(() => ({}))) as { action?: string; signal_id?: string; event_key?: string; state_key?: string; message?: string };
+  if (body.action === "machine_alert") {
+    if (!/^[A-Za-z0-9:_+-]{1,240}$/.test(body.event_key ?? "") || !/^[A-Za-z0-9_+:-]{1,160}$/.test(body.state_key ?? "") || typeof body.message !== "string" || body.message.length < 5 || body.message.length > 3500) return json({ ok: false, code: "bad_request" }, 400);
+    if (controls.telegram_machine_alerts !== true) return json({ ok: true, skipped: "machine_alerts_off", sent: 0 });
+    const { data: prior } = await db.from("machine_alert_events").select("status").eq("event_key", body.event_key).maybeSingle();
+    if (prior?.status === "sent") return json({ ok: true, skipped: "duplicate", sent: 0 });
+    const saved = await db.from("machine_alert_events").upsert({ event_key: body.event_key, state_key: body.state_key, message: body.message, status: "pending" }, { onConflict: "event_key" });
+    if (saved.error) return json({ ok: false, code: "event_save_failed" }, 500);
+    const { data: admins, error: adminError } = await db.from("profiles").select("id").in("role", ["admin", "super_admin"]);
+    if (adminError) return json({ ok: false, code: "admin_lookup_failed" }, 500);
+    const adminIds = (admins ?? []).map((row: {id:string}) => row.id);
+    if (!adminIds.length) return json({ ok: false, code: "no_admins" }, 503);
+    const { data: links, error: linkError } = await db.from("telegram_links").select("user_id,chat_id").in("user_id", adminIds);
+    if (linkError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
+    if (!links?.length) return json({ ok: false, code: "no_admin_telegram" }, 503);
+    let sent = 0, failed = 0;
+    for (const link of links as {user_id:string;chat_id:number}[]) { const delivery = await send(Number(link.chat_id), body.message); if (delivery.ok) sent++; else failed++; }
+    const status = sent > 0 && failed === 0 ? "sent" : "failed";
+    const { error: updateError } = await db.from("machine_alert_events").update({ status, sent_count: sent, failed_count: failed, sent_at: status === "sent" ? new Date().toISOString() : null, error: failed ? "One or more admin Telegram deliveries failed" : null }).eq("event_key", body.event_key);
+    if (updateError) return json({ ok: false, code: "event_update_failed" }, 500);
+    return json({ ok: status === "sent", sent, failed, eligible: links.length });
+  }
   if (body.action !== "signal" || !body.signal_id || !/^[0-9a-f-]{36}$/i.test(body.signal_id)) {
     return json({ ok: false, code: "bad_request" }, 400);
   }

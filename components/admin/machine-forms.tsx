@@ -220,6 +220,7 @@ export function JobForm({ strategies, labels, defaultSlippage }: {
     params: { spread: costs.spread, slippage: costs.slippage },
   }));
   const timeframeOptions = job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" ? ["M5"] : TIMEFRAMES;
+  const years = Array.from({ length: Math.min(10, Number(today.slice(0, 4)) - 2016) }, (_, i) => String(Number(today.slice(0, 4)) - i));
   return (
     <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="space-y-4">
       <label className="block"><span className="label">{labels.name}</span><input required minLength={2} maxLength={120} value={job.name} onChange={(event) => setJob({ ...job, name: event.target.value })} className="input" /></label>
@@ -241,6 +242,12 @@ export function JobForm({ strategies, labels, defaultSlippage }: {
           ))}
         </div>
         {job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" && <p className="mt-2 text-xs text-amber-200">BBR + FVG is M5-only. M5 is selected automatically.</p>}
+      </div>
+      <div>
+        <span className="label">Quick year</span>
+        <div className="flex flex-wrap gap-2">
+          {years.map((year) => <button key={year} type="button" aria-pressed={job.date_from === `${year}-01-01` && job.date_to === (year === today.slice(0, 4) ? today : `${year}-12-31`)} onClick={() => setJob((current) => ({ ...current, date_from: `${year}-01-01`, date_to: year === today.slice(0, 4) ? today : `${year}-12-31` }))} className={`rounded-lg border px-3 py-1.5 text-sm ${job.date_from === `${year}-01-01` && job.date_to === (year === today.slice(0, 4) ? today : `${year}-12-31`) ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{year}</button>)}
+        </div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block"><span className="label">{labels.from}</span><input type="date" required value={job.date_from} max={job.date_to} onChange={(event) => setJob({ ...job, date_from: event.target.value })} className="input" /></label>

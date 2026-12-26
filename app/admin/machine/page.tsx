@@ -45,7 +45,7 @@ const words = {
     market: "Gold market", marketOpen: "MARKET OPEN", marketClosed: "MARKET CLOSED", marketBreak: "DAILY BREAK", marketSchedule: "Based on the Admin-configured trading hours; confirm against the broker symbol specification.",
     data: "Market data", fresh: "FRESH", stale: "STALE", marketClosedData: "MARKET CLOSED", waitingOpen: "WAITING FOR MARKET OPEN", lastScan: "Last scanner activity",
     sessions: "Trading sessions", open: "OPEN", closed: "CLOSED", next: "Next change", opensIn: "opens in", closesIn: "closes in",
-    condition: "Live XAUUSD market condition", normal: "NORMAL", unusual: "UNUSUAL MOVEMENT", heavy: "HEAVY MARKET", range: "RANGE MARKET", unavailable: "NO FRESH DATA",
+    condition: "Live XAUUSD market condition", marketClosedCondition: "MARKET CLOSED", normal: "NORMAL", unusual: "UNUSUAL MOVEMENT", heavy: "HEAVY MARKET", range: "RANGE MARKET", unavailable: "NO FRESH DATA",
     reason: "Measured from closed XAUUSD M5 candles. It does not change the strategy or force a signal.",
     alerts: "Telegram signal delivery", alertsOn: "ON", alertsOff: "OFF", alertsNote: "Signal delivery and machine warning alerts use separate switches.",
     workers: "Workers", noWorkers: "No worker heartbeat has been recorded yet.", workerOk: "ONLINE", workerOffline: "OFFLINE",
@@ -58,7 +58,7 @@ const words = {
     market: "Suuqa dahabka", marketOpen: "SUUQA WUU FURAN YAHAY", marketClosed: "SUUQA WUU XIRAN YAHAY", marketBreak: "NASASHADA MAALINTA", marketSchedule: "Waxaa lagu saleeyay saacadaha Admin-ka lagu dejiyey; broker-ka XAUUSD saacaddiisa rasmiga ah waa in la xaqiijiyaa.",
     data: "Xogta suuqa", fresh: "CUSUB", stale: "DUUG AH", marketClosedData: "SUUQA WUU XIRAN YAHAY", waitingOpen: "SUGAYA FURITAANKA SUUQA", lastScan: "Baaritaankii ugu dambeeyay",
     sessions: "Waqtiyada suuqa", open: "FURAN", closed: "XIRAN", next: "Isbeddelka xiga", opensIn: "wuxuu furmayaa", closesIn: "wuxuu xir mayaa",
-    condition: "Xaaladda XAUUSD ee hadda", normal: "CAADI", unusual: "DHAQDHAQAAQ AAN CAADI AHAYN", heavy: "SUUQ CULUS", range: "SUUQ RANGE AH", unavailable: "XOG CUSUB MA JIRTO",
+    condition: "Xaaladda XAUUSD ee hadda", marketClosedCondition: "SUUQA WUU XIRAN YAHAY", normal: "CAADI", unusual: "DHAQDHAQAAQ AAN CAADI AHAYN", heavy: "SUUQ CULUS", range: "SUUQ RANGE AH", unavailable: "XOG CUSUB MA JIRTO",
     reason: "Waxaa laga xisaabiyey candles M5 oo xirmay. Ma beddelayso strategy-ga mana khasbayso signal.",
     alerts: "Dirista signal-ka Telegram", alertsOn: "SHIDAN", alertsOff: "DANSAN", alertsNote: "Dirista signal-ka iyo digniinaha mashiinka waa laba dejin oo kala duwan.",
     workers: "Shaqaalaha mashiinka", noWorkers: "Weli lama helin heartbeat shaqaale.", workerOk: "ONLINE", workerOffline: "OFFLINE",
@@ -71,7 +71,7 @@ const words = {
     market: "سوق الذهب", marketOpen: "السوق مفتوح", marketClosed: "السوق مغلق", marketBreak: "استراحة يومية", marketSchedule: "حسب ساعات التداول المضبوطة في الإدارة؛ يجب تأكيدها وفق مواصفات الوسيط.",
     data: "بيانات السوق", fresh: "حديثة", stale: "قديمة", marketClosedData: "السوق مغلق", waitingOpen: "بانتظار افتتاح السوق", lastScan: "آخر فحص",
     sessions: "جلسات التداول", open: "مفتوحة", closed: "مغلقة", next: "التغيير التالي", opensIn: "تفتح خلال", closesIn: "تغلق خلال",
-    condition: "حالة XAUUSD الحالية", normal: "طبيعي", unusual: "حركة غير معتادة", heavy: "سوق نشط جداً", range: "سوق عرضي", unavailable: "لا توجد بيانات حديثة",
+    condition: "حالة XAUUSD الحالية", marketClosedCondition: "السوق مغلق", normal: "طبيعي", unusual: "حركة غير معتادة", heavy: "سوق نشط جداً", range: "سوق عرضي", unavailable: "لا توجد بيانات حديثة",
     reason: "تم القياس من شموع M5 المغلقة. لا يغير ذلك الاستراتيجية ولا يفرض إشارة.",
     alerts: "إرسال إشارات تيليجرام", alertsOn: "مفعل", alertsOff: "متوقف", alertsNote: "إرسال الإشارات وتنبيهات الآلة لهما مفتاحان منفصلان.",
     workers: "عمليات الآلة", noWorkers: "لم يتم تسجيل نبضات العمليات بعد.", workerOk: "متصل", workerOffline: "غير متصل",
@@ -115,12 +115,12 @@ export default async function MachineOverview() {
   const marketBeatFresh = Boolean(marketBeat && m.fresh(marketBeat));
   const c = m.settings.controls;
   const scannerFresh = Boolean(scanner && m.fresh(scanner) && (market !== "open" ? scanner.status === (market === "break" ? "market_break" : "market_closed") : true));
-  const engineState = !c.master ? "stopped" : !marketBeatFresh ? "offline" : market !== "open" ? (scannerFresh ? "running" : "offline") : !scannerFresh ? "offline" : scanner?.status === "error" || scanner?.status === "stale" || scanner?.status === "warning" || scanner?.status === "off" || !sourceFresh ? "warning" : "running";
-  const engineTone: Tone = engineState === "running" ? "ok" : engineState === "stopped" ? "muted" : "bad";
-  const dataFresh = market !== "open" || (marketBeatFresh && sourceFresh);
   const regime = marketCondition((candleResult.data ?? []) as Candle[], nowDate);
   const candleFresh = Boolean(regime.at && nowDate.getTime() - (Date.parse(regime.at) + 5 * 60_000) < 10 * 60_000);
-  const conditionKey = candleFresh ? regime.key : "unavailable";
+  const dataFresh = market !== "open" || (marketBeatFresh && sourceFresh && candleFresh);
+  const engineState = !c.master ? "stopped" : !marketBeatFresh ? "offline" : market !== "open" ? (scannerFresh ? "running" : "offline") : !scannerFresh ? "offline" : scanner?.status === "error" || scanner?.status === "stale" || scanner?.status === "warning" || scanner?.status === "off" || !sourceFresh || !candleFresh ? "warning" : "running";
+  const engineTone: Tone = engineState === "running" ? "ok" : engineState === "stopped" ? "muted" : "bad";
+  const conditionKey = market !== "open" ? "marketClosedCondition" : candleFresh ? regime.key : "unavailable";
   const conditionText = l[conditionKey as keyof typeof l] ?? l.unavailable;
   const conditionTone: Tone = conditionKey === "normal" ? "ok" : conditionKey === "range" ? "info" : conditionKey === "unavailable" ? "muted" : "warn";
   const sessions = m.settings.sessions.list.map((session) => {

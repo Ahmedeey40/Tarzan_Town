@@ -43,7 +43,7 @@ const words = {
   en: {
     engine: "Machine status", running: "RUNNING", stopped: "STOPPED", offline: "OFFLINE", warning: "WARNING",
     market: "Gold market", marketOpen: "MARKET OPEN", marketClosed: "MARKET CLOSED", marketBreak: "DAILY BREAK", marketSchedule: "Based on the Admin-configured trading hours; confirm against the broker symbol specification.",
-    data: "Market data", fresh: "FRESH", stale: "STALE", lastScan: "Last scanner activity",
+    data: "Market data", fresh: "FRESH", stale: "STALE", marketClosedData: "MARKET CLOSED", waitingOpen: "WAITING FOR MARKET OPEN", lastScan: "Last scanner activity",
     sessions: "Trading sessions", open: "OPEN", closed: "CLOSED", next: "Next change", opensIn: "opens in", closesIn: "closes in",
     condition: "Live XAUUSD market condition", normal: "NORMAL", unusual: "UNUSUAL MOVEMENT", heavy: "HEAVY MARKET", range: "RANGE MARKET", unavailable: "NO FRESH DATA",
     reason: "Measured from closed XAUUSD M5 candles. It does not change the strategy or force a signal.",
@@ -56,7 +56,7 @@ const words = {
   so: {
     engine: "Xaaladda mashiinka", running: "WUU SOCDAA", stopped: "WUU DANSAN YAHAY", offline: "OFFLINE", warning: "DIGNIIN",
     market: "Suuqa dahabka", marketOpen: "SUUQA WUU FURAN YAHAY", marketClosed: "SUUQA WUU XIRAN YAHAY", marketBreak: "NASASHADA MAALINTA", marketSchedule: "Waxaa lagu saleeyay saacadaha Admin-ka lagu dejiyey; broker-ka XAUUSD saacaddiisa rasmiga ah waa in la xaqiijiyaa.",
-    data: "Xogta suuqa", fresh: "CUSUB", stale: "DUUG AH", lastScan: "Baaritaankii ugu dambeeyay",
+    data: "Xogta suuqa", fresh: "CUSUB", stale: "DUUG AH", marketClosedData: "SUUQA WUU XIRAN YAHAY", waitingOpen: "SUGAYA FURITAANKA SUUQA", lastScan: "Baaritaankii ugu dambeeyay",
     sessions: "Waqtiyada suuqa", open: "FURAN", closed: "XIRAN", next: "Isbeddelka xiga", opensIn: "wuxuu furmayaa", closesIn: "wuxuu xir mayaa",
     condition: "Xaaladda XAUUSD ee hadda", normal: "CAADI", unusual: "DHAQDHAQAAQ AAN CAADI AHAYN", heavy: "SUUQ CULUS", range: "SUUQ RANGE AH", unavailable: "XOG CUSUB MA JIRTO",
     reason: "Waxaa laga xisaabiyey candles M5 oo xirmay. Ma beddelayso strategy-ga mana khasbayso signal.",
@@ -69,7 +69,7 @@ const words = {
   ar: {
     engine: "حالة الآلة", running: "تعمل", stopped: "متوقفة", offline: "غير متصلة", warning: "تحذير",
     market: "سوق الذهب", marketOpen: "السوق مفتوح", marketClosed: "السوق مغلق", marketBreak: "استراحة يومية", marketSchedule: "حسب ساعات التداول المضبوطة في الإدارة؛ يجب تأكيدها وفق مواصفات الوسيط.",
-    data: "بيانات السوق", fresh: "حديثة", stale: "قديمة", lastScan: "آخر فحص",
+    data: "بيانات السوق", fresh: "حديثة", stale: "قديمة", marketClosedData: "السوق مغلق", waitingOpen: "بانتظار افتتاح السوق", lastScan: "آخر فحص",
     sessions: "جلسات التداول", open: "مفتوحة", closed: "مغلقة", next: "التغيير التالي", opensIn: "تفتح خلال", closesIn: "تغلق خلال",
     condition: "حالة XAUUSD الحالية", normal: "طبيعي", unusual: "حركة غير معتادة", heavy: "سوق نشط جداً", range: "سوق عرضي", unavailable: "لا توجد بيانات حديثة",
     reason: "تم القياس من شموع M5 المغلقة. لا يغير ذلك الاستراتيجية ولا يفرض إشارة.",
@@ -112,12 +112,12 @@ export default async function MachineOverview() {
   const live = (sources.data ?? []).filter((source) => source.kind === "live");
   const liveSource = live[0];
   const sourceFresh = Boolean(liveSource?.last_ok_at && nowDate.getTime() - Date.parse(liveSource.last_ok_at) < 15 * 60_000);
-  const scannerFresh = Boolean(scanner && m.fresh(scanner));
   const marketBeatFresh = Boolean(marketBeat && m.fresh(marketBeat));
   const c = m.settings.controls;
-  const engineState = !c.master ? "stopped" : !scannerFresh ? "offline" : scanner?.status === "error" || scanner?.status === "stale" || scanner?.status === "warning" || scanner?.status === "off" || !marketBeatFresh || !sourceFresh ? "warning" : "running";
+  const scannerFresh = Boolean(scanner && m.fresh(scanner) && (market !== "open" ? scanner.status === (market === "break" ? "market_break" : "market_closed") : true));
+  const engineState = !c.master ? "stopped" : !marketBeatFresh ? "offline" : market !== "open" ? (scannerFresh ? "running" : "offline") : !scannerFresh ? "offline" : scanner?.status === "error" || scanner?.status === "stale" || scanner?.status === "warning" || scanner?.status === "off" || !sourceFresh ? "warning" : "running";
   const engineTone: Tone = engineState === "running" ? "ok" : engineState === "stopped" ? "muted" : "bad";
-  const dataFresh = marketBeatFresh && sourceFresh;
+  const dataFresh = market !== "open" || (marketBeatFresh && sourceFresh);
   const regime = marketCondition((candleResult.data ?? []) as Candle[], nowDate);
   const candleFresh = Boolean(regime.at && nowDate.getTime() - (Date.parse(regime.at) + 5 * 60_000) < 10 * 60_000);
   const conditionKey = candleFresh ? regime.key : "unavailable";
@@ -130,6 +130,8 @@ export default async function MachineOverview() {
   });
   const nextSession = sessions.filter((session) => session.next).sort((a, b) => a.next!.at.getTime() - b.next!.at.getTime())[0];
   const machineStatus = engineState === "running" ? l.running : engineState === "stopped" ? l.stopped : engineState === "offline" ? l.offline : l.warning;
+  const dataLabel = market !== "open" ? l.marketClosedData : dataFresh ? l.fresh : l.stale;
+  const scannerHint = market !== "open" ? l.waitingOpen : scannerFresh ? (scanner?.status ?? "online") : "offline";
   const marketLabel = l[market === "open" ? "marketOpen" : market === "break" ? "marketBreak" : "marketClosed"];
   const priceText = regime.price == null ? "—" : regime.price.toFixed(2);
   const spreadText = regime.spread == null ? "—" : regime.spread.toFixed(2);
@@ -143,9 +145,9 @@ export default async function MachineOverview() {
 
       <Panel title={l.engine}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Stat label={l.engine} value={machineStatus} tone={engineTone} hint={`Master: ${c.master ? "ON" : "OFF"} · Scanner: ${scannerFresh ? (scanner?.status ?? "online") : "offline"}`} />
+          <Stat label={l.engine} value={machineStatus} tone={engineTone} hint={`Master: ${c.master ? "ON" : "OFF"} · Scanner: ${scannerHint}`} />
           <Stat label={l.market} value={marketLabel} tone={market === "open" ? "ok" : "warn"} hint={l.marketSchedule} />
-          <Stat label={l.data} value={dataFresh ? l.fresh : l.stale} tone={dataFresh ? "ok" : "bad"} hint={liveSource?.name ?? l.noSource} />
+          <Stat label={l.data} value={dataLabel} tone={market !== "open" ? "muted" : dataFresh ? "ok" : "bad"} hint={liveSource?.name ?? l.noSource} />
           <Stat label={l.lastScan} value={scanner ? twoZones(scanner.last_seen, zones, locale) : l.never} tone={scannerFresh ? "ok" : "bad"} />
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">

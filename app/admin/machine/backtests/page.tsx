@@ -14,7 +14,7 @@ export default async function MachineBacktests() {
   if (!m) return null;
   const [{ data: jobs }, { data: strategies }, { data: sources }, { data: results }] = await Promise.all([
     m.db.from("backtest_jobs").select("*").order("created_at", { ascending: false }).limit(100),
-    m.db.from("strategies").select("key, name").order("sort"),
+    m.db.from("strategies").select("key, name, current_version, strategy_versions(version, params)").order("sort"),
     m.db.from("market_data_sources").select("id, name").eq("kind", "historical").order("priority"),
     m.db.from("backtest_results").select("job_id, metrics"),
   ]);
@@ -26,7 +26,7 @@ export default async function MachineBacktests() {
       <PageTitle title={t("m.backtests")} text={t("m.jobsNote")} action={<Pill tone={active >= 10 ? "warn" : "info"}>{active}/10 {t("m.jobSlots")}</Pill>} />
       {!m.online("backtester") && <p className="notice-info">{t("m.noBacktestWorker")}</p>}
       <Panel title={t("m.newJob")}>
-        <JobForm strategies={(strategies ?? []) as { key: string; name: string }[]} sources={(sources ?? []) as { id: string; name: string }[]}
+        <JobForm strategies={(strategies ?? []) as { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] }[]} sources={(sources ?? []) as { id: string; name: string }[]}
           rules={{ risk: m.settings.risk as Record<string, number | null>, trade: m.settings.trade as Record<string, string | number | null> }}
           ruleFields={[
             { group: "risk", name: "min_rr", label: t("m.riskMinRR"), step: 0.1 },

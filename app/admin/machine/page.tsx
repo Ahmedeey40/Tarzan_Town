@@ -47,7 +47,7 @@ const words = {
     sessions: "Trading sessions", open: "OPEN", closed: "CLOSED", next: "Next change", opensIn: "opens in", closesIn: "closes in",
     condition: "Live XAUUSD market condition", normal: "NORMAL", unusual: "UNUSUAL MOVEMENT", heavy: "HEAVY MARKET", range: "RANGE MARKET", unavailable: "NO FRESH DATA",
     reason: "Measured from closed XAUUSD M5 candles. It does not change the strategy or force a signal.",
-    alerts: "Telegram signal delivery", alertsOn: "ON", alertsOff: "OFF", alertsNote: "Signal messages follow the Telegram setting. Machine warnings remain visible here.",
+    alerts: "Telegram signal delivery", alertsOn: "ON", alertsOff: "OFF", alertsNote: "Signal delivery and machine warning alerts use separate switches.",
     workers: "Workers", noWorkers: "No worker heartbeat has been recorded yet.", workerOk: "ONLINE", workerOffline: "OFFLINE",
     issues: "Recent machine warnings", noIssues: "No recent warnings or errors.", pendingPayments: "Pending payments", activeSubs: "Active subscriptions", linkedTelegram: "Linked Telegram", jobs: "Backtest jobs", activeSignals: "Active signals",
     noSource: "No live source", never: "Never", productHidden: "The machine product is hidden.", openProduct: "Open product",
@@ -60,7 +60,7 @@ const words = {
     sessions: "Waqtiyada suuqa", open: "FURAN", closed: "XIRAN", next: "Isbeddelka xiga", opensIn: "wuxuu furmayaa", closesIn: "wuxuu xir mayaa",
     condition: "Xaaladda XAUUSD ee hadda", normal: "CAADI", unusual: "DHAQDHAQAAQ AAN CAADI AHAYN", heavy: "SUUQ CULUS", range: "SUUQ RANGE AH", unavailable: "XOG CUSUB MA JIRTO",
     reason: "Waxaa laga xisaabiyey candles M5 oo xirmay. Ma beddelayso strategy-ga mana khasbayso signal.",
-    alerts: "Dirista signal-ka Telegram", alertsOn: "SHIDAN", alertsOff: "DANSAN", alertsNote: "Fariimaha signal-ka waxay raacaan dejinta Telegram. Digniinaha mashiinka halkan ayay ka muuqdaan.",
+    alerts: "Dirista signal-ka Telegram", alertsOn: "SHIDAN", alertsOff: "DANSAN", alertsNote: "Dirista signal-ka iyo digniinaha mashiinka waa laba dejin oo kala duwan.",
     workers: "Shaqaalaha mashiinka", noWorkers: "Weli lama helin heartbeat shaqaale.", workerOk: "ONLINE", workerOffline: "OFFLINE",
     issues: "Digniinihii ugu dambeeyay", noIssues: "Digniin ama qalad cusub ma jiro.", pendingPayments: "Lacag-bixin sugaysa", activeSubs: "Rukunnada firfircoon", linkedTelegram: "Telegram ku xiran", jobs: "Shaqooyinka backtest", activeSignals: "Signals firfircoon",
     noSource: "Live source ma jiro", never: "Weli ma dhicin", productHidden: "Badeecadda mashiinka waa qarsoon tahay.", openProduct: "Fur badeecadda",
@@ -73,7 +73,7 @@ const words = {
     sessions: "جلسات التداول", open: "مفتوحة", closed: "مغلقة", next: "التغيير التالي", opensIn: "تفتح خلال", closesIn: "تغلق خلال",
     condition: "حالة XAUUSD الحالية", normal: "طبيعي", unusual: "حركة غير معتادة", heavy: "سوق نشط جداً", range: "سوق عرضي", unavailable: "لا توجد بيانات حديثة",
     reason: "تم القياس من شموع M5 المغلقة. لا يغير ذلك الاستراتيجية ولا يفرض إشارة.",
-    alerts: "إرسال إشارات تيليجرام", alertsOn: "مفعل", alertsOff: "متوقف", alertsNote: "تتبع رسائل الإشارات إعداد تيليجرام. تبقى تحذيرات الآلة ظاهرة هنا.",
+    alerts: "إرسال إشارات تيليجرام", alertsOn: "مفعل", alertsOff: "متوقف", alertsNote: "إرسال الإشارات وتنبيهات الآلة لهما مفتاحان منفصلان.",
     workers: "عمليات الآلة", noWorkers: "لم يتم تسجيل نبضات العمليات بعد.", workerOk: "متصل", workerOffline: "غير متصل",
     issues: "أحدث تحذيرات الآلة", noIssues: "لا توجد تحذيرات أو أخطاء حديثة.", pendingPayments: "مدفوعات معلقة", activeSubs: "اشتراكات نشطة", linkedTelegram: "تيليجرام مرتبط", jobs: "مهام الاختبار", activeSignals: "إشارات نشطة",
     noSource: "لا يوجد مصدر مباشر", never: "أبداً", productHidden: "منتج الآلة مخفي.", openProduct: "فتح المنتج",
@@ -149,7 +149,8 @@ export default async function MachineOverview() {
           <Stat label={l.lastScan} value={scanner ? twoZones(scanner.last_seen, zones, locale) : l.never} tone={scannerFresh ? "ok" : "bad"} />
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
-          <Pill tone={c.telegram ? "ok" : "muted"}>{`Telegram: ${c.telegram ? l.alertsOn : l.alertsOff}`}</Pill>
+          <Pill tone={c.telegram ? "ok" : "muted"}>{`Signals: ${c.telegram ? l.alertsOn : l.alertsOff}`}</Pill>
+          <Pill tone={c.telegram_machine_alerts ? "ok" : "muted"}>{`Machine warnings: ${c.telegram_machine_alerts ? l.alertsOn : l.alertsOff}`}</Pill>
           <span className="text-xs text-muted">{l.alertsNote}</span>
         </div>
       </Panel>

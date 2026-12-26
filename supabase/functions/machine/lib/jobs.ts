@@ -11,7 +11,7 @@ import { chunksFor, DATA_START, fetchChunk, historyEnd, missingChunks, SOURCE, t
 import { storeWindow } from "./biquote.ts";
 import { candles, log, must, type DB } from "./db.ts";
 
-export const ENGINE_VERSION = "2.0.0";
+export const ENGINE_VERSION = "2.0.1";
 const SYMBOL = "XAUUSD";
 const DAY = 86_400_000;
 

@@ -32,11 +32,81 @@ async function marketData(db: DB, now: Date) {
   }
 }
 
+
+/**
+ * Import the Forex Factory weekly calendar. A successful HTTP response alone is not enough:
+ * require at least one upcoming USD event in the next 8 days, otherwise the feed is stale
+ * (common around weekly rollover/holidays) and news-protected signals remain blocked.
+ */
+async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" | "stale" | "off" | "busy"; imported?: number; upcomingUsd?: number; error?: string }> {
+  const { data: source } = await db.from("market_data_sources")
+    .select("id, enabled, base_url").eq("kind", "news")
+    .eq("base_url", "https://nfs.faireconomy.media/ff_calendar_thisweek.json").maybeSingle();
+  if (!source?.enabled) return { status: "off" };
+
+  const { data: beat } = await db.from("worker_heartbeats").select("status,last_seen,info")
+    .eq("worker", "news_calendar").maybeSingle();
+  const beatAge = beat?.last_seen ? now - Date.parse(beat.last_seen) : Infinity;
+  if (beat?.status === "ok" && beatAge >= 0 && beatAge < 15 * 60_000) {
+    return { status: "fresh", imported: Number((beat.info as Record<string, unknown>)?.imported ?? 0), upcomingUsd: Number((beat.info as Record<string, unknown>)?.upcoming_usd ?? 0) };
+  }
+  if (beat?.status === "warning" && beatAge >= 0 && beatAge < 5 * 60_000) {
+    return { status: "stale", error: String((beat.info as Record<string, unknown>)?.error ?? "Calendar data is stale") };
+  }
+
+  const { data: locked } = await db.rpc("machine_lock", { p_name: "news_calendar", p_seconds: 40 });
+  if (locked !== true) return { status: "busy" };
+  try {
+    const response = await fetch(source.base_url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
+    if (!response.ok) throw new Error(`Forex Factory returned HTTP ${response.status}`);
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload) || payload.length === 0) throw new Error("Calendar response was empty or invalid");
+
+    const rows: { name: string; country: string; impact: "low" | "medium" | "high"; scheduled_at: string; forecast: string | null; previous: string | null; source: string; published_at: string }[] = [];
+    for (const item of payload as Record<string, unknown>[]) {
+      const name = typeof item.title === "string" ? item.title.trim() : "";
+      const country = typeof item.country === "string" ? item.country.trim().toUpperCase() : "";
+      const scheduled = typeof item.date === "string" ? Date.parse(item.date) : NaN;
+      const impact = typeof item.impact === "string" ? item.impact.toLowerCase() : "";
+      if (name.length < 2 || name.length > 160 || !/^[A-Z]{3,8}$/.test(country) || !Number.isFinite(scheduled)) continue;
+      if (impact !== "low" && impact !== "medium" && impact !== "high") continue;
+      rows.push({
+        name, country, impact, scheduled_at: new Date(scheduled).toISOString(),
+        forecast: typeof item.forecast === "string" && item.forecast.trim() ? item.forecast.trim().slice(0, 80) : null,
+        previous: typeof item.previous === "string" && item.previous.trim() ? item.previous.trim().slice(0, 80) : null,
+        source: "Forex Factory", published_at: new Date(now).toISOString(),
+      });
+    }
+    if (!rows.length) throw new Error("Calendar contained no valid economic events");
+
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await db.from("news_events").upsert(rows.slice(i, i + 500), {
+        onConflict: "name,country,scheduled_at",
+        ignoreDuplicates: false,
+      });
+      if (error) throw new Error(`Calendar save failed: ${error.message}`);
+    }
+
+    const upcomingUsd = rows.filter((row) => row.country === "USD" && Date.parse(row.scheduled_at) >= now - 12 * 60 * 60_000 && Date.parse(row.scheduled_at) <= now + 8 * DAY).length;
+    if (upcomingUsd === 0) throw new Error("Feed has no upcoming USD events in the next 8 days; waiting for the next published calendar");
+    await db.from("market_data_sources").update({ last_ok_at: new Date(now).toISOString(), last_error: null }).eq("id", source.id);
+    await heartbeat(db, "news_calendar", "ok", { imported: rows.length, upcoming_usd: upcomingUsd, synced_at: new Date(now).toISOString(), provider: "Forex Factory" });
+    return { status: "fresh", imported: rows.length, upcomingUsd };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await db.from("market_data_sources").update({ last_error: message.slice(0, 300) }).eq("id", source.id);
+    await heartbeat(db, "news_calendar", "warning", { error: message, attempted_at: new Date(now).toISOString(), provider: "Forex Factory" });
+    return { status: "stale", error: message };
+  } finally {
+    await db.rpc("machine_unlock", { p_name: "news_calendar" });
+  }
+}
+
 /**
  * Live scanner uses the same runSegment/strategy/validation path as historical backtests.
  * It only evaluates the latest fully closed XAUUSD M5 candle; no live order execution.
  */
-async function scanLiveSignal(db: DB, now: number, secret: string, engine: Awaited<ReturnType<typeof loadSettings>>["engine"], controls: Awaited<ReturnType<typeof loadSettings>>["controls"]) {
+async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady: boolean, engine: Awaited<ReturnType<typeof loadSettings>>["engine"], controls: Awaited<ReturnType<typeof loadSettings>>["controls"]) {
   if (!(controls.master && controls.auto && controls.scanner && controls.signals)) return { status: "off" };
   const { data: locked } = await db.rpc("machine_lock", { p_name: "signal_scanner", p_seconds: 50 });
   if (locked !== true) return { status: "busy" };
@@ -76,25 +146,20 @@ async function scanLiveSignal(db: DB, now: number, secret: string, engine: Await
       return { status: "insufficient_history" };
     }
 
-    // News protection is enabled in Admin. Fail closed when the economic calendar is missing or unavailable.
-    if (engine.news.mode !== "adaptive") {
-      const calendarHealth = await db.from("news_events").select("id", { count: "exact", head: true })
-        .gte("scheduled_at", new Date(now - 7 * DAY).toISOString())
-        .lte("scheduled_at", new Date(now + 14 * DAY).toISOString());
-      if (calendarHealth.error || !calendarHealth.count) {
-        await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_unavailable", last_bar: latest.t });
-        return { status: "news_unavailable" };
-      }
+    // News protection is fail-closed: stale/missing calendar data blocks new signals.
+    if (engine.news.mode !== "adaptive" && !calendarReady) {
+      await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_unavailable", last_bar: latest.t });
+      return { status: "news_unavailable" };
     }
-    const newsRows = await db.from("news_events").select("name, impact, scheduled_at")
+    const newsRows = await db.from("news_events").select("name, country, impact, scheduled_at")
       .gte("scheduled_at", new Date(now - 2 * 60 * 60_000).toISOString())
       .lte("scheduled_at", new Date(now + 2 * 60 * 60_000).toISOString()).limit(100);
     if (newsRows.error && engine.news.mode !== "adaptive") {
       await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_query_failed", last_bar: latest.t });
       return { status: "news_unavailable" };
     }
-    const news: NewsEvent[] = (newsRows.data ?? []).map((row: { name: string; impact: string; scheduled_at: string }) => ({
-      name: row.name, impact: row.impact.toLowerCase() as NewsEvent["impact"], at: Date.parse(row.scheduled_at),
+    const news: NewsEvent[] = (newsRows.data ?? []).map((row: { name: string; country: string; impact: string; scheduled_at: string }) => ({
+      name: row.name, country: row.country, impact: row.impact.toLowerCase() as NewsEvent["impact"], at: Date.parse(row.scheduled_at),
     })).filter((event) => Number.isFinite(event.at) && ["low", "medium", "high"].includes(event.impact));
 
     const recent = await db.from("trading_signals").select("id", { count: "exact", head: true })
@@ -175,8 +240,10 @@ async function tick(secret: string) {
   const { engine, controls } = await loadSettings(db);
   const result: Record<string, unknown> = { version: ENGINE_VERSION };
   result.market_data = await marketData(db, new Date(started));
+  const calendar = await syncNewsCalendar(db, Date.now());
+  result.news_calendar = calendar;
   try {
-    result.signal_scanner = await scanLiveSignal(db, Date.now(), secret, engine, controls);
+    result.signal_scanner = await scanLiveSignal(db, Date.now(), secret, calendar.status === "fresh", engine, controls);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await log(db, "signal_scanner", "error", message).catch(() => {});

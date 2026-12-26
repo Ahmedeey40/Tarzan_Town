@@ -196,8 +196,8 @@ export function StrategyControls({ id, strategyKey, enabled, params, labels }: {
         <div className="space-y-3 border-t border-line p-4">
           {isBbrFvg ? (
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block"><span className="label">Risk / Reward (R)</span><input type="number" min="1" max="10" step="0.1" value={rr} onChange={(event) => setRr(event.target.value)} className="input" /></label>
-              <label className="block"><span className="label">Pending order expiry (M5 bars)</span><input type="number" min="1" max="50" step="1" value={expiryBars} onChange={(event) => setExpiryBars(event.target.value)} className="input" /></label>
+              <label className="block"><span className="label">{labels.rr}</span><input type="number" min="1" max="10" step="0.1" value={rr} onChange={(event) => setRr(event.target.value)} className="input" /></label>
+              <label className="block"><span className="label">{labels.expiryBars}</span><input type="number" min="1" max="50" step="1" value={expiryBars} onChange={(event) => setExpiryBars(event.target.value)} className="input" /></label>
             </div>
           ) : (
             <textarea value={text} onChange={(event) => setText(event.target.value)} rows={6} spellCheck={false} className="input font-mono text-xs" dir="ltr" />
@@ -249,10 +249,10 @@ export function JobForm({ strategies, labels }: {
               className={`rounded-lg border px-3 py-1.5 font-mono text-xs ${job.timeframes.includes(tf) ? "border-primary-400 bg-primary-500/20 text-white" : "border-line text-slate-400 hover:text-white"}`}>{tf}</button>
           ))}
         </div>
-        {job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" && <p className="mt-2 text-xs text-amber-200">BBR + FVG is M5-only. M5 is selected automatically.</p>}
+        {job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" && <p className="mt-2 text-xs text-amber-200">{labels.onlyM5}</p>}
       </div>
       <div>
-        <span className="label">Quick year</span>
+        <span className="label">{labels.quickYear}</span>
         <div className="flex flex-wrap gap-2">
           {years.map((year) => <button key={year} type="button" aria-pressed={job.date_from === `${year}-01-01` && job.date_to === (year === today.slice(0, 4) ? today : `${year}-12-31`)} onClick={() => setJob((current) => ({ ...current, date_from: `${year}-01-01`, date_to: year === today.slice(0, 4) ? today : `${year}-12-31` }))} className={`rounded-lg border px-3 py-1.5 text-sm ${job.date_from === `${year}-01-01` && job.date_to === (year === today.slice(0, 4) ? today : `${year}-12-31`) ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{year}</button>)}
         </div>
@@ -261,9 +261,9 @@ export function JobForm({ strategies, labels }: {
         <label className="block"><span className="label">{labels.from}</span><input type="date" required value={job.date_from} max={job.date_to} onChange={(event) => setJob({ ...job, date_from: event.target.value })} className="input" /></label>
         <label className="block"><span className="label">{labels.to}</span><input type="date" required value={job.date_to} min={job.date_from} max={today} onChange={(event) => setJob({ ...job, date_to: event.target.value })} className="input" /></label>
       </div>
-      <p className="text-xs text-muted">Backtest uses the active Admin risk, trade and strategy settings. Change those under Machine → Controls and Strategies before starting the test.</p>
+      <p className="text-xs text-muted">{labels.adminSettingsNote}</p>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={pending || job.strategy_keys.length === 0 || job.timeframes.length === 0} className="btn-primary btn-sm">{pending ? "Starting…" : "Start Backtest"}</button>
+        <button type="submit" disabled={pending || job.strategy_keys.length === 0 || job.timeframes.length === 0} className="btn-primary btn-sm">{pending ? labels.starting : labels.start}</button>
         <Status state={state} />
       </div>
     </form>

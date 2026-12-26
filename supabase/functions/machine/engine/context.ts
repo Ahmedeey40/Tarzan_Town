@@ -113,6 +113,8 @@ export function newsBlocked(settings: EngineSettings, events: NewsEvent[], now: 
   const before = settings.news.before_minutes * 60_000;
   const after = settings.news.after_minutes * 60_000;
   for (const event of events) {
+    // XAUUSD news protection is focused on USD releases; ignore unrelated currency calendars.
+    if (event.country && event.country !== "USD") continue;
     if (!settings.news.impacts.includes(event.impact)) continue;
     if (now >= event.at - before && now <= event.at + after) return event;
   }

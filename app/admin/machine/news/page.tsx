@@ -37,7 +37,7 @@ export default async function MachineNews() {
       <PageTitle title={t("m.news")} action={<Link href="/admin/news-events/new" className="btn-primary btn-sm">+ {t("m.addEvent")}</Link>} />
       <Panel title="Economic calendar status">
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <Pill tone={calendarSource?.enabled && calendarBeat?.status === "ok" ? "good" : "warn"}>{calendarSource?.enabled ? (calendarBeat?.status === "ok" ? "Feed healthy" : "Feed needs attention") : "Feed disabled"}</Pill>
+          <Pill tone={calendarSource?.enabled && calendarBeat?.status === "ok" ? "ok" : "warn"}>{calendarSource?.enabled ? (calendarBeat?.status === "ok" ? "Feed healthy" : "Feed needs attention") : "Feed disabled"}</Pill>
           <span className="text-muted">Provider: Forex Factory · USD releases protect XAUUSD</span>
         </div>
         <p className="mt-2 text-sm text-muted">Last successful sync: {calendarSource?.last_ok_at ? twoZones(calendarSource.last_ok_at, zones, locale) : "Not synced yet"}</p>

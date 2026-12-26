@@ -211,7 +211,7 @@ export function StrategyControls({ id, strategyKey, enabled, params, labels }: {
   );
 }
 // ---- backtests --------------------------------------------------------------------------
-type StrategyOption = { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] };
+type StrategyOption = { key: string; name: string };
 
 export function JobForm({ strategies, labels }: {
   strategies: StrategyOption[]; labels: L;

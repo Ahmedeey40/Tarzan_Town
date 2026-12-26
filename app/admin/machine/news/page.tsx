@@ -13,10 +13,13 @@ export default async function MachineNews() {
   if (!m) return null;
   const zones: [string, string] = [m.settings.sessions.display_tz, m.settings.sessions.second_tz];
   const now = new Date().toISOString();
-  const [upcoming, past] = await Promise.all([
+  const [upcoming, past, sourceResult] = await Promise.all([
     m.db.from("news_events").select("*").gte("scheduled_at", now).order("scheduled_at").limit(50),
     m.db.from("news_events").select("*").lt("scheduled_at", now).order("scheduled_at", { ascending: false }).limit(30),
+    m.db.from("market_data_sources").select("enabled,last_ok_at,last_error").eq("kind", "news").eq("base_url", "https://nfs.faireconomy.media/ff_calendar_thisweek.json").maybeSingle(),
   ]);
+  const calendarBeat = m.heartbeats.find((beat) => beat.worker === "news_calendar");
+  const calendarSource = sourceResult.data;
   const impacts = ["low", "medium", "high"].map((value) => ({ value, label: t(`m.impact_${value}`) }));
   const rows = (list: Event[]) => list.map((event) => (
     <tr key={event.id}>
@@ -32,6 +35,16 @@ export default async function MachineNews() {
   return (
     <div className="space-y-6">
       <PageTitle title={t("m.news")} action={<Link href="/admin/news-events/new" className="btn-primary btn-sm">+ {t("m.addEvent")}</Link>} />
+      <Panel title="Economic calendar status">
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Pill tone={calendarSource?.enabled && calendarBeat?.status === "ok" ? "good" : "warn"}>{calendarSource?.enabled ? (calendarBeat?.status === "ok" ? "Feed healthy" : "Feed needs attention") : "Feed disabled"}</Pill>
+          <span className="text-muted">Provider: Forex Factory · USD releases protect XAUUSD</span>
+        </div>
+        <p className="mt-2 text-sm text-muted">Last successful sync: {calendarSource?.last_ok_at ? twoZones(calendarSource.last_ok_at, zones, locale) : "Not synced yet"}</p>
+        <p className="mt-1 text-sm text-muted">Upcoming saved events: {(upcoming.data ?? []).length}</p>
+        {calendarSource?.last_error ? <p className="mt-2 text-sm text-red-300">Last error: {calendarSource.last_error}</p> : null}
+        {calendarBeat?.info?.error ? <p className="mt-1 text-sm text-red-300">Calendar status: {String(calendarBeat.info.error)}</p> : null}
+      </Panel>
       <Panel title={t("m.newsMode")}>
         <SettingForm settingKey="news" initial={m.settings.news} labels={{ save: t("common.save"), saving: t("common.saving") }} fields={[
           { name: "mode", label: t("m.newsMode"), type: "select", options: ["adaptive", "protection", "both"].map((value) => ({ value, label: t(`m.news_${value}`) })) },

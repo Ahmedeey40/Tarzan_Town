@@ -265,14 +265,14 @@ async function notifyMachineState(db: DB, secret: string, controls: Awaited<Retu
   const now = Date.now();
   const [{ data: beats }, { data: sources }, { data: candles }, { data: previous }] = await Promise.all([
     db.from("worker_heartbeats").select("worker,status,last_seen").in("worker", ["market_data", "signal_scanner"]),
-    db.from("market_data_sources").select("name,kind,last_ok_at,last_error").eq("enabled", true),
+    db.from("market_data_sources").select("name,kind,base_url,last_ok_at,last_error").eq("enabled", true),
     db.from("market_candles").select("t,o,h,l,c,sp").eq("symbol", "XAUUSD").eq("tf", "M5").order("t", { ascending: false }).limit(100),
     db.from("worker_heartbeats").select("status,last_seen").eq("worker", "machine_alerts").maybeSingle(),
   ]);
   const beat = (name: string) => (beats ?? []).find((row: {worker:string}) => row.worker === name);
   const marketBeat = beat("market_data");
   const scannerBeat = beat("signal_scanner");
-  const liveSource = (sources ?? []).find((row: {kind:string}) => row.kind === "live");
+  const liveSource = (sources ?? []).find((row: {kind:string;base_url?:string}) => row.kind === "live" && row.base_url?.includes("biquote.io"));
   const newestM5 = candles?.[0]?.t ? Date.parse(candles[0].t) + 5 * 60_000 : 0;
   const marketFresh = Boolean(marketBeat?.last_seen && now - Date.parse(marketBeat.last_seen) < 3 * 60_000 && liveSource?.last_ok_at && now - Date.parse(liveSource.last_ok_at) < 15 * 60_000 && newestM5 > 0 && now - newestM5 <= 10 * 60_000 && marketDataResult !== "error");
   const scanner = scannerResult as {status?: string} | string;

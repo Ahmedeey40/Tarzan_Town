@@ -85,6 +85,7 @@ const jobSchema = z.object({
     breakeven: z.boolean().optional(),
     risk: SETTING_SCHEMAS.risk.optional(),
     trade: SETTING_SCHEMAS.trade.optional(),
+    strategy_params: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   }).optional(),
 }).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] });
 

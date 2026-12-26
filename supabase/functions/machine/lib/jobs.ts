@@ -90,9 +90,12 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (p.trade && typeof p.trade === "object") Object.assign(settings.trade, p.trade);
   if (p.breakeven === false) settings.trade.breakeven = "never";
   if (p.risk || p.trade || p.breakeven === false) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
+  const jobStrategyParams = p.strategy_params && typeof p.strategy_params === "object" ? p.strategy_params as Record<string, Params> : {};
+  const effectiveParams = { ...params };
+  for (const key of job.strategy_keys) if (jobStrategyParams[key] && typeof jobStrategyParams[key] === "object") effectiveParams[key] = { ...(params[key] ?? {}), ...jobStrategyParams[key] };
   return {
     phase: "data", tfs, tfIndex: 0, from, to, cursor: from, run: newState(), chunksDone: 0, trades: 0,
-    settings, params,
+    settings, params: effectiveParams,
     costs: {
       spread: typeof p.spread === "number" ? p.spread : null,
       minSpread: settings.trade.min_spread,

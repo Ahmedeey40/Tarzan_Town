@@ -39,6 +39,8 @@ export default async function MachineStrategies() {
               </div>
               <StrategyControls id={strategy.id} strategyKey={strategy.key} enabled={strategy.enabled} params={JSON.stringify(current?.params ?? {}, null, 2)} labels={{
                 on: t("m.enabled"), off: t("m.off"), params: t("m.params"), saveVersion: t("m.saveVersion"), notes: t("m.versionNotes"),
+                rr: locale === "so" ? "Risk / Reward (R)" : locale === "ar" ? "المخاطرة إلى العائد (R)" : "Risk / Reward (R)",
+                expiryBars: locale === "so" ? "Dhammadka amarka sugaya (M5 bars)" : locale === "ar" ? "انتهاء الأمر المعلق (شموع M5)" : "Pending order expiry (M5 bars)",
               }} />
               {list.length > 0 && (
                 <details>

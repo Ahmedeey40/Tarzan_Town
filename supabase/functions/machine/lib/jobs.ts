@@ -11,7 +11,7 @@ import { chunksFor, DATA_START, fetchChunk, historyEnd, missingChunks, SOURCE, t
 import { storeWindow } from "./biquote.ts";
 import { candles, log, must, type DB } from "./db.ts";
 
-export const ENGINE_VERSION = "1.0.0";
+export const ENGINE_VERSION = "2.0.0";
 const SYMBOL = "XAUUSD";
 const DAY = 86_400_000;
 
@@ -89,7 +89,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (p.risk && typeof p.risk === "object") Object.assign(settings.risk, p.risk);
   if (p.trade && typeof p.trade === "object") Object.assign(settings.trade, p.trade);
   if (p.breakeven === false) settings.trade.breakeven = "never";
-  if (p.risk || p.trade) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
+  if (p.risk || p.trade || p.breakeven === false) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
   return {
     phase: "data", tfs, tfIndex: 0, from, to, cursor: from, run: newState(), chunksDone: 0, trades: 0,
     settings, params,

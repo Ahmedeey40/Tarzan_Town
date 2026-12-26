@@ -5,7 +5,7 @@ import { runSegment, newState, type RunInput } from "../engine/backtest.ts";
 import { step, type Position } from "../engine/sim.ts";
 import { local, tradingDay, offsetMinutes } from "../engine/time.ts";
 import { summarize } from "../engine/metrics.ts";
-import { DayTracker } from "../engine/context.ts";
+import { DayTracker, newsBlocked } from "../engine/context.ts";
 import { SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
 import { exitPlan, shapeSetup } from "../engine/trade.ts";
 import { periodLevels } from "../engine/context.ts";
@@ -58,6 +58,17 @@ Deno.test("no look-ahead: analysis of a prefix equals the full analysis on that 
     assertEquals(known(part.highs), known(full.highs));
     assertEquals(part.gaps.length, full.gaps.filter((g) => g.i < n).length);
   }
+});
+
+Deno.test("news protection blocks high-impact USD releases, not unrelated currencies", () => {
+  const now = Date.parse("2026-12-28T13:30:00Z");
+  const settings = {
+    ...SETTINGS,
+    news: { mode: "protection" as const, impacts: ["high" as const], before_minutes: 30, after_minutes: 30 },
+  };
+  assertEquals(newsBlocked(settings, [{ name: "US CPI", country: "USD", impact: "high", at: now }], now)?.name, "US CPI");
+  assertEquals(newsBlocked(settings, [{ name: "UK CPI", country: "GBP", impact: "high", at: now }], now), null);
+  assertEquals(newsBlocked(settings, [{ name: "US Retail Sales", country: "USD", impact: "low", at: now }], now), null);
 });
 
 Deno.test("sessions: Asian range closes before London", () => {

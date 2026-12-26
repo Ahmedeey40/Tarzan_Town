@@ -254,16 +254,19 @@ async function notifyMachineState(db: DB, secret: string, controls: Awaited<Retu
   const scannerBad = controls.auto && controls.scanner && (!scannerBeat?.last_seen || now - Date.parse(scannerBeat.last_seen) >= 3 * 60_000 || ["error", "stale", "warning", "news_unavailable", "insufficient_history", "data_mismatch"].includes(scannerStatus));
   const bars = [...(candles ?? [])].reverse().filter((bar: {t:string}) => Date.parse(bar.t) + 5 * 60_000 <= now);
   let condition = "normal";
-  if (bars.length < 40 || !bars.at(-1)?.t || now - (Date.parse(bars.at(-1).t) + 5 * 60_000) > 10 * 60_000) condition = "no_fresh_data";
+  const lastBar = bars.at(-1);
+  if (bars.length < 40 || !lastBar?.t || now - (Date.parse(lastBar.t) + 5 * 60_000) > 10 * 60_000) condition = "no_fresh_data";
   else {
     const tr = bars.map((bar: {o:number;h:number;l:number;c:number}, i: number) => { const previousClose = bars[i - 1]?.c ?? bar.o; return Math.max(bar.h - bar.l, Math.abs(bar.h - previousClose), Math.abs(bar.l - previousClose)); });
     const baselineValues = tr.slice(-96, -12).sort((a: number,b: number) => a-b);
     const baseline = baselineValues[Math.floor(baselineValues.length / 2)] ?? 0;
     const recentAtr = tr.slice(-12).reduce((sum: number, value: number) => sum + value, 0) / 12;
-    const latestRatio = baseline > 0 ? tr.at(-1) / baseline : 0;
+    const latestRatio = baseline > 0 ? (tr.at(-1) ?? 0) / baseline : 0;
     const atrRatio = baseline > 0 ? recentAtr / baseline : 0;
     const window = bars.slice(-12);
-    const netMove = Math.abs(window.at(-1).c - window[0].o);
+    const lastWindowBar = window.at(-1)!;
+    const firstWindowBar = window[0]!;
+    const netMove = Math.abs(lastWindowBar.c - firstWindowBar.o);
     const pathMove = window.reduce((sum: number, bar: {o:number;c:number}) => sum + Math.abs(bar.c - bar.o), 0);
     const efficiency = pathMove > 0 ? netMove / pathMove : 0;
     if (latestRatio >= 2.5) condition = "unusual"; else if (atrRatio >= 1.6) condition = "heavy"; else if (efficiency <= 0.2 && atrRatio < 1.3) condition = "range";
@@ -293,13 +296,13 @@ async function tick(secret: string) {
   result.news_calendar = calendar;
   try {
     result.signal_scanner = await scanLiveSignal(db, Date.now(), secret, calendar.status === "fresh", engine, controls);
-    await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await log(db, "signal_scanner", "error", message).catch(() => {});
     await heartbeat(db, "signal_scanner", "error", { error: message }).catch(() => {});
     result.signal_scanner = { status: "error", error: message };
   }
+  await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   if (!controls.backtesting) {
     result.backtester = "off";
     return result;

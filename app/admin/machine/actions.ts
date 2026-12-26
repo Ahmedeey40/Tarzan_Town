@@ -36,7 +36,7 @@ export async function emergencyStop(): Promise<Result> {
   const { t } = getT();
   const admin = await adminDb();
   if (!admin) return fail(t("common.error"));
-  const { error } = await admin.db.from("machine_settings").upsert({ key: "controls", value: DEFAULT_SETTINGS.controls });
+  const { error } = await admin.db.from("machine_settings").upsert({ key: "controls", value: { ...DEFAULT_SETTINGS.controls, master: false, auto: false, scanner: false, signals: false, telegram: false, telegram_machine_alerts: false, backtesting: false, daily_backtest: false } });
   if (error) return fail(t("common.error"), error);
   return done("/admin/machine/controls", t("common.saved"));
 }

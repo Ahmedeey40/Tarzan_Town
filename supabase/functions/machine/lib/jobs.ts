@@ -180,11 +180,20 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       }
       if (state.to! > archiveEnd) {
         const lines: string[] = [];
+        const gaps: string[] = [];
         for (const tf of state.tfs!) {
-          const share = await coverage(db, tf, Math.max(state.from!, archiveEnd), state.to!);
+          const tfArchiveEnd = state.archiveEnd?.[tf] ?? archiveEnd;
+          const share = await coverage(db, tf, Math.max(state.from!, tfArchiveEnd), state.to!);
           lines.push(`${tf} ${Math.round(share * 100)}%`);
+          if (share < 0.7) gaps.push(`${tf} ${Math.round(share * 100)}%`);
         }
-        state.notes!.push(`After ${new Date(archiveEnd).toISOString().slice(0, 10)} the candles come from biquote.io (MetaTrader 5), stored as the machine runs. Candles available after that day: ${lines.join(", ")} of the expected. Missing periods are skipped like a closed market.`);
+        state.notes!.push(`After the historical archive, candles come from biquote.io (MetaTrader 5) and are stored as the machine runs. Coverage of expected candles: ${lines.join(", ")}.`);
+        if (gaps.length) {
+          const message = `Backtest stopped: historical candle coverage is too low for a reliable result (${gaps.join(", ")}; minimum 70%). Collect more market data or choose a period inside the verified archive.`;
+          await save(db, job, { status: "failed", error: message, state, progress: 20 });
+          await log(db, "backtester", "warning", message, { job: job.id });
+          return false;
+        }
       }
       state.phase = "run";
     }

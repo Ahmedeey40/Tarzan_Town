@@ -1,18 +1,17 @@
 // The XAUUSD Trading Machine engine, as a Supabase Edge Function.
-// pg_cron calls it every minute ({"task": "tick"}) with the secret from Vault; the function checks the secret's hash.
-// It never trades: it only analyses, backtests and (in the next phase) sends signals.
-import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, type DB } from "./lib/db.ts";
+import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
 import { dueTimeframes, storeWindow } from "./lib/biquote.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
+import { runSegment, newState } from "./engine/backtest.ts";
+import type { NewsEvent } from "./engine/types.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
-/** Wall-clock budget per call (the platform allows 150 s; cron calls come every 60 s). */
 const WALL_MS = 45_000;
-/** CPU spent in the engine per call (the platform limit is 2 s of CPU per request). */
 const CPU_MS = 900;
+const DAY = 86_400_000;
+const SIGNAL_TF = "M5" as const;
 
-/** Keep storing closed live candles so the history grows past the archive (switch: Admin → System → Data sources). */
+/** Keep storing closed live candles so the history grows past the archive. */
 async function marketData(db: DB, now: Date) {
   if (!(await sourceEnabled(db, "biquote.io"))) return "off";
   const { data: locked } = await db.rpc("machine_lock", { p_name: "market_data", p_seconds: 50 });
@@ -33,12 +32,138 @@ async function marketData(db: DB, now: Date) {
   }
 }
 
-async function tick() {
+/**
+ * Live scanner uses the same runSegment/strategy/validation path as historical backtests.
+ * It only evaluates the latest fully closed XAUUSD M5 candle; no live order execution.
+ */
+async function scanLiveSignal(db: DB, now: number, secret: string, engine: Awaited<ReturnType<typeof loadSettings>>["engine"], controls: Awaited<ReturnType<typeof loadSettings>>["controls"]) {
+  if (!(controls.master && controls.auto && controls.scanner && controls.signals)) return { status: "off" };
+  const { data: locked } = await db.rpc("machine_lock", { p_name: "signal_scanner", p_seconds: 50 });
+  if (locked !== true) return { status: "busy" };
+  try {
+    const [{ data: latest }, { data: previous }] = await Promise.all([
+      db.from("market_candles").select("t").eq("symbol", "XAUUSD").eq("tf", SIGNAL_TF).order("t", { ascending: false }).limit(1).maybeSingle(),
+      db.from("worker_heartbeats").select("info").eq("worker", "signal_scanner").maybeSingle(),
+    ]);
+    if (!latest?.t) return { status: "no_data" };
+    const lastOpen = Date.parse(latest.t);
+    const closeAt = lastOpen + 5 * 60_000;
+    if (!Number.isFinite(lastOpen) || closeAt > now || now - closeAt > engine.risk.stale_data_seconds * 1000) {
+      await heartbeat(db, "signal_scanner", "stale", { last_bar: latest.t, close_at: new Date(closeAt).toISOString() });
+      return { status: "stale" };
+    }
+    const lastScanned = (previous?.info as Record<string, unknown> | null)?.last_bar;
+    if (lastScanned === latest.t) return { status: "idle", last_bar: latest.t };
+
+    const [{ data: strategy }, strategyState] = await Promise.all([
+      db.from("strategies").select("enabled, implemented, current_version").eq("key", "bbr_fvg").maybeSingle(),
+      strategyParams(db),
+    ]);
+    if (!strategy?.enabled || !strategy.implemented) {
+      await heartbeat(db, "signal_scanner", "off", { reason: "bbr_fvg_disabled", last_bar: latest.t });
+      return { status: "strategy_off" };
+    }
+
+    // BBR + FVG is an M5 strategy; H1/H4 are loaded as the engine's required closed context frames.
+    const from = now - 75 * DAY;
+    const [entry, setup, context] = await Promise.all([
+      loadCandles(db, "XAUUSD", "M5", from, now + 1),
+      loadCandles(db, "XAUUSD", "H1", from, now + 1),
+      loadCandles(db, "XAUUSD", "H4", from, now + 1),
+    ]);
+    if (entry.t.length < 300 || setup.t.length < 20 || context.t.length < 10) {
+      await heartbeat(db, "signal_scanner", "warning", { reason: "insufficient_history", bars: { M5: entry.t.length, H1: setup.t.length, H4: context.t.length }, last_bar: latest.t });
+      return { status: "insufficient_history" };
+    }
+
+    const newsRows = await db.from("news_events").select("name, impact, scheduled_at")
+      .gte("scheduled_at", new Date(now - 2 * 60 * 60_000).toISOString())
+      .lte("scheduled_at", new Date(now + 2 * 60 * 60_000).toISOString()).limit(100);
+    const news: NewsEvent[] = (newsRows.data ?? []).map((row: { name: string; impact: string; scheduled_at: string }) => ({
+      name: row.name, impact: row.impact.toLowerCase() as NewsEvent["impact"], at: Date.parse(row.scheduled_at),
+    })).filter((event) => Number.isFinite(event.at) && ["low", "medium", "high"].includes(event.impact));
+
+    const recent = await db.from("trading_signals").select("id", { count: "exact", head: true })
+      .eq("symbol", "XAUUSD").gte("created_at", new Date(now - DAY).toISOString());
+    const dailyCount = recent.count ?? 0;
+    if (engine.risk.max_signals_per_day && dailyCount >= engine.risk.max_signals_per_day) {
+      await heartbeat(db, "signal_scanner", "ok", { reason: "daily_signal_limit", daily_count: dailyCount, last_bar: latest.t });
+      return { status: "daily_limit" };
+    }
+
+    const lastIndex = entry.t.length - 1;
+    if (new Date(entry.t[lastIndex]).toISOString() !== new Date(lastOpen).toISOString()) {
+      await heartbeat(db, "signal_scanner", "warning", { reason: "latest_candle_mismatch", last_bar: latest.t });
+      return { status: "data_mismatch" };
+    }
+    const run = runSegment({
+      entry, setup, context, from: lastOpen, to: lastOpen + 1,
+      strategies: ["bbr_fvg"], params: strategyState.params, settings: engine, news,
+      costs: { spread: null, minSpread: engine.trade.min_spread, slippage: engine.trade.slippage, commission: engine.trade.commission },
+      maxHoldHours: engine.trade.max_hold_intraday_hours, final: false, state: newState(),
+    });
+    const candidate = run.state.open.find((position) => position.stream === "bbr_fvg" && position.createdAt === closeAt);
+    if (!candidate) {
+      await heartbeat(db, "signal_scanner", "ok", { result: "no_setup", last_bar: latest.t, setups: run.state.counts["bbr_fvg:setups"] ?? 0 });
+      return { status: "no_setup", last_bar: latest.t };
+    }
+
+    const dedupeKey = `XAUUSD:bbr_fvg:M5:${latest.t}`;
+    const inserted = await db.from("trading_signals").upsert({
+      symbol: "XAUUSD", direction: candidate.dir === 1 ? "buy" : "sell",
+      entry: candidate.entry, sl: candidate.sl, tp1: candidate.tp1, tp2: null, tp3: null,
+      status: "active", created_at: new Date(closeAt).toISOString(), dedupe_key: dedupeKey,
+    }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id").maybeSingle();
+    if (inserted.error) throw new Error(`save signal: ${inserted.error.message}`);
+    if (!inserted.data?.id) {
+      await heartbeat(db, "signal_scanner", "ok", { result: "duplicate", last_bar: latest.t });
+      return { status: "duplicate" };
+    }
+    const signalId = inserted.data.id as string;
+    const risk = Math.abs(candidate.entry - candidate.sl);
+    const analysis = await db.from("signal_analysis").upsert({
+      signal_id: signalId,
+      details: {
+        strategy: "bbr_fvg", strategy_version: strategy.current_version, timeframe: "M5",
+        order_type: "limit", direction: candidate.dir === 1 ? "buy" : "sell",
+        risk_distance: risk, rr: risk > 0 ? Math.abs(candidate.tp1 - candidate.entry) / risk : null,
+        reasons: candidate.reasons, session: candidate.session, expires_at: new Date(candidate.expiresAt).toISOString(),
+        decision_at: new Date(closeAt).toISOString(), candle_open: latest.t,
+      },
+    }, { onConflict: "signal_id" });
+    if (analysis.error) throw new Error(`save signal analysis: ${analysis.error.message}`);
+
+    let telegram: unknown = "off";
+    if (controls.telegram) {
+      const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-machine-secret": secret },
+        body: JSON.stringify({ action: "signal", signal_id: signalId }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      telegram = await response.json().catch(() => ({ ok: false, status: response.status }));
+    }
+    await heartbeat(db, "signal_scanner", "ok", { result: "signal_created", signal_id: signalId, last_bar: latest.t, telegram });
+    return { status: "signal_created", signal_id: signalId, telegram };
+  } finally {
+    await db.rpc("machine_unlock", { p_name: "signal_scanner" });
+  }
+}
+
+async function tick(secret: string) {
   const db = serviceDb();
   const started = Date.now();
   const { engine, controls } = await loadSettings(db);
   const result: Record<string, unknown> = { version: ENGINE_VERSION };
   result.market_data = await marketData(db, new Date(started));
+  try {
+    result.signal_scanner = await scanLiveSignal(db, Date.now(), secret, engine, controls);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await log(db, "signal_scanner", "error", message).catch(() => {});
+    await heartbeat(db, "signal_scanner", "error", { error: message }).catch(() => {});
+    result.signal_scanner = { status: "error", error: message };
+  }
   if (!controls.backtesting) {
     result.backtester = "off";
     return result;
@@ -58,7 +183,7 @@ async function tick() {
       try {
         const more = await workOn(db, job, { deadline: started + WALL_MS, cpuMs: CPU_MS }, { settings: engine, params: strategies.params, versions: strategies.versions });
         worked++;
-        if (more) break; // the budget is used; continue next minute
+        if (more) break;
       } catch (error) {
         await failJob(db, job, error);
         break;
@@ -79,7 +204,7 @@ Deno.serve(async (request) => {
   if (ok !== true) return json({ ok: false }, 401);
   const body = (await request.json().catch(() => ({}))) as { task?: string };
   try {
-    if (body.task === "tick") return json({ ok: true, ...(await tick()) });
+    if (body.task === "tick") return json({ ok: true, ...(await tick(secret)) });
     return json({ ok: false, error: "unknown task" }, 400);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

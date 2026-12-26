@@ -178,7 +178,7 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
     const busy = (stream: string) => state.open.some((p) => p.stream === stream);
     const open = (stream: string, setup: NonNullable<ReturnType<NonNullable<typeof primaries[number]["setup"]>>>, agree: string[]) => {
       state.seq++;
-      const plan = exitPlan(settings.trade, setup.tp3 !== null);
+      const plan = exitPlan(settings.trade, setup.tp3 !== null, Boolean((setup as { fixedRR?: number }).fixedRR));
       state.open.push({
         ...plan,
         id: `${stream}-${state.seq}`, stream, strategies: agree, dir: setup.dir, type: setup.type, entry: setup.entry, sl0: setup.sl, sl: setup.sl,

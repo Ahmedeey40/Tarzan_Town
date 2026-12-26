@@ -169,23 +169,42 @@ export function StrategyControls({ id, enabled, params, labels }: { id: string; 
 // ---- backtests --------------------------------------------------------------------------
 type Rules = { risk: Record<string, number | null>; trade: Record<string, string | number | null> };
 type RuleField = { group: "risk" | "trade"; name: string; label: string; step?: number; options?: { value: string; label: string }[]; optional?: boolean };
+type StrategyOption = { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] };
 
 export function JobForm({ strategies, sources, labels, rules, ruleFields }: {
-  strategies: { key: string; name: string }[]; sources: { id: string; name: string }[]; labels: L; rules: Rules; ruleFields: RuleField[];
+  strategies: StrategyOption[]; sources: { id: string; name: string }[]; labels: L; rules: Rules; ruleFields: RuleField[];
 }) {
   const today = new Date().toISOString().slice(0, 10);
   const [job, setJob] = useState({ name: "", strategy_keys: [] as string[], timeframes: ["H4"] as string[], date_from: `${today.slice(0, 8)}01`, date_to: today, data_source_id: "" });
+  const [strategyParamText, setStrategyParamText] = useState<Record<string, string>>(() => Object.fromEntries(strategies.map((strategy) => [strategy.key, JSON.stringify(strategy.strategy_versions.find((v) => v.version === strategy.current_version)?.params ?? {}, null, 2)])));
   const [costs, setCosts] = useState({ spread: "", slippage: String(rules.trade.slippage ?? "") });
   const [own, setOwn] = useState(rules);
   const [useOwn, setUseOwn] = useState(false);
-  const { pending, state, run } = useAction();
+  const { pending, state, run, setState } = useAction();
   const toggle = (name: "strategy_keys" | "timeframes", value: string) =>
-    setJob((current) => ({ ...current, [name]: current[name].includes(value) ? current[name].filter((item) => item !== value) : [...current[name], value] }));
+    setJob((current) => {
+      const next = current[name].includes(value) ? current[name].filter((item) => item !== value) : [...current[name], value];
+      if (name === "strategy_keys" && next.length === 1 && next[0] === "bbr_fvg") return { ...current, strategy_keys: next, timeframes: ["M5"] };
+      if (name === "strategy_keys" && current.strategy_keys.includes("bbr_fvg") && !next.includes("bbr_fvg") && current.strategy_keys.length === 1) return { ...current, strategy_keys: next, timeframes: ["H4"] };
+      return { ...current, [name]: next };
+    });
   const setRule = (group: "risk" | "trade", name: string, value: string | number | null) => setOwn((current) => ({ ...current, [group]: { ...current[group], [name]: value } }));
-  const submit = () => run(() => createBacktestJob({
-    ...job,
-    params: { spread: costs.spread, slippage: costs.slippage, ...(useOwn ? { risk: own.risk, trade: own.trade } : {}) },
-  }));
+  const submit = () => {
+    let strategy_params: Record<string, Record<string, unknown>>;
+    try {
+      strategy_params = Object.fromEntries(job.strategy_keys.map((key) => [key, JSON.parse(strategyParamText[key] || "{}")]));
+      if (Object.values(strategy_params).some((value) => !value || typeof value !== "object" || Array.isArray(value))) throw new Error("Each strategy configuration must be a JSON object.");
+    } catch (error) {
+      setState({ ok: false, message: error instanceof Error ? error.message : "Invalid strategy parameters." });
+      return;
+    }
+    run(() => createBacktestJob({
+      ...job,
+      params: { spread: costs.spread, slippage: costs.slippage, strategy_params, ...(useOwn ? { risk: own.risk, trade: own.trade } : {}) },
+    }));
+  };
+  const years = Array.from({ length: Number(today.slice(0, 4)) - 2016 }, (_, i) => String(Number(today.slice(0, 4)) - i));
+  const selectedYear = job.date_from.slice(0, 4) === job.date_to.slice(0, 4) && job.date_from.endsWith("-01-01") && (job.date_to.endsWith("-12-31") || job.date_to === today) ? job.date_from.slice(0, 4) : "custom";
   return (
     <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="space-y-4">
       <label className="block"><span className="label">{labels.name}</span><input required minLength={2} maxLength={120} value={job.name} onChange={(event) => setJob({ ...job, name: event.target.value })} className="input" /></label>
@@ -206,16 +225,23 @@ export function JobForm({ strategies, sources, labels, rules, ruleFields }: {
               className={`rounded-lg border px-3 py-1.5 font-mono text-xs ${job.timeframes.includes(tf) ? "border-primary-400 bg-primary-500/20 text-white" : "border-line text-slate-400 hover:text-white"}`}>{tf}</button>
           ))}
         </div>
+        {job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" && <p className="mt-2 text-xs text-amber-200">BBR + FVG is an M5-only strategy. M5 has been selected automatically.</p>}
       </div>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <details className="rounded-xl border border-line p-3">
+        <summary className="cursor-pointer text-sm text-slate-300">Strategy parameters · {job.strategy_keys.length} selected</summary>
+        <div className="mt-3 space-y-4">
+          {job.strategy_keys.map((key) => {
+            const strategy = strategies.find((item) => item.key === key);
+            return <label key={key} className="block"><span className="label">{strategy?.name ?? key} · parameters (JSON)</span><textarea value={strategyParamText[key] ?? "{}"} onChange={(event) => setStrategyParamText((current) => ({ ...current, [key]: event.target.value }))} rows={5} spellCheck={false} className="input font-mono text-xs" dir="ltr" /></label>;
+          })}
+          {job.strategy_keys.length === 0 && <p className="text-xs text-muted">Select a strategy first.</p>}
+        </div>
+      </details>
+      <div className="grid gap-4 sm:grid-cols-4">
+        <label className="block"><span className="label">Year preset</span><select value={selectedYear} onChange={(event) => { const year = event.target.value; if (year !== "custom") setJob((current) => ({ ...current, date_from: `${year}-01-01`, date_to: year === today.slice(0, 4) ? today : `${year}-12-31` })); }} className="input"><option value="custom">Custom range</option>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
         <label className="block"><span className="label">{labels.from}</span><input type="date" required value={job.date_from} onChange={(event) => setJob({ ...job, date_from: event.target.value })} className="input" /></label>
         <label className="block"><span className="label">{labels.to}</span><input type="date" required value={job.date_to} max={today} onChange={(event) => setJob({ ...job, date_to: event.target.value })} className="input" /></label>
-        <label className="block"><span className="label">{labels.source}</span>
-          <select value={job.data_source_id} onChange={(event) => setJob({ ...job, data_source_id: event.target.value })} className="input">
-            <option value="">—</option>
-            {sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
-          </select>
-        </label>
+        <label className="block"><span className="label">{labels.source}</span><select value={job.data_source_id} onChange={(event) => setJob({ ...job, data_source_id: event.target.value })} className="input"><option value="">—</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
       </div>
       <details className="rounded-xl border border-line p-3">
         <summary className="cursor-pointer text-sm text-slate-300">{labels.costs}</summary>
@@ -230,24 +256,12 @@ export function JobForm({ strategies, sources, labels, rules, ruleFields }: {
           {ruleFields.map((field) => {
             const current = own[field.group][field.name];
             const id = `job-${field.group}-${field.name}`;
-            return (
-              <div key={id}>
-                <label htmlFor={id} className="label">{field.label}</label>
-                {field.options ? (
-                  <select id={id} value={String(current ?? "")} onChange={(event) => setRule(field.group, field.name, event.target.value)} className="input">
-                    {field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                ) : (
-                  <input id={id} type="number" inputMode="decimal" step={field.step ?? "any"} value={current === null || current === undefined ? "" : String(current)}
-                    onChange={(event) => setRule(field.group, field.name, event.target.value === "" ? (field.optional ? null : "") : Number(event.target.value))} className="input" />
-                )}
-              </div>
-            );
+            return <div key={id}><label htmlFor={id} className="label">{field.label}</label>{field.options ? <select id={id} value={String(current ?? "")} onChange={(event) => setRule(field.group, field.name, event.target.value)} className="input">{field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select> : <input id={id} type="number" inputMode="decimal" step={field.step ?? "any"} value={current === null || current === undefined ? "" : String(current)} onChange={(event) => setRule(field.group, field.name, event.target.value === "" ? (field.optional ? null : "") : Number(event.target.value))} className="input" />}</div>;
           })}
         </div>
       </details>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={pending} className="btn-primary btn-sm">{labels.create}</button>
+        <button type="submit" disabled={pending || job.strategy_keys.length === 0 || job.timeframes.length === 0} className="btn-primary btn-sm">{pending ? "Starting…" : "Start Backtest"}</button>
         <Status state={state} />
       </div>
     </form>

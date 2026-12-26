@@ -317,7 +317,10 @@ async function notifyMachineState(db: DB, secret: string, controls: Awaited<Retu
 async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof loadSettings>>["engine"]["market_hours"]) {
   const controls = await db.from("machine_settings").select("value").eq("key", "controls").maybeSingle();
   const flags = (controls.data?.value ?? {}) as Record<string, boolean>;
-  if (flags.master === false || flags.daily_backtest === false || flags.backtesting === false) return;
+  if (flags.master === false || flags.daily_backtest === false || flags.backtesting === false) {
+    await heartbeat(db, "daily_backtest", "off", { reason: "Master, daily backtest, or backtesting control is OFF." });
+    return;
+  }
   const now = new Date();
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: hours.tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
   const get = (key: string) => parts.find((part) => part.type === key)?.value ?? "";

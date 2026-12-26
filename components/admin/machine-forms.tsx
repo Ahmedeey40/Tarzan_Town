@@ -211,8 +211,6 @@ export function StrategyControls({ id, strategyKey, enabled, params, labels }: {
   );
 }
 // ---- backtests --------------------------------------------------------------------------
-type Rules = { risk: Record<string, number | null>; trade: Record<string, string | number | null> };
-type RuleField = { group: "risk" | "trade"; name: string; label: string; step?: number; options?: { value: string; label: string }[]; optional?: boolean };
 type StrategyOption = { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] };
 
 export function JobForm({ strategies, labels }: {

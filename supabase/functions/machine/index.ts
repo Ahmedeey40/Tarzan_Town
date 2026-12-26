@@ -136,7 +136,7 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       db.from("market_candles").select("t").eq("symbol", "XAUUSD").eq("tf", SIGNAL_TF).order("t", { ascending: false }).limit(1).maybeSingle(),
       db.from("worker_heartbeats").select("info").eq("worker", "signal_scanner").maybeSingle(),
     ]);
-    if (!latest?.t) return { status: "no_data" };
+    if (!latest?.t) { await heartbeat(db, "signal_scanner", "warning", { reason: "no_m5_data" }); return { status: "no_data" }; }
     const lastOpen = Date.parse(latest.t);
     const closeAt = lastOpen + 5 * 60_000;
     if (!Number.isFinite(lastOpen) || closeAt > now || now - closeAt > engine.risk.stale_data_seconds * 1000) {

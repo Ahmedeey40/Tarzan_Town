@@ -176,7 +176,7 @@ async function handleMachine(request: Request) {
 
   const body = (await request.json().catch(() => ({}))) as { action?: string; signal_id?: string; event_key?: string; state_key?: string; message?: string };
   if (body.action === "machine_alert") {
-    if (!/^[A-Za-z0-9:_+-]{1,240}$/.test(body.event_key ?? "") || !/^[A-Za-z0-9_+:-]{1,160}$/.test(body.state_key ?? "") || typeof body.message !== "string" || body.message.length < 5 || body.message.length > 3500) return json({ ok: false, code: "bad_request" }, 400);
+    if (!/^[A-Za-z0-9:._+-]{1,240}$/.test(body.event_key ?? "") || !/^[A-Za-z0-9_+:-]{1,160}$/.test(body.state_key ?? "") || typeof body.message !== "string" || body.message.length < 5 || body.message.length > 3500) return json({ ok: false, code: "bad_request" }, 400);
     if (controls.telegram_machine_alerts !== true) return json({ ok: true, skipped: "machine_alerts_off", sent: 0 });
     const { data: prior } = await db.from("machine_alert_events").select("status").eq("event_key", body.event_key).maybeSingle();
     if (prior?.status === "sent") return json({ ok: true, skipped: "duplicate", sent: 0 });

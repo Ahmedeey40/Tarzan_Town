@@ -227,15 +227,18 @@ async function handleMachine(request: Request) {
   let sent = 0, failed = 0, skipped = 0;
   for (const link of (links ?? []) as { user_id: string; chat_id: number }[]) {
     const dedupeKey = `signal:${signal.id}:${link.user_id}`;
-    const { data: previousDelivery } = await db.from("telegram_deliveries").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
-    if (previousDelivery) { skipped++; continue; }
+    const { data: previousDelivery } = await db.from("telegram_deliveries").select("id,status").eq("dedupe_key", dedupeKey).maybeSingle();
+    if (previousDelivery?.status === "sent") { skipped++; continue; }
     const result = await send(Number(link.chat_id), message);
     const status = result.ok ? "sent" : "failed";
-    const saved = await db.from("telegram_deliveries").insert({
+    const delivery = {
       signal_id: signal.id, user_id: link.user_id, chat_id: link.chat_id,
       status, error: result.ok ? null : (result.description ?? "Telegram delivery failed").slice(0, 500),
       dedupe_key: dedupeKey,
-    });
+    };
+    const saved = previousDelivery
+      ? await db.from("telegram_deliveries").update({ status: delivery.status, error: delivery.error }).eq("id", previousDelivery.id)
+      : await db.from("telegram_deliveries").insert(delivery);
     if (saved.error) console.error("delivery log", saved.error.message);
     if (result.ok) sent++; else failed++;
   }

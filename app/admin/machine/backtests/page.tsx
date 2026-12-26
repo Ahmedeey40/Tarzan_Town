@@ -14,7 +14,7 @@ export default async function MachineBacktests() {
   if (!m) return null;
   const [{ data: jobs }, { data: strategies }, { data: results }] = await Promise.all([
     m.db.from("backtest_jobs").select("*").order("created_at", { ascending: false }).limit(100),
-    m.db.from("strategies").select("key, name, current_version, strategy_versions(version, params)").order("sort"),
+    m.db.from("strategies").select("key, name").order("sort"),
     m.db.from("backtest_results").select("job_id, metrics"),
   ]);
   const list = (jobs ?? []) as Job[];
@@ -25,7 +25,7 @@ export default async function MachineBacktests() {
       <PageTitle title={t("m.backtests")} text={t("m.jobsNote")} action={<Pill tone={active >= 10 ? "warn" : "info"}>{active}/10 {t("m.jobSlots")}</Pill>} />
       {!m.online("backtester") && <p className="notice-info">{t("m.noBacktestWorker")}</p>}
       <Panel title={t("m.newJob")}>
-        <JobForm strategies={(strategies ?? []) as { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] }[]}
+        <JobForm strategies={(strategies ?? []) as { key: string; name: string }[]}
           labels={{
             name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"),
             quickYear: locale === "so" ? "Sanad degdeg ah" : locale === "ar" ? "السنة بسرعة" : "Quick year",

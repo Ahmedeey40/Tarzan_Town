@@ -129,7 +129,7 @@ export function report(trades: TradeLike[], extra: Record<string, unknown>, expe
   const sorted = [...trades].sort((a, b) => a.opened_at.localeCompare(b.opened_at));
   const streams = groupBy(sorted, (t) => t.stream);
   for (const key of expected) if (!streams[key]) streams[key] = summarize([]);
-  const preferred = streams.consensus ? "consensus" : expected.find((key) => (streams[key]?.trades ?? 0) > 0) ?? expected[0];
+  const preferred = expected.find((key) => (streams[key]?.trades ?? 0) > 0) ?? expected[0];
   const headline = preferred ?? Object.keys(streams).find((key) => (streams[key]?.trades ?? 0) > 0) ?? Object.keys(streams)[0] ?? "consensus";
   // With several timeframes the first expected stream ("consensus · M5") leads.
   const main = sorted.filter((t) => t.stream === headline);

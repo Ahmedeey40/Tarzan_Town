@@ -27,8 +27,15 @@ export default async function MachineBacktests() {
       <Panel title={t("m.newJob")}>
         <JobForm strategies={(strategies ?? []) as { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] }[]}
           labels={{
-          name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"), source: t("m.dataSource"), create: t("m.jobCreate"),
-        }} />
+            name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"),
+            quickYear: locale === "so" ? "Sanad degdeg ah" : locale === "ar" ? "السنة بسرعة" : "Quick year",
+            onlyM5: locale === "so" ? "BBR + FVG wuxuu ku shaqeeyaa M5 oo keliya. M5 si toos ah ayaa loo doortay." : locale === "ar" ? "استراتيجية BBR + FVG تعمل على M5 فقط. تم اختيار M5 تلقائياً." : "BBR + FVG is M5-only. M5 is selected automatically.",
+            adminSettingsNote: locale === "so" ? "Backtest-ku wuxuu adeegsanayaa dejimaha Admin ee Risk, Trade iyo Strategy." : locale === "ar" ? "يستخدم الاختبار إعدادات المسؤول للمخاطر والتداول والاستراتيجية." : "Backtest uses the active Admin risk, trade and strategy settings.",
+            start: locale === "so" ? "Bilow Backtest" : locale === "ar" ? "ابدأ الاختبار" : "Start Backtest",
+            starting: locale === "so" ? "Wuu bilaabanayaa…" : locale === "ar" ? "جارٍ البدء…" : "Starting…",
+            rr: locale === "so" ? "Risk / Reward (R)" : locale === "ar" ? "المخاطرة إلى العائد (R)" : "Risk / Reward (R)",
+            expiryBars: locale === "so" ? "Dhammadka amarka sugaya (M5 bars)" : locale === "ar" ? "انتهاء الأمر المعلق (شموع M5)" : "Pending order expiry (M5 bars)",
+          }} />
         <p className="mt-3 text-xs text-muted">{t("m.dataRange2")}</p>
       </Panel>
       <Panel title={t("m.jobs")}>

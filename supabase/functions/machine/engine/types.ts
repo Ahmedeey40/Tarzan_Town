@@ -57,6 +57,8 @@ export interface Vote {
 
 export interface NewsEvent {
   name: string;
+  /** Forex Factory currency/country code (USD is the primary gold driver). */
+  country?: string;
   impact: "low" | "medium" | "high";
   at: number;
 }

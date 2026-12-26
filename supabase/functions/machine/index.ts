@@ -65,7 +65,7 @@ async function scanLiveSignal(db: DB, now: number, secret: string, engine: Await
     }
 
     // BBR + FVG is an M5 strategy; H1/H4 are loaded as the engine's required closed context frames.
-    const from = now - 75 * DAY;
+    const from = now - 14 * DAY;
     const [entry, setup, context] = await Promise.all([
       loadCandles(db, "XAUUSD", "M5", from, now + 1),
       loadCandles(db, "XAUUSD", "H1", from, now + 1),
@@ -115,11 +115,16 @@ async function scanLiveSignal(db: DB, now: number, secret: string, engine: Await
       status: "active", created_at: new Date(closeAt).toISOString(), dedupe_key: dedupeKey,
     }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id").maybeSingle();
     if (inserted.error) throw new Error(`save signal: ${inserted.error.message}`);
-    if (!inserted.data?.id) {
+    let signalId = inserted.data?.id as string | undefined;
+    if (!signalId) {
+      // Recover safely if a prior run saved the signal but failed before saving analysis or notifying Telegram.
+      const { data: existing } = await db.from("trading_signals").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
+      signalId = existing?.id as string | undefined;
+    }
+    if (!signalId) {
       await heartbeat(db, "signal_scanner", "ok", { result: "duplicate", last_bar: latest.t });
       return { status: "duplicate" };
     }
-    const signalId = inserted.data.id as string;
     const risk = Math.abs(candidate.entry - candidate.sl);
     const analysis = await db.from("signal_analysis").upsert({
       signal_id: signalId,

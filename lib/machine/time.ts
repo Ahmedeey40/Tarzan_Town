@@ -59,3 +59,26 @@ export function twoZones(iso: string | Date, zones: [string, string], locale = "
   const day = new Intl.DateTimeFormat(locale === "ar" ? "ar" : locale === "so" ? "so-SO" : "en-GB", { timeZone: zones[0], day: "numeric", month: "short" }).format(date);
   return `${day}, ${clock(date, zones[0])} ${city(zones[0])} · ${clock(date, zones[1])} ${city(zones[1])}`;
 }
+
+
+/** Find the next open/close transition using each session's IANA timezone (DST-aware). */
+export function nextSessionChange(session: { tz: string; start: string; end: string }, now = new Date()) {
+  const currentlyOpen = sessionOpen(session, now);
+  const step = 5 * 60_000;
+  for (let offset = step; offset <= 8 * 86_400_000; offset += step) {
+    const candidate = new Date(now.getTime() + offset);
+    if (sessionOpen(session, candidate) !== currentlyOpen) {
+      return { at: candidate, opens: !currentlyOpen };
+    }
+  }
+  return null;
+}
+
+/** Format a compact countdown from a target instant. */
+export function countdown(target: Date, now = new Date()) {
+  const seconds = Math.max(0, Math.floor((target.getTime() - now.getTime()) / 1000));
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return days > 0 ? `${days}d ${hours}h ${minutes}m` : hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+}

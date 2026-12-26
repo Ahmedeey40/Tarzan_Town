@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SettingForm } from "@/components/admin/machine-forms";
+import { NewsProtectionControl } from "@/components/admin/machine-forms";
 import { Empty, PageTitle, Panel, Pill, Table, Td } from "@/components/admin/machine-ui";
 import { machineAdmin } from "@/lib/machine/admin-data";
 import { twoZones } from "@/lib/machine/time";
@@ -20,7 +20,6 @@ export default async function MachineNews() {
   ]);
   const calendarBeat = m.heartbeats.find((beat) => beat.worker === "news_calendar");
   const calendarSource = sourceResult.data;
-  const impacts = ["low", "medium", "high"].map((value) => ({ value, label: t(`m.impact_${value}`) }));
   const rows = (list: Event[]) => list.map((event) => (
     <tr key={event.id}>
       <Td><Link href={`/admin/news-events/${event.id}`} className="font-medium text-white hover:text-primary-300">{event.name}</Link> <span className="text-xs text-muted">{event.country}</span></Td>
@@ -34,7 +33,7 @@ export default async function MachineNews() {
   const head = [t("m.newsEvents"), t("m.impact"), t("m.time"), t("m.forecast"), t("m.previous"), t("m.actual")];
   return (
     <div className="space-y-6">
-      <PageTitle title={t("m.news")} action={<Link href="/admin/news-events/new" className="btn-primary btn-sm">+ {t("m.addEvent")}</Link>} />
+      <PageTitle title={t("m.news")} />
       <Panel title="Economic calendar status">
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <Pill tone={calendarSource?.enabled && calendarBeat?.status === "ok" ? "ok" : "warn"}>{calendarSource?.enabled ? (calendarBeat?.status === "ok" ? "Feed healthy" : "Feed needs attention") : "Feed disabled"}</Pill>
@@ -45,13 +44,8 @@ export default async function MachineNews() {
         {calendarSource?.last_error ? <p className="mt-2 text-sm text-red-300">Last error: {calendarSource.last_error}</p> : null}
         {calendarBeat?.info?.error ? <p className="mt-1 text-sm text-red-300">Calendar status: {String(calendarBeat.info.error)}</p> : null}
       </Panel>
-      <Panel title={t("m.newsMode")}>
-        <SettingForm settingKey="news" initial={m.settings.news} labels={{ save: t("common.save"), saving: t("common.saving") }} fields={[
-          { name: "mode", label: t("m.newsMode"), type: "select", options: ["adaptive", "protection", "both"].map((value) => ({ value, label: t(`m.news_${value}`) })) },
-          { name: "impacts", label: t("m.newsImpacts"), type: "chips", options: impacts },
-          { name: "before_minutes", label: t("m.newsBefore"), type: "number", step: 1, min: 0, max: 1440 },
-          { name: "after_minutes", label: t("m.newsAfter"), type: "number", step: 1, min: 0, max: 1440 },
-        ]} />
+      <Panel title="News protection">
+        <NewsProtectionControl initial={m.settings.news} labels={{ on: "ON", off: "OFF", enabled: "News protection is enabled. The machine applies its built-in rules automatically.", disabled: "News protection is disabled. Signals are not blocked by the news calendar." }} />
       </Panel>
       <Panel title={t("m.upcoming")}>
         {(upcoming.data ?? []).length ? <Table head={head}>{rows(upcoming.data as Event[])}</Table> : <Empty text={t("m.noEvents")} />}

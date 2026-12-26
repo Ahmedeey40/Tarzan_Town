@@ -312,6 +312,58 @@ async function notifyMachineState(db: DB, secret: string, controls: Awaited<Retu
   await heartbeat(db, "machine_alerts", stateKey, { message, event_key: eventKey, sent: result.sent ?? 0 });
   await log(db, "machine_alerts", "info", stateKey === "healthy" ? "Machine recovered; Telegram alert sent" : "Machine warning; Telegram alert sent", { state_key: stateKey, sent: result.sent ?? 0 }).catch(() => {});
 }
+/** Queue one rolling 30-day BBR + FVG M5 validation per New York calendar day.
+ * It waits for >=70% real candle coverage instead of publishing unreliable partial tests. */
+async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof loadSettings>>["engine"]["market_hours"]) {
+  const controls = await db.from("machine_settings").select("value").eq("key", "controls").maybeSingle();
+  const flags = (controls.data?.value ?? {}) as Record<string, boolean>;
+  if (flags.master === false || flags.daily_backtest === false || flags.backtesting === false) return;
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: hours.tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const get = (key: string) => parts.find((part) => part.type === key)?.value ?? "";
+  const runDate = get("year") + "-" + get("month") + "-" + get("day");
+  const { data: previous } = await db.from("worker_heartbeats").select("status,info").eq("worker", "daily_backtest").maybeSingle();
+  const previousInfo = (previous?.info ?? {}) as Record<string, unknown>;
+  const checkedAt = typeof previousInfo.checked_at === "string" ? Date.parse(previousInfo.checked_at) : 0;
+  if (previousInfo.run_date === runDate && previous?.status !== "waiting_for_data" && previous?.status !== "waiting_for_slot") return;
+  if (previousInfo.run_date === runDate && checkedAt && Date.now() - checkedAt < 60 * 60_000) return;
+  const { data: locked } = await db.rpc("machine_lock", { p_name: "daily_backtest", p_seconds: 45 });
+  if (locked !== true) return;
+  try {
+    const name = "Daily auto test — BBR FVG M5 — " + runDate;
+    const { data: existing } = await db.from("backtest_jobs").select("id,status").eq("name", name).limit(1).maybeSingle();
+    if (existing) {
+      await heartbeat(db, "daily_backtest", existing.status, { run_date: runDate, job_id: existing.id, checked_at: now.toISOString() });
+      return;
+    }
+    const dateTo = new Date(Date.UTC(Number(get("year")), Number(get("month")) - 1, Number(get("day")) - 1));
+    const dateFrom = new Date(dateTo.getTime() - 29 * DAY);
+    const fromDay = dateFrom.toISOString().slice(0, 10);
+    const toDay = dateTo.toISOString().slice(0, 10);
+    const toExclusive = new Date(Date.UTC(dateTo.getUTCFullYear(), dateTo.getUTCMonth(), dateTo.getUTCDate() + 1));
+    const { count } = await db.from("market_candles").select("t", { count: "exact", head: true }).eq("symbol", "XAUUSD").eq("tf", "M5")
+      .gte("t", new Date(fromDay + "T00:00:00.000Z").toISOString()).lt("t", toExclusive.toISOString());
+    const expected = Math.max(1, Math.floor((30 / 7 * 5 * 23 * 60) / 5));
+    const coverage = Math.min(1, (count ?? 0) / expected);
+    if (coverage < 0.7) {
+      await heartbeat(db, "daily_backtest", "waiting_for_data", { run_date: runDate, date_from: fromDay, date_to: toDay, coverage_pct: Math.round(coverage * 100), minimum_pct: 70, checked_at: now.toISOString(), reason: "Waiting for enough real XAUUSD M5 candles; no partial result will be reported." });
+      return;
+    }
+    const { count: active } = await db.from("backtest_jobs").select("id", { count: "exact", head: true }).in("status", ["queued", "running", "paused"]);
+    if ((active ?? 0) >= 10) {
+      await heartbeat(db, "daily_backtest", "waiting_for_slot", { run_date: runDate, coverage_pct: Math.round(coverage * 100), checked_at: now.toISOString(), reason: "Backtest queue is full." });
+      return;
+    }
+    const { data: source } = await db.from("market_data_sources").select("id").eq("kind", "historical").eq("enabled", true).order("priority").limit(1).maybeSingle();
+    const { data: job, error } = await db.from("backtest_jobs").insert({ name, strategy_keys: ["bbr_fvg"], timeframes: ["M5"], date_from: fromDay, date_to: toDay, params: {}, data_source_id: source?.id ?? null, status: "queued", progress: 0 }).select("id").single();
+    if (error) throw new Error("Daily backtest queue failed: " + error.message);
+    await heartbeat(db, "daily_backtest", "queued", { run_date: runDate, job_id: job.id, date_from: fromDay, date_to: toDay, coverage_pct: Math.round(coverage * 100), checked_at: now.toISOString() });
+    await log(db, "daily_backtest", "info", "Automatic daily BBR + FVG M5 backtest queued", { job_id: job.id, run_date: runDate, coverage_pct: Math.round(coverage * 100) });
+  } finally {
+    await db.rpc("machine_unlock", { p_name: "daily_backtest" });
+  }
+}
+
 async function tick(secret: string) {
   const db = serviceDb();
   const started = Date.now();
@@ -337,6 +389,7 @@ async function tick(secret: string) {
     }
   }
   await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner, phase).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
+  await ensureDailyBacktest(db, engine.market_hours).catch(async (error) => { await log(db, "daily_backtest", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   if (!controls.backtesting) {
     result.backtester = "off";
     return result;

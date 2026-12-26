@@ -43,7 +43,7 @@ const words = {
   en: {
     engine: "Machine status", running: "RUNNING", stopped: "STOPPED", offline: "OFFLINE", warning: "WARNING",
     market: "Gold market", marketOpen: "MARKET OPEN", marketClosed: "MARKET CLOSED", marketBreak: "DAILY BREAK", marketSchedule: "Based on the Admin-configured trading hours; confirm against the broker symbol specification.",
-    data: "Market data", fresh: "FRESH", stale: "STALE", marketClosedData: "MARKET CLOSED", waitingOpen: "WAITING FOR MARKET OPEN", lastScan: "Last scanner activity",
+    data: "Market data", fresh: "FRESH", stale: "STALE", marketClosedData: "MARKET CLOSED", waitingOpen: "WAITING FOR MARKET OPEN", lastScan: "Last scanner activity", waitingSetup: "WAITING FOR VALID SETUP", signalCreated: "SIGNAL CREATED", telegramNotDelivered: "SIGNAL CREATED · TELEGRAM NOT DELIVERED", newsBlocked: "NEWS CALENDAR NOT READY", historyMissing: "NOT ENOUGH CANDLE HISTORY", dailyLimit: "DAILY SIGNAL LIMIT REACHED", scannerStale: "WAITING FOR FRESH M5 DATA", strategyOff: "STRATEGY DISABLED", scannerError: "SCANNER ERROR",
     sessions: "Trading sessions", open: "OPEN", closed: "CLOSED", next: "Next change", opensIn: "opens in", closesIn: "closes in",
     condition: "Live XAUUSD market condition", marketClosedCondition: "MARKET CLOSED", normal: "NORMAL", unusual: "UNUSUAL MOVEMENT", heavy: "HEAVY MARKET", range: "RANGE MARKET", unavailable: "NO FRESH DATA",
     reason: "Measured from closed XAUUSD M5 candles. It does not change the strategy or force a signal.",
@@ -56,7 +56,7 @@ const words = {
   so: {
     engine: "Xaaladda mashiinka", running: "WUU SOCDAA", stopped: "WUU DANSAN YAHAY", offline: "OFFLINE", warning: "DIGNIIN",
     market: "Suuqa dahabka", marketOpen: "SUUQA WUU FURAN YAHAY", marketClosed: "SUUQA WUU XIRAN YAHAY", marketBreak: "NASASHADA MAALINTA", marketSchedule: "Waxaa lagu saleeyay saacadaha Admin-ka lagu dejiyey; broker-ka XAUUSD saacaddiisa rasmiga ah waa in la xaqiijiyaa.",
-    data: "Xogta suuqa", fresh: "CUSUB", stale: "DUUG AH", marketClosedData: "SUUQA WUU XIRAN YAHAY", waitingOpen: "SUGAYA FURITAANKA SUUQA", lastScan: "Baaritaankii ugu dambeeyay",
+    data: "Xogta suuqa", fresh: "CUSUB", stale: "DUUG AH", marketClosedData: "SUUQA WUU XIRAN YAHAY", waitingOpen: "SUGAYA FURITAANKA SUUQA", lastScan: "Baaritaankii ugu dambeeyay", waitingSetup: "SETUP SAX AH AYAA LA SUGAYAA", signalCreated: "SIGNAL WAA LA ABUURAY", telegramNotDelivered: "SIGNAL WAA LA ABUURAY · TELEGRAM MA DIRMIN", newsBlocked: "XOGTA NEWS-KA MA DIYAARSANA", historyMissing: "CANDLE HISTORY KU FILAN MA JIRO", dailyLimit: "XADKA SIGNAL-KA MAALINTA WAA DHAMMAADAY", scannerStale: "XOG M5 CUSUB AYAA LA SUGAYAA", strategyOff: "STRATEGY-GA WAA DANSAN YAHAY", scannerError: "SCANNER-KA CILAD AYAA KA JIRTA",
     sessions: "Waqtiyada suuqa", open: "FURAN", closed: "XIRAN", next: "Isbeddelka xiga", opensIn: "wuxuu furmayaa", closesIn: "wuxuu xir mayaa",
     condition: "Xaaladda XAUUSD ee hadda", marketClosedCondition: "SUUQA WUU XIRAN YAHAY", normal: "CAADI", unusual: "DHAQDHAQAAQ AAN CAADI AHAYN", heavy: "SUUQ CULUS", range: "SUUQ RANGE AH", unavailable: "XOG CUSUB MA JIRTO",
     reason: "Waxaa laga xisaabiyey candles M5 oo xirmay. Ma beddelayso strategy-ga mana khasbayso signal.",
@@ -69,7 +69,7 @@ const words = {
   ar: {
     engine: "حالة الآلة", running: "تعمل", stopped: "متوقفة", offline: "غير متصلة", warning: "تحذير",
     market: "سوق الذهب", marketOpen: "السوق مفتوح", marketClosed: "السوق مغلق", marketBreak: "استراحة يومية", marketSchedule: "حسب ساعات التداول المضبوطة في الإدارة؛ يجب تأكيدها وفق مواصفات الوسيط.",
-    data: "بيانات السوق", fresh: "حديثة", stale: "قديمة", marketClosedData: "السوق مغلق", waitingOpen: "بانتظار افتتاح السوق", lastScan: "آخر فحص",
+    data: "بيانات السوق", fresh: "حديثة", stale: "قديمة", marketClosedData: "السوق مغلق", waitingOpen: "بانتظار افتتاح السوق", lastScan: "آخر فحص", waitingSetup: "بانتظار إعداد صالح", signalCreated: "تم إنشاء الإشارة", telegramNotDelivered: "تم إنشاء الإشارة · لم يتم إرسال تيليجرام", newsBlocked: "تقويم الأخبار غير جاهز", historyMissing: "بيانات الشموع غير كافية", dailyLimit: "تم بلوغ حد الإشارات اليومي", scannerStale: "بانتظار بيانات M5 حديثة", strategyOff: "الاستراتيجية متوقفة", scannerError: "خطأ في الماسح",
     sessions: "جلسات التداول", open: "مفتوحة", closed: "مغلقة", next: "التغيير التالي", opensIn: "تفتح خلال", closesIn: "تغلق خلال",
     condition: "حالة XAUUSD الحالية", marketClosedCondition: "السوق مغلق", normal: "طبيعي", unusual: "حركة غير معتادة", heavy: "سوق نشط جداً", range: "سوق عرضي", unavailable: "لا توجد بيانات حديثة",
     reason: "تم القياس من شموع M5 المغلقة. لا يغير ذلك الاستراتيجية ولا يفرض إشارة.",
@@ -131,7 +131,20 @@ export default async function MachineOverview() {
   const nextSession = sessions.filter((session) => session.next).sort((a, b) => a.next!.at.getTime() - b.next!.at.getTime())[0];
   const machineStatus = engineState === "running" ? l.running : engineState === "stopped" ? l.stopped : engineState === "offline" ? l.offline : l.warning;
   const dataLabel = market !== "open" ? l.marketClosedData : dataFresh ? l.fresh : l.stale;
-  const scannerHint = market !== "open" ? l.waitingOpen : scannerFresh ? (scanner?.status ?? "online") : "offline";
+  const scannerResult = String(scanner?.info?.result ?? "");
+  const scannerReason = String(scanner?.info?.reason ?? "");
+  const telegramResult = scanner?.info?.telegram as { sent?: number } | undefined;
+  const scannerHint = market !== "open" ? l.waitingOpen
+    : scannerResult === "no_setup" ? l.waitingSetup
+    : scannerResult === "signal_created" ? (Number(telegramResult?.sent ?? 0) > 0 ? l.signalCreated : l.telegramNotDelivered)
+    : scannerReason === "news_calendar_unavailable" ? l.newsBlocked
+    : scannerReason === "insufficient_history" ? l.historyMissing
+    : scannerReason === "daily_signal_limit" ? l.dailyLimit
+    : scannerReason === "bbr_fvg_disabled" ? l.strategyOff
+    : scannerReason === "no_m5_data" ? l.scannerStale
+    : scanner?.status === "stale" ? l.scannerStale
+    : scanner?.status === "error" ? l.scannerError
+    : scannerFresh ? (scanner?.status ?? "online") : "offline";
   const marketLabel = l[market === "open" ? "marketOpen" : market === "break" ? "marketBreak" : "marketClosed"];
   const priceText = regime.price == null ? "—" : regime.price.toFixed(2);
   const spreadText = regime.spread == null ? "—" : regime.spread.toFixed(2);

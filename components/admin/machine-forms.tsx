@@ -175,27 +175,41 @@ export function SessionsForm({ initial, labels }: { initial: { display_tz: strin
 }
 
 // ---- strategies ---------------------------------------------------------------------
-export function StrategyControls({ id, enabled, params, labels }: { id: string; enabled: boolean; params: string; labels: L }) {
+export function StrategyControls({ id, strategyKey, enabled, params, labels }: { id: string; strategyKey: string; enabled: boolean; params: string; labels: L }) {
   const [on, setOn] = useState(enabled);
+  const initial = (() => { try { return JSON.parse(params) as Record<string, unknown>; } catch { return {}; } })();
   const [text, setText] = useState(params);
+  const [rr, setRr] = useState(String(initial.rr ?? 3));
+  const [expiryBars, setExpiryBars] = useState(String(initial.expiry_bars ?? 10));
   const [notes, setNotes] = useState("");
   const { pending, state, run } = useAction();
+  const isBbrFvg = strategyKey === "bbr_fvg";
+  const save = () => {
+    const next = isBbrFvg ? JSON.stringify({ rr: Number(rr), expiry_bars: Number(expiryBars) }) : text;
+    run(() => saveStrategyVersion(id, next, notes));
+  };
   return (
     <div className="space-y-4">
       <Toggle id={`st-${id}`} checked={on} onChange={(next) => { setOn(next); run(() => setStrategyEnabled(id, next)); }} label={on ? labels.on : labels.off} />
       <details className="rounded-xl border border-line bg-surface/60">
         <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-200">{labels.params}</summary>
         <div className="space-y-3 border-t border-line p-4">
-          <textarea value={text} onChange={(event) => setText(event.target.value)} rows={6} spellCheck={false} className="input font-mono text-xs" dir="ltr" />
+          {isBbrFvg ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block"><span className="label">Risk / Reward (R)</span><input type="number" min="1" max="10" step="0.1" value={rr} onChange={(event) => setRr(event.target.value)} className="input" /></label>
+              <label className="block"><span className="label">Pending order expiry (M5 bars)</span><input type="number" min="1" max="50" step="1" value={expiryBars} onChange={(event) => setExpiryBars(event.target.value)} className="input" /></label>
+            </div>
+          ) : (
+            <textarea value={text} onChange={(event) => setText(event.target.value)} rows={6} spellCheck={false} className="input font-mono text-xs" dir="ltr" />
+          )}
           <input value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} placeholder={labels.notes} className="input py-2" />
-          <button type="button" disabled={pending} onClick={() => run(() => saveStrategyVersion(id, text, notes))} className="btn-primary btn-sm">{labels.saveVersion}</button>
+          <button type="button" disabled={pending} onClick={save} className="btn-primary btn-sm">{labels.saveVersion}</button>
         </div>
       </details>
       <Status state={state} />
     </div>
   );
 }
-
 // ---- backtests --------------------------------------------------------------------------
 type Rules = { risk: Record<string, number | null>; trade: Record<string, string | number | null> };
 type RuleField = { group: "risk" | "trade"; name: string; label: string; step?: number; options?: { value: string; label: string }[]; optional?: boolean };

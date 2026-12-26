@@ -183,6 +183,11 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
         const gaps: string[] = [];
         for (const tf of state.tfs!) {
           const tfArchiveEnd = state.archiveEnd?.[tf] ?? archiveEnd;
+          // Ignore a sub-day tail at the archive boundary: it can be a weekend/market-close gap, not missing history.
+          if (state.to! - tfArchiveEnd < DAY) {
+            lines.push(`${tf} archive boundary within 1 day of period end; partial-day coverage check skipped`);
+            continue;
+          }
           const share = await coverage(db, tf, Math.max(state.from!, tfArchiveEnd), state.to!);
           lines.push(`${tf} ${Math.round(share * 100)}%`);
           if (share < 0.7) gaps.push(`${tf} ${Math.round(share * 100)}%`);

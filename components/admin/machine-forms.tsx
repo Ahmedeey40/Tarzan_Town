@@ -51,6 +51,36 @@ export function ControlsPanel({ initial, labels }: { initial: Record<string, boo
   );
 }
 
+// ---- news protection: one admin switch; policy values remain internal ----------------
+export function NewsProtectionControl({ initial, labels }: {
+  initial: { mode: "adaptive" | "protection" | "both" };
+  labels: { on: string; off: string; enabled: string; disabled: string };
+}) {
+  const [enabled, setEnabled] = useState(initial.mode !== "adaptive");
+  const { pending, state, run } = useAction();
+  const flip = (next: boolean) => {
+    setEnabled(next);
+    run(() => saveMachineSetting("news", {
+      mode: next ? "protection" : "adaptive",
+      impacts: ["high"],
+      before_minutes: 30,
+      after_minutes: 30,
+    }));
+  };
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-line bg-surface/60 p-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-white">{enabled ? labels.enabled : labels.disabled}</p>
+          <p className="mt-1 text-xs text-muted">All calendar rules are managed automatically by the machine.</p>
+        </div>
+        <Toggle id="news-protection" checked={enabled} onChange={flip} label={pending ? "Saving…" : enabled ? labels.on : labels.off} />
+      </div>
+      <Status state={state} />
+    </div>
+  );
+}
+
 // ---- generic settings form ---------------------------------------------------------
 export type SettingField =
   | { name: string; label: string; type: "number"; step?: number; min?: number; max?: number; optional?: boolean }

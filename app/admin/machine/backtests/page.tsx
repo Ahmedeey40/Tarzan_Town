@@ -26,10 +26,8 @@ export default async function MachineBacktests() {
       {!m.online("backtester") && <p className="notice-info">{t("m.noBacktestWorker")}</p>}
       <Panel title={t("m.newJob")}>
         <JobForm strategies={(strategies ?? []) as { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] }[]}
-          defaultSlippage={Number(m.settings.trade.slippage ?? 0)}
           labels={{
           name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"), source: t("m.dataSource"), create: t("m.jobCreate"),
-          costs: t("m.costsOptional"), spread: t("m.spreadField"), slippage: t("m.slippageField"), rules: t("m.jobRules"),
         }} />
         <p className="mt-3 text-xs text-muted">{t("m.dataRange2")}</p>
       </Panel>

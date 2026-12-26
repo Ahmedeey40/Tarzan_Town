@@ -215,12 +215,11 @@ type Rules = { risk: Record<string, number | null>; trade: Record<string, string
 type RuleField = { group: "risk" | "trade"; name: string; label: string; step?: number; options?: { value: string; label: string }[]; optional?: boolean };
 type StrategyOption = { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] };
 
-export function JobForm({ strategies, labels, defaultSlippage }: {
-  strategies: StrategyOption[]; labels: L; defaultSlippage: number;
+export function JobForm({ strategies, labels }: {
+  strategies: StrategyOption[]; labels: L;
 }) {
   const today = new Date().toISOString().slice(0, 10);
   const [job, setJob] = useState({ name: "", strategy_keys: [] as string[], timeframes: ["H4"] as string[], date_from: `${today.slice(0, 8)}01`, date_to: today });
-  const [costs, setCosts] = useState({ spread: "", slippage: String(defaultSlippage) });
   const { pending, state, run } = useAction();
   const toggle = (name: "strategy_keys" | "timeframes", value: string) =>
     setJob((current) => {
@@ -229,10 +228,7 @@ export function JobForm({ strategies, labels, defaultSlippage }: {
       if (name === "strategy_keys" && current.strategy_keys.includes("bbr_fvg") && !next.includes("bbr_fvg") && current.strategy_keys.length === 1) return { ...current, strategy_keys: next, timeframes: ["H4"] };
       return { ...current, [name]: next };
     });
-  const submit = () => run(() => createBacktestJob({
-    ...job,
-    params: { spread: costs.spread, slippage: costs.slippage },
-  }));
+  const submit = () => run(() => createBacktestJob(job));
   const timeframeOptions = job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" ? ["M5"] : TIMEFRAMES;
   const years = Array.from({ length: Math.min(10, Number(today.slice(0, 4)) - 2016) }, (_, i) => String(Number(today.slice(0, 4)) - i));
   return (
@@ -268,13 +264,6 @@ export function JobForm({ strategies, labels, defaultSlippage }: {
         <label className="block"><span className="label">{labels.to}</span><input type="date" required value={job.date_to} min={job.date_from} max={today} onChange={(event) => setJob({ ...job, date_to: event.target.value })} className="input" /></label>
       </div>
       <p className="text-xs text-muted">Backtest uses the active Admin risk, trade and strategy settings. Change those under Machine → Controls and Strategies before starting the test.</p>
-      <details className="rounded-xl border border-line p-3">
-        <summary className="cursor-pointer text-sm text-slate-300">{labels.costs}</summary>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          <label className="block"><span className="label">{labels.spread}</span><input inputMode="decimal" value={costs.spread} onChange={(event) => setCosts({ ...costs, spread: event.target.value })} className="input" /></label>
-          <label className="block"><span className="label">{labels.slippage}</span><input inputMode="decimal" value={costs.slippage} onChange={(event) => setCosts({ ...costs, slippage: event.target.value })} className="input" /></label>
-        </div>
-      </details>
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={pending || job.strategy_keys.length === 0 || job.timeframes.length === 0} className="btn-primary btn-sm">{pending ? "Starting…" : "Start Backtest"}</button>
         <Status state={state} />

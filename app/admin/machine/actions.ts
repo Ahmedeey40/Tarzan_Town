@@ -61,8 +61,16 @@ export async function saveStrategyVersion(id: string, paramsText: string, notes:
     return fail(t("m.badJson"));
   }
   if (!params || typeof params !== "object" || Array.isArray(params) || JSON.stringify(params).length > 20000) return fail(t("m.badJson"));
-  const { data: strategy } = await admin.db.from("strategies").select("current_version").eq("id", id).maybeSingle();
+  const { data: strategy } = await admin.db.from("strategies").select("key, current_version").eq("id", id).maybeSingle();
   if (!strategy) return fail(t("common.error"));
+  if (strategy.key === "bbr_fvg") {
+    const value = params as Record<string, unknown>;
+    const rr = value.rr;
+    const expiry = value.expiry_bars;
+    if (Object.keys(value).some((key) => !["rr", "expiry_bars"].includes(key)) || typeof rr !== "number" || !Number.isFinite(rr) || rr < 1 || rr > 10 || typeof expiry !== "number" || !Number.isInteger(expiry) || expiry < 1 || expiry > 50) {
+      return fail("BBR + FVG settings must use RR 1–10 and expiry 1–50 M5 bars.");
+    }
+  }
   const { data: last } = await admin.db.from("strategy_versions").select("version").eq("strategy_id", id).order("version", { ascending: false }).limit(1).maybeSingle();
   const version = (last?.version ?? 0) + 1;
   const { error } = await admin.db.from("strategy_versions").insert({ strategy_id: id, version, params, notes: notes.trim().slice(0, 1000) || null, created_by: admin.user.id });

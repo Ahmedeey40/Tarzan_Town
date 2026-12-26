@@ -25,6 +25,7 @@ export interface Controls {
   telegram: boolean;
   telegram_machine_alerts: boolean;
   backtesting: boolean;
+  daily_backtest: boolean;
 }
 
 export async function loadSettings(db: DB): Promise<{ engine: EngineSettings; controls: Controls }> {
@@ -32,7 +33,7 @@ export async function loadSettings(db: DB): Promise<{ engine: EngineSettings; co
   const get = (key: string) => rows.find((row) => row.key === key)?.value ?? {};
   const risk = get("risk") as Partial<EngineSettings["risk"]>;
   return {
-    controls: { master: false, auto: false, scanner: false, signals: false, telegram: false, telegram_machine_alerts: false, backtesting: false, ...(get("controls") as Partial<Controls>) },
+    controls: { master: false, auto: false, scanner: false, signals: false, telegram: false, telegram_machine_alerts: false, backtesting: false, daily_backtest: true, ...(get("controls") as Partial<Controls>) },
     engine: {
       trade: { ...DEFAULT_TRADE, ...(get("trade") as Partial<EngineSettings["trade"]>) },
       consensus: { mode: "strict", min_agree: 3, ...(get("consensus") as object) } as EngineSettings["consensus"],

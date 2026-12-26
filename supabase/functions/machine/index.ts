@@ -11,6 +11,27 @@ const CPU_MS = 900;
 const DAY = 86_400_000;
 const SIGNAL_TF = "M5" as const;
 
+type MarketPhase = "open" | "closed" | "break";
+
+/** Use the configured IANA broker schedule so a weekend is not misreported as a dead scanner. */
+function marketPhase(hours: { tz: string; open_day: number; open_time: string; close_day: number; close_time: string; break_start: string; break_end: string }, now: Date): MarketPhase {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: hours.tz, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const get = (key: string) => parts.find((part) => part.type === key)?.value ?? "";
+  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
+  const minutes = Number(get("hour")) * 60 + Number(get("minute"));
+  const toMinutes = (value: string) => { const [h, m] = value.split(":").map(Number); return h * 60 + m; };
+  const week = day * 1440 + minutes;
+  const open = hours.open_day * 1440 + toMinutes(hours.open_time);
+  const close = hours.close_day * 1440 + toMinutes(hours.close_time);
+  const inWeek = open <= close ? week >= open && week < close : week >= open || week < close;
+  if (!inWeek) return "closed";
+  if (hours.break_start && hours.break_end) {
+    const start = toMinutes(hours.break_start), end = toMinutes(hours.break_end);
+    if (start <= end ? minutes >= start && minutes < end : minutes >= start || minutes < end) return "break";
+  }
+  return "open";
+}
+
 /** Keep storing closed live candles so the history grows past the archive. */
 async function marketData(db: DB, now: Date) {
   if (!(await sourceEnabled(db, "biquote.io"))) return "off";
@@ -235,8 +256,12 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
 }
 
 /** Send one Telegram warning per machine-state transition; retries failed deliveries without cron spam. */
-async function notifyMachineState(db: DB, secret: string, controls: Awaited<ReturnType<typeof loadSettings>>["controls"], marketDataResult: unknown, scannerResult: unknown) {
+async function notifyMachineState(db: DB, secret: string, controls: Awaited<ReturnType<typeof loadSettings>>["controls"], marketDataResult: unknown, scannerResult: unknown, phase: MarketPhase) {
   if (!controls.telegram_machine_alerts || !controls.master) return;
+  if (phase !== "open") {
+    await heartbeat(db, "machine_alerts", phase === "break" ? "market_break" : "market_closed", { reason: "Market is not open; signal scanning is paused by schedule." });
+    return;
+  }
   const now = Date.now();
   const [{ data: beats }, { data: sources }, { data: candles }, { data: previous }] = await Promise.all([
     db.from("worker_heartbeats").select("worker,status,last_seen").in("worker", ["market_data", "signal_scanner"]),
@@ -248,10 +273,11 @@ async function notifyMachineState(db: DB, secret: string, controls: Awaited<Retu
   const marketBeat = beat("market_data");
   const scannerBeat = beat("signal_scanner");
   const liveSource = (sources ?? []).find((row: {kind:string}) => row.kind === "live");
-  const marketFresh = Boolean(marketBeat?.last_seen && now - Date.parse(marketBeat.last_seen) < 3 * 60_000 && liveSource?.last_ok_at && now - Date.parse(liveSource.last_ok_at) < 15 * 60_000 && marketDataResult !== "error");
+  const newestM5 = candles?.[0]?.t ? Date.parse(candles[0].t) + 5 * 60_000 : 0;
+  const marketFresh = Boolean(marketBeat?.last_seen && now - Date.parse(marketBeat.last_seen) < 3 * 60_000 && liveSource?.last_ok_at && now - Date.parse(liveSource.last_ok_at) < 15 * 60_000 && newestM5 > 0 && now - newestM5 <= 10 * 60_000 && marketDataResult !== "error");
   const scanner = scannerResult as {status?: string} | string;
   const scannerStatus = typeof scanner === "string" ? scanner : scanner?.status ?? "unknown";
-  const scannerBad = controls.auto && controls.scanner && (!scannerBeat?.last_seen || now - Date.parse(scannerBeat.last_seen) >= 3 * 60_000 || ["error", "stale", "warning", "news_unavailable", "insufficient_history", "data_mismatch"].includes(scannerStatus));
+  const scannerBad = phase === "open" && controls.auto && controls.scanner && (!scannerBeat?.last_seen || now - Date.parse(scannerBeat.last_seen) >= 3 * 60_000 || ["error", "stale", "warning", "news_unavailable", "insufficient_history", "data_mismatch"].includes(scannerStatus));
   const bars = [...(candles ?? [])].reverse().filter((bar: {t:string}) => Date.parse(bar.t) + 5 * 60_000 <= now);
   let condition = "normal";
   const lastBar = bars.at(-1);
@@ -290,19 +316,27 @@ async function tick(secret: string) {
   const db = serviceDb();
   const started = Date.now();
   const { engine, controls } = await loadSettings(db);
-  const result: Record<string, unknown> = { version: ENGINE_VERSION };
+  const phase = marketPhase(engine.market_hours, new Date(started));
+  const result: Record<string, unknown> = { version: ENGINE_VERSION, market: phase };
   result.market_data = await marketData(db, new Date(started));
   const calendar = await syncNewsCalendar(db, Date.now());
   result.news_calendar = calendar;
-  try {
-    result.signal_scanner = await scanLiveSignal(db, Date.now(), secret, calendar.status === "fresh", engine, controls);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await log(db, "signal_scanner", "error", message).catch(() => {});
-    await heartbeat(db, "signal_scanner", "error", { error: message }).catch(() => {});
-    result.signal_scanner = { status: "error", error: message };
+  if (phase !== "open") {
+    const { data: latest } = await db.from("market_candles").select("t").eq("symbol", "XAUUSD").eq("tf", SIGNAL_TF).order("t", { ascending: false }).limit(1).maybeSingle();
+    const status = phase === "break" ? "market_break" : "market_closed";
+    await heartbeat(db, "signal_scanner", status, { reason: "Waiting for the configured XAUUSD market schedule to reopen.", last_bar: latest?.t ?? null });
+    result.signal_scanner = { status, last_bar: latest?.t ?? null };
+  } else {
+    try {
+      result.signal_scanner = await scanLiveSignal(db, Date.now(), secret, calendar.status === "fresh", engine, controls);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await log(db, "signal_scanner", "error", message).catch(() => {});
+      await heartbeat(db, "signal_scanner", "error", { error: message }).catch(() => {});
+      result.signal_scanner = { status: "error", error: message };
+    }
   }
-  await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
+  await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner, phase).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   if (!controls.backtesting) {
     result.backtester = "off";
     return result;

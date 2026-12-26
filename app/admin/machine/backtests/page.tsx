@@ -12,10 +12,9 @@ export default async function MachineBacktests() {
   const { locale, t } = getT();
   const m = await machineAdmin();
   if (!m) return null;
-  const [{ data: jobs }, { data: strategies }, { data: sources }, { data: results }] = await Promise.all([
+  const [{ data: jobs }, { data: strategies }, { data: results }] = await Promise.all([
     m.db.from("backtest_jobs").select("*").order("created_at", { ascending: false }).limit(100),
     m.db.from("strategies").select("key, name, current_version, strategy_versions(version, params)").order("sort"),
-    m.db.from("market_data_sources").select("id, name").eq("kind", "historical").order("priority"),
     m.db.from("backtest_results").select("job_id, metrics"),
   ]);
   const list = (jobs ?? []) as Job[];
@@ -26,22 +25,8 @@ export default async function MachineBacktests() {
       <PageTitle title={t("m.backtests")} text={t("m.jobsNote")} action={<Pill tone={active >= 10 ? "warn" : "info"}>{active}/10 {t("m.jobSlots")}</Pill>} />
       {!m.online("backtester") && <p className="notice-info">{t("m.noBacktestWorker")}</p>}
       <Panel title={t("m.newJob")}>
-        <JobForm strategies={(strategies ?? []) as { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] }[]} sources={(sources ?? []) as { id: string; name: string }[]}
-          rules={{ risk: m.settings.risk as Record<string, number | null>, trade: m.settings.trade as Record<string, string | number | null> }}
-          ruleFields={[
-            { group: "risk", name: "min_rr", label: t("m.riskMinRR"), step: 0.1 },
-            { group: "risk", name: "sl_atr_min", label: t("m.riskSlMin"), step: 0.05 },
-            { group: "risk", name: "sl_atr_max", label: t("m.riskSlMax"), step: 0.05 },
-            { group: "risk", name: "max_signals_per_day", label: t("m.riskMaxDay"), step: 1 },
-            { group: "trade", name: "tp1_r", label: t("m.tp1R"), step: 0.1 },
-            { group: "trade", name: "tp_mode", label: t("m.tpMode"), options: [{ value: "liquidity", label: t("m.tpLiquidity") }, { value: "fixed", label: t("m.tpFixed") }] },
-            { group: "trade", name: "tp2_r", label: t("m.tp2R"), step: 0.1 },
-            { group: "trade", name: "tp3_r", label: t("m.tp3R"), step: 0.1, optional: true },
-            { group: "trade", name: "tp1_close_pct", label: t("m.tp1Pct"), step: 1 },
-            { group: "trade", name: "tp2_close_pct", label: t("m.tp2Pct"), step: 1 },
-            { group: "trade", name: "breakeven", label: t("m.beRule"), options: [{ value: "tp1", label: t("m.beTp1") }, { value: "tp2", label: t("m.beTp2") }, { value: "never", label: t("m.beNever") }] },
-            { group: "trade", name: "breakeven_lock_r", label: t("m.beLock"), step: 0.05 },
-          ]}
+        <JobForm strategies={(strategies ?? []) as { key: string; name: string; current_version: number; strategy_versions: { version: number; params: Record<string, unknown> }[] }[]}
+          defaultSlippage={Number(m.settings.trade.slippage ?? 0)}
           labels={{
           name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"), source: t("m.dataSource"), create: t("m.jobCreate"),
           costs: t("m.costsOptional"), spread: t("m.spreadField"), slippage: t("m.slippageField"), rules: t("m.jobRules"),

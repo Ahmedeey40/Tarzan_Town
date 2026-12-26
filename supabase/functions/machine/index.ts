@@ -76,9 +76,23 @@ async function scanLiveSignal(db: DB, now: number, secret: string, engine: Await
       return { status: "insufficient_history" };
     }
 
+    // News protection is enabled in Admin. Fail closed when the economic calendar is missing or unavailable.
+    if (engine.news.mode !== "adaptive") {
+      const calendarHealth = await db.from("news_events").select("id", { count: "exact", head: true })
+        .gte("scheduled_at", new Date(now - 7 * DAY).toISOString())
+        .lte("scheduled_at", new Date(now + 14 * DAY).toISOString());
+      if (calendarHealth.error || !calendarHealth.count) {
+        await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_unavailable", last_bar: latest.t });
+        return { status: "news_unavailable" };
+      }
+    }
     const newsRows = await db.from("news_events").select("name, impact, scheduled_at")
       .gte("scheduled_at", new Date(now - 2 * 60 * 60_000).toISOString())
       .lte("scheduled_at", new Date(now + 2 * 60 * 60_000).toISOString()).limit(100);
+    if (newsRows.error && engine.news.mode !== "adaptive") {
+      await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_query_failed", last_bar: latest.t });
+      return { status: "news_unavailable" };
+    }
     const news: NewsEvent[] = (newsRows.data ?? []).map((row: { name: string; impact: string; scheduled_at: string }) => ({
       name: row.name, impact: row.impact.toLowerCase() as NewsEvent["impact"], at: Date.parse(row.scheduled_at),
     })).filter((event) => Number.isFinite(event.at) && ["low", "medium", "high"].includes(event.impact));

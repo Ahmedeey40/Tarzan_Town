@@ -16,7 +16,7 @@ export default async function MachineControls() {
       <Panel title={t("m.controls")}>
         <ControlsPanel initial={m.settings.controls} labels={{
           master: t("m.ctlMaster"), auto: t("m.ctlAuto"), scanner: t("m.ctlScanner"), signals: t("m.ctlSignals"), telegram: t("m.ctlTelegram"),
-          backtesting: t("m.ctlBacktesting"), on: t("m.on"), off: t("m.off"), emergency: t("m.emergency"), confirm: t("m.emergencyConfirm"),
+          backtesting: t("m.ctlBacktesting"), telegram_machine_alerts: "Telegram machine warnings", on: t("m.on"), off: t("m.off"), emergency: t("m.emergency"), confirm: t("m.emergencyConfirm"),
         }} />
       </Panel>
       <Panel title={t("m.risk")} note={t("m.defaultsNote")}>

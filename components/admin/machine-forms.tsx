@@ -204,6 +204,7 @@ export function JobForm({ strategies, sources, labels, rules, ruleFields }: {
     }));
   };
   const years = Array.from({ length: Number(today.slice(0, 4)) - 2016 }, (_, i) => String(Number(today.slice(0, 4)) - i));
+  const timeframeOptions = job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" ? ["M5"] : TIMEFRAMES;
   const selectedYear = job.date_from.slice(0, 4) === job.date_to.slice(0, 4) && job.date_from.endsWith("-01-01") && (job.date_to.endsWith("-12-31") || job.date_to === today) ? job.date_from.slice(0, 4) : "custom";
   return (
     <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="space-y-4">
@@ -220,7 +221,7 @@ export function JobForm({ strategies, sources, labels, rules, ruleFields }: {
       <div>
         <span className="label">{labels.timeframes}</span>
         <div className="flex flex-wrap gap-2">
-          {TIMEFRAMES.map((tf) => (
+          {timeframeOptions.map((tf) => (
             <button key={tf} type="button" aria-pressed={job.timeframes.includes(tf)} onClick={() => toggle("timeframes", tf)}
               className={`rounded-lg border px-3 py-1.5 font-mono text-xs ${job.timeframes.includes(tf) ? "border-primary-400 bg-primary-500/20 text-white" : "border-line text-slate-400 hover:text-white"}`}>{tf}</button>
           ))}

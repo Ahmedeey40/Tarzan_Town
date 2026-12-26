@@ -37,7 +37,7 @@ export default async function MachineStrategies() {
                   <Pill tone="muted">{t("m.version")} {strategy.current_version}</Pill>
                 </div>
               </div>
-              <StrategyControls id={strategy.id} enabled={strategy.enabled} params={JSON.stringify(current?.params ?? {}, null, 2)} labels={{
+              <StrategyControls id={strategy.id} strategyKey={strategy.key} enabled={strategy.enabled} params={JSON.stringify(current?.params ?? {}, null, 2)} labels={{
                 on: t("m.enabled"), off: t("m.off"), params: t("m.params"), saveVersion: t("m.saveVersion"), notes: t("m.versionNotes"),
               }} />
               {list.length > 0 && (

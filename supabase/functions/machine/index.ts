@@ -335,8 +335,10 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
       return;
     }
   }
-  if (previousInfo.run_date === runDate && previous?.status !== "waiting_for_data" && previous?.status !== "waiting_for_slot") return;
-  if (previousInfo.run_date === runDate && checkedAt && Date.now() - checkedAt < 60 * 60_000) return;
+  const waitingStatus = ["waiting_for_data", "waiting_for_slot", "waiting_for_previous_job"].includes(previous?.status ?? "");
+  if (previousInfo.run_date === runDate && !waitingStatus) return;
+  const retryMs = previous?.status === "waiting_for_previous_job" ? 5 * 60_000 : 60 * 60_000;
+  if (previousInfo.run_date === runDate && checkedAt && Date.now() - checkedAt < retryMs) return;
   const { data: locked } = await db.rpc("machine_lock", { p_name: "daily_backtest", p_seconds: 45 });
   if (locked !== true) return;
   try {

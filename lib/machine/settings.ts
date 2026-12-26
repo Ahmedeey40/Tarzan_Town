@@ -19,7 +19,7 @@ const optionalNum = (min: number, max: number) => z.preprocess((value) => (value
 
 export const SETTING_SCHEMAS = {
   controls: z.object({
-    master: z.boolean(), auto: z.boolean(), scanner: z.boolean(), signals: z.boolean(), telegram: z.boolean(), backtesting: z.boolean(),
+    master: z.boolean(), auto: z.boolean(), scanner: z.boolean(), signals: z.boolean(), telegram: z.boolean(), telegram_machine_alerts: z.boolean(), backtesting: z.boolean(),
   }),
   consensus: z.object({ mode: z.enum(["strict", "weighted", "min"]), min_agree: num(1, 20) }),
   risk: z.object({
@@ -77,7 +77,7 @@ export type MachineSettings = {
 
 /** Used only if a row is missing; the same values the migration inserts. */
 export const DEFAULT_SETTINGS: MachineSettings = {
-  controls: { master: false, auto: false, scanner: false, signals: false, telegram: false, backtesting: false },
+  controls: { master: false, auto: false, scanner: false, signals: false, telegram: false, telegram_machine_alerts: false, backtesting: false },
   consensus: { mode: "strict", min_agree: 3 },
   risk: { min_rr: 2, max_signals_per_day: 3, atr_period: 14, sl_atr_min: 0.5, sl_atr_max: 3, max_spread_points: null, late_entry_atr: 0.5, stale_data_seconds: 120 },
   news: { mode: "protection", impacts: ["high"], before_minutes: 30, after_minutes: 30 },

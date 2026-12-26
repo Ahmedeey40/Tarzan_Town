@@ -25,7 +25,7 @@ const Status = ({ state }: { state: Result | null }) => (state ? <p role="status
 export function ControlsPanel({ initial, labels }: { initial: Record<string, boolean>; labels: L }) {
   const [value, setValue] = useState(initial);
   const { pending, state, run } = useAction();
-  const keys = ["master", "auto", "scanner", "signals", "telegram", "backtesting"];
+  const keys = ["master", "auto", "scanner", "signals", "telegram", "telegram_machine_alerts", "backtesting"];
   const flip = (key: string) => {
     const next = { ...value, [key]: !value[key] };
     setValue(next);

@@ -11,6 +11,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const TOKEN = (Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "").trim();
 const SECRET = (Deno.env.get("TELEGRAM_WEBHOOK_SECRET") ?? "").trim();
 const API = (Deno.env.get("TELEGRAM_API_BASE") ?? "https://api.telegram.org").trim();
@@ -164,7 +165,85 @@ async function handleAdmin(request: Request) {
   return json({ ok: false, code: "unknown" }, 400);
 }
 
+
+/** Machine-to-Telegram delivery. The machine cron secret is verified server-side; no client can choose recipients. */
+async function handleMachine(request: Request) {
+  if (!SERVICE_ROLE_KEY) return json({ ok: false, code: "service_unavailable" }, 503);
+  const secret = request.headers.get("x-machine-secret") ?? "";
+  const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: authorized, error: authError } = await db.rpc("machine_cron_ok", { p_secret: secret });
+  if (authError || authorized !== true) return json({ ok: false }, 401);
+
+  const body = (await request.json().catch(() => ({}))) as { action?: string; signal_id?: string };
+  if (body.action !== "signal" || !body.signal_id || !/^[0-9a-f-]{36}$/i.test(body.signal_id)) {
+    return json({ ok: false, code: "bad_request" }, 400);
+  }
+
+  const { data: setting } = await db.from("machine_settings").select("value").eq("key", "controls").maybeSingle();
+  const controls = (setting?.value ?? {}) as Record<string, boolean>;
+  if (!(controls.master && controls.auto && controls.signals && controls.telegram)) {
+    return json({ ok: true, skipped: "controls_off", sent: 0 });
+  }
+
+  const [{ data: signal, error: signalError }, { data: analysis }] = await Promise.all([
+    db.from("trading_signals").select("id,symbol,direction,entry,sl,tp1,created_at,status").eq("id", body.signal_id).maybeSingle(),
+    db.from("signal_analysis").select("details").eq("signal_id", body.signal_id).maybeSingle(),
+  ]);
+  if (signalError || !signal || signal.symbol !== "XAUUSD" || signal.status !== "active") {
+    return json({ ok: false, code: "signal_not_found" }, 404);
+  }
+
+  const now = new Date().toISOString();
+  const [{ data: admins }, { data: subscriptions }] = await Promise.all([
+    db.from("profiles").select("id").in("role", ["admin", "super_admin"]),
+    db.from("subscriptions").select("user_id").eq("status", "active").lte("starts_at", now).gt("ends_at", now),
+  ]);
+  const eligible = new Set<string>([
+    ...((admins ?? []) as { id: string }[]).map((row) => row.id),
+    ...((subscriptions ?? []) as { user_id: string }[]).map((row) => row.user_id),
+  ]);
+  if (!eligible.size) return json({ ok: true, sent: 0, skipped: "no_eligible_recipients" });
+
+  const { data: links, error: linksError } = await db.from("telegram_links").select("user_id,chat_id").in("user_id", [...eligible]);
+  if (linksError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
+
+  const details = (analysis?.details ?? {}) as { strategy?: string; timeframe?: string; rr?: number; reasons?: string[]; session?: string; order_type?: string };
+  const fmt = (value: number | string | null) => value === null ? "—" : Number(value).toFixed(2);
+  const message = [
+    `<b>🟡 XAUUSD ${String(signal.direction).toUpperCase()} LIMIT SIGNAL</b>`,
+    "",
+    `<b>Entry:</b> ${fmt(signal.entry)}`,
+    `<b>Stop Loss:</b> ${fmt(signal.sl)}`,
+    `<b>Take Profit:</b> ${fmt(signal.tp1)}`,
+    `<b>Risk / Reward:</b> 1:${Number(details.rr ?? 3).toFixed(2)}`,
+    "",
+    `<b>Strategy:</b> BBR + FVG (${esc(details.timeframe ?? "M5")})`,
+    `<b>Session:</b> ${esc(details.session ?? "off")}`,
+    ...(Array.isArray(details.reasons) && details.reasons.length ? ["", "<b>Setup checks:</b>", ...details.reasons.map((reason) => `• ${esc(String(reason))}`)] : []),
+    "",
+    "<i>Signal alert only — no trade is executed by the machine. Manage risk independently.</i>",
+  ].join("\n");
+
+  let sent = 0, failed = 0, skipped = 0;
+  for (const link of (links ?? []) as { user_id: string; chat_id: number }[]) {
+    const dedupeKey = `signal:${signal.id}:${link.user_id}`;
+    const { data: previousDelivery } = await db.from("telegram_deliveries").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
+    if (previousDelivery) { skipped++; continue; }
+    const result = await send(Number(link.chat_id), message);
+    const status = result.ok ? "sent" : "failed";
+    const saved = await db.from("telegram_deliveries").insert({
+      signal_id: signal.id, user_id: link.user_id, chat_id: link.chat_id,
+      status, error: result.ok ? null : (result.description ?? "Telegram delivery failed").slice(0, 500),
+      dedupe_key: dedupeKey,
+    });
+    if (saved.error) console.error("delivery log", saved.error.message);
+    if (result.ok) sent++; else failed++;
+  }
+  return json({ ok: true, sent, failed, skipped, eligible: eligible.size });
+}
+
 Deno.serve((request) => {
   if (request.method !== "POST") return json({ ok: false }, 405);
+  if (request.headers.has("x-machine-secret")) return handleMachine(request);
   return request.headers.has("x-telegram-bot-api-secret-token") ? handleTelegram(request) : handleAdmin(request);
 });

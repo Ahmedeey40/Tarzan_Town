@@ -40,19 +40,26 @@ async function marketData(db: DB, now: Date) {
   const status: Record<string, unknown> = {};
   try {
     if (await sourceEnabled(db, "biquote.io")) {
-      const stored: Record<string, number> = {};
-      for (const tf of dueTimeframes(now)) stored[tf] = (await storeWindow(db, "XAUUSD", tf)).received;
-      await markSource(db, "biquote.io", null);
-      status.xauusd = { status: "ok", stored };
-      let historyBackfill: Record<string, number> = {};
       try {
-        historyBackfill = await ensureScannerHistory(db, now);
+        const stored: Record<string, number> = {};
+        for (const tf of dueTimeframes(now)) stored[tf] = (await storeWindow(db, "XAUUSD", tf)).received;
+        await markSource(db, "biquote.io", null);
+        status.xauusd = { status: "ok", stored };
+        let historyBackfill: Record<string, number> = {};
+        try {
+          historyBackfill = await ensureScannerHistory(db, now);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          await heartbeat(db, "history_backfill", "warning", { error: message, at: now.toISOString() });
+          await log(db, "history_backfill", "warning", message).catch(() => {});
+        }
+        status.xauusd_history = historyBackfill;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        await heartbeat(db, "history_backfill", "warning", { error: message, at: now.toISOString() });
-        await log(db, "history_backfill", "warning", message).catch(() => {});
+        status.xauusd = { status: "error", error: message };
+        await markSource(db, "biquote.io", message);
+        await heartbeat(db, "xauusd_market_data", "error", { error: message, at: now.toISOString() });
       }
-      status.xauusd_history = historyBackfill;
     } else {
       status.xauusd = { status: "source_off" };
     }

@@ -110,12 +110,28 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   const refreshKeyboard = { inline_keyboard: [[{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }]] };
   const lines: string[] = [isBtc ? "🪙 <b>BTCUSD · SETUP</b>" : "🥇 <b>XAUUSD · SETUP</b>"];
   if (isBtc) {
-    const raw = Array.isArray(info.setup_checks) ? info.setup_checks as {label:string;ok:boolean;detail:string}[] : [];
-    const wanted = ["Trend + EMA20/50 alignment","RSI + MACD confirmation","EMA20 pullback","Closed candle confirmation","SL distance / risk validation"];
-    const checks = wanted.map(label => raw.find(c => c.label === label) ?? {label,ok:false,detail:"Not confirmed yet"});
-    const ready = checks.filter(c => c.ok).length;
-    lines.push(`<b>${ready}/5</b> ${ready===5 ? "✅ READY" : "⏳ IN PROGRESS"}`);
-    if (ready < 5) lines.push("", "<b>Remaining</b>", ...checks.filter(c=>!c.ok).map(c=>`⏳ ${esc(c.label)}`));
+    const [{data:dayBeat},{data:scalpBeat},{data:openTrades}] = await Promise.all([
+      db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","btc_day_trade").maybeSingle(),
+      db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","btc_scalp").maybeSingle(),
+      db.from("btc_research_trades").select("setup_type,direction,entry,sl,tp,rr,opened_at").eq("status","OPEN").order("opened_at"),
+    ]);
+    const renderProgress=(label:string,beat:any)=>{
+      const state=(beat?.info??{}) as Record<string,any>;
+      const checks=Array.isArray(state.checks)?state.checks as {label:string;ok:boolean;detail:string}[]:[];
+      const ready=Number(state.progress??checks.filter(c=>c.ok).length);
+      const required=Number(state.required??7);
+      lines.push("",`<b>${label} · ${ready}/${required}</b> ${beat?.status==="ready"?"✅ READY":beat?.status==="off"?"⏸ OFF":"⏳ SCANNING"}`);
+      if(ready<required && checks.length) lines.push(...checks.filter(c=>!c.ok).slice(0,4).map(c=>`⏳ ${esc(c.label)}`));
+      if(state.trade && typeof state.trade==="object" && (state.trade as any).status==="opened") lines.push("🟢 Entry sent to private research monitoring.");
+    };
+    renderProgress("☀️ DAY TRADE",dayBeat);
+    renderProgress("⚡ SCALP",scalpBeat);
+    for(const trade of openTrades??[]){
+      lines.push("",`🟢 <b>${trade.setup_type==="day_trade"?"DAY TRADE":"SCALP"} · OPEN</b>`,
+        `${String(trade.direction).toUpperCase()} · Entry ${Number(trade.entry).toFixed(2)}`,
+        `SL ${Number(trade.sl).toFixed(2)} · TP ${Number(trade.tp).toFixed(2)} · ${Number(trade.rr).toFixed(2)}R`);
+    }
+    if(!openTrades?.length) lines.push("","No BTC research trade is currently open.");
   } else {
     const raw = Array.isArray(info.setup_checks) ? info.setup_checks as {dir:number;trend:boolean;breaker:boolean;fvg:boolean;wickRejection:boolean;rangeBreak:boolean;waitingBreakout?:boolean;waitingRetest?:boolean}[] : [];
     const candidates = raw.map(stage => {

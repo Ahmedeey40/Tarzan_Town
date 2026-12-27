@@ -185,7 +185,7 @@ export default async function MachineOverview() {
         </div>
       </Panel>
 
-      <Panel title={locale === "so" ? "BTCUSD · New York TEST scanner" : locale === "ar" ? "ماسح BTCUSD · جلسة نيويورك التجريبية" : "BTCUSD · New York TEST scanner"}>
+      <Panel title={locale === "so" ? "BTCUSD · 24/7 TEST scanner" : locale === "ar" ? "ماسح BTCUSD · جلسة نيويورك التجريبية" : "BTCUSD · 24/7 TEST scanner"}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="BTC scanner" value={cryptoStatus.replaceAll("_", " ").toUpperCase()} tone={cryptoTone} hint={cryptoFresh ? "Heartbeat online" : "Heartbeat stale / missing"} />
           <Stat label="New York session" value={String(cryptoInfo.session ?? "New York")} tone={cryptoStatus === "waiting_session" ? "warn" : "ok"} hint={String(cryptoInfo.session_hours ?? "08:00–17:00 America/New_York")} />

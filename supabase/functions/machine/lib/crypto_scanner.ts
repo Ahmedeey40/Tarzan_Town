@@ -32,7 +32,7 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
   const maxStopAtr = Number(params.max_stop_atr ?? 2.5);
   const bufferAtr = Number(params.stop_buffer_atr ?? 0.12);
   let dir: 1 | -1 | 0 = 0, marketBias: 1 | -1 | 0 = 0, stop = NaN, target = NaN, rr = NaN;
-  let biasDetail = "", triggerDetail = "", setupDetail = "", stopDetail = "", targetDetail = "";
+  let biasDetail = "", triggerDetail = "", retestDetail = "", confirmationDetail = "", stopDetail = "", targetDetail = "";
 
   if (kind === "day_trade") {
     const h4Trend = C.st.trend[x] as number, h1Trend = S.st.trend[s] as number;
@@ -52,8 +52,10 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
       const candleConfirm = dir === 1 ? entry.c[i] > entry.o[i] && entry.c[i] > level
         : entry.c[i] < entry.o[i] && entry.c[i] < level;
       triggerDetail = "PASS · M15 " + (dir === 1 ? "swing-high" : "swing-low") + " breakout at " + level.toFixed(2);
-      setupDetail = retest && candleConfirm ? "PASS · retest candle closed in breakout direction"
-        : "FAIL · waiting for retest touch and directional candle close";
+      retestDetail = retest ? "PASS · price retested the M15 breakout level"
+        : "FAIL · waiting for price to retest the breakout level";
+      confirmationDetail = candleConfirm ? "PASS · M15 candle closed in breakout direction"
+        : "FAIL · waiting for directional M15 candle close";
       let extreme = dir === 1 ? Infinity : -Infinity;
       for (let k = Math.max(breakout.i + 1, i - 8); k <= i; k++)
         extreme = dir === 1 ? Math.min(extreme, entry.l[k]) : Math.max(extreme, entry.h[k]);
@@ -65,7 +67,7 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
       const opposing = dir === 1
         ? knownSwings(E.highs, i - 1, 20).filter(v => v.price > current).map(v => v.price).sort((a,b)=>a-b)[0]
         : knownSwings(E.lows, i - 1, 20).filter(v => v.price < current).map(v => v.price).sort((a,b)=>b-a)[0];
-      const structureR = opposing === undefined ? 3 : dir * (opposing - current) / risk;
+      const structureR = opposing === undefined ? NaN : dir * (opposing - current) / risk;
       rr = Math.min(3, Number.isFinite(structureR) ? structureR * 0.9 : 3);
       const targetValid = riskValid && rr >= 1.5;
       target = current + dir * rr * risk;
@@ -73,7 +75,8 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
         : "FAIL · only " + (Number.isFinite(rr) ? rr.toFixed(2) : "n/a") + "R room; minimum 1.5R";
     } else {
       triggerDetail = "FAIL · no recent M15 swing breakout aligned with H4/H1 structure";
-      setupDetail = "FAIL · waiting for breakout and retest candle close";
+      retestDetail = "FAIL · waiting for breakout and retest";
+      confirmationDetail = "FAIL · no closed directional confirmation candle";
       stopDetail = "FAIL · no confirmed setup structure for SL";
       targetDetail = "FAIL · target cannot be validated before entry and SL";
     }
@@ -91,7 +94,8 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
       triggerDetail = "PASS · M5 " + (dir === 1 ? "sell-side" : "buy-side") + " liquidity swept and reclaimed " + sweep.price.toFixed(2);
       const candleConfirm = dir === 1 ? entry.c[i] > entry.o[i] && entry.c[i] > sweep.price
         : entry.c[i] < entry.o[i] && entry.c[i] < sweep.price;
-      setupDetail = candleConfirm ? "PASS · reclaim candle closed in M15 bias direction"
+      retestDetail = "PASS · M5 candle swept liquidity and closed back inside the range";
+      confirmationDetail = candleConfirm ? "PASS · reclaim candle closed in M15 bias direction"
         : "FAIL · waiting for directional reclaim candle close";
       stop = dir === 1 ? entry.l[i] - bufferAtr * atr : entry.h[i] + bufferAtr * atr;
       const risk = dir * (current - stop), riskAtr = risk / atr;
@@ -109,7 +113,8 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
         : "FAIL · nearest opposing liquidity offers " + (Number.isFinite(rr) ? rr.toFixed(2) : "no measurable") + "R; minimum 1.0R";
     } else {
       triggerDetail = "FAIL · no M5 liquidity sweep in the M15 market direction";
-      setupDetail = "FAIL · waiting for price to reclaim swept range and close";
+      retestDetail = "FAIL · waiting for M5 liquidity sweep and reclaim";
+      confirmationDetail = "FAIL · no closed directional reclaim candle";
       stopDetail = "FAIL · no sweep wick available for structural SL";
       targetDetail = "FAIL · nearest opposing liquidity cannot yet be measured";
     }
@@ -119,8 +124,8 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
     { label: "Indicators valid", ok: valid, detail: valid ? "ATR " + atr.toFixed(2) + " valid" : "ATR unavailable or invalid" },
     { label: kind === "day_trade" ? "H4/H1 structure alignment" : "M15 market direction", ok: marketBias !== 0, detail: biasDetail },
     { label: kind === "day_trade" ? "M15 swing breakout" : "M5 liquidity sweep", ok: triggerDetail.startsWith("PASS"), detail: triggerDetail },
-    { label: kind === "day_trade" ? "Breakout retest" : "Range reclaim", ok: setupDetail.startsWith("PASS"), detail: setupDetail },
-    { label: "Closed candle confirmation", ok: setupDetail.startsWith("PASS"), detail: setupDetail },
+    { label: kind === "day_trade" ? "Breakout retest" : "Range reclaim", ok: retestDetail.startsWith("PASS"), detail: retestDetail },
+    { label: "Closed candle confirmation", ok: confirmationDetail.startsWith("PASS"), detail: confirmationDetail },
     { label: "Stop Loss / Target validation", ok: stopDetail.startsWith("PASS") && targetDetail.startsWith("PASS"), detail: "SL " + stopDetail + " · TP " + targetDetail },
   ];
   if (!checks.every(v => v.ok)) return { checks, setup: null as Setup | null };

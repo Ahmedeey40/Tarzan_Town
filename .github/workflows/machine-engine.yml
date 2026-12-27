@@ -1,7 +1,7 @@
 name: Machine engine checks
 on:
   push:
-    branches: ["feature/24-7-multimarket-free", "btc-new-york-admin-test", "btc-trade-lifecycle-admin"]
+    branches: ["feature/24-7-multimarket-free", "btc-new-york-admin-test", "btc-trade-lifecycle-admin", "xauusd-machine-completion-release-20261227"]
   pull_request:
     branches: ["live-xauusd-signals", "feature/24-7-multimarket-free", "btc-new-york-admin-test", "btc-admin-telegram-delivery-fix"]
     paths:

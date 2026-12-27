@@ -134,7 +134,7 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
                   <p className="text-xs text-muted">{job.strategy_keys.join(", ")} · {job.timeframes.join(", ")} · {job.date_from} → {job.date_to} · {formatDate(job.created_at, locale)}</p>
                   {job.status === "running" && <div className="h-1.5 max-w-sm overflow-hidden rounded bg-white/10"><div className="h-full bg-amber-300" style={{ width: `${Math.max(0, Math.min(100, Number(job.progress)))}%` }} /></div>}
                   {job.error && <p className="text-sm text-rose-300">{job.error}</p>}
-                  {summary && <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
+                  {job.strategy_keys.length > 1 ? <p className="text-xs text-muted">{label("Multiple strategies run independently. Open the report for per-strategy results; totals are not combined.", "Strategies badan mid walba si gooni ah ayaa loo tijaabiyaa. Fur report-ka si aad u aragto natiijada mid kasta.", "تُختبر الاستراتيجيات المتعددة بشكل مستقل. افتح التقرير لعرض نتائج كل استراتيجية دون جمعها.")}</p> : summary && <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
                     <span>{label("Trades", "Trades", "الصفقات")}: {summary.trades ?? 0}</span>
                     <span>{label("Win rate", "Guusha", "نسبة الفوز")}: {number(summary.win_rate, 1)}%</span>
                     <span>PF: {summary.profit_factor == null ? "∞" : number(summary.profit_factor)}</span>

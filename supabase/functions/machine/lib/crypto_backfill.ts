@@ -107,6 +107,7 @@ export async function runCryptoBackfill(db: DB, now: Date) {
           candles_stored: row.candles_stored + candles.length,
           status: finished ? "complete" : "pending",
           last_error: null,
+          updated_at: now.toISOString(),
         }).eq("symbol", row.symbol).eq("tf", row.tf);
         if (updateError) throw new Error("update progress: " + updateError.message);
         stored += candles.length;
@@ -114,7 +115,7 @@ export async function runCryptoBackfill(db: DB, now: Date) {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         failures.push(row.symbol + " " + row.tf + ": " + message);
-        await db.from("crypto_backfill_progress").update({ status: "error", last_error: message.slice(0, 500) })
+        await db.from("crypto_backfill_progress").update({ status: "error", last_error: message.slice(0, 500), updated_at: now.toISOString() })
           .eq("symbol", row.symbol).eq("tf", row.tf);
       }
     }

@@ -38,7 +38,7 @@ function marketPhase(hours: { tz: string; open_day: number; open_time: string; c
   return "open";
 }
 
-/** Store BTCUSD from BiQuote only; Coinbase is no longer an ingestion source. */
+/** Store BTCUSD from the configured BiQuote source only. */
 async function storeBtcWindows(db: DB, now: Date) {
   const { data: instrument, error } = await db.from("market_instruments")
     .select("symbol,venue,enabled").eq("symbol", "BTCUSD").maybeSingle();
@@ -464,10 +464,10 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       strategyParams(db),
     ]);
     if (strategyError) throw new Error("load enabled strategies: " + strategyError.message);
-    const builtKeys = new Set(STRATEGIES.filter((item) => item.key !== "crypto_trend").map((item) => item.key));
+    const builtKeys = new Set(STRATEGIES.map((item) => item.key));
     const strategyKeys = (configuredStrategies ?? [])
       .map((item: { key: string }) => item.key)
-      .filter((key: string) => key !== "crypto_trend" && builtKeys.has(key));
+      .filter((key: string) => builtKeys.has(key));
     const hasPrimary = STRATEGIES.some((item) => strategyKeys.includes(item.key) && item.primary && Boolean(item.setup));
     if (!hasPrimary) {
       await heartbeat(db, "signal_scanner", "off", { reason: "no_enabled_primary_strategy", enabled_strategies: strategyKeys, last_bar: latest.t });

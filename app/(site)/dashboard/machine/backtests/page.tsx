@@ -58,8 +58,13 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
         </div>
         <Link href="/dashboard" className="btn-ghost btn-sm">{label("← Dashboard", "← Dashboard", "← لوحة التحكم")}</Link>
       </div>
+      <p className="text-xs text-muted">{label(
+        "Historical coverage varies by timeframe and provider. Only verified candles are used; incomplete date ranges are rejected rather than filled with synthetic data.",
+        "Xogta taariikhiga ahi way ku kala duwan tahay timeframe-ka iyo provider-ka. Waxaa la adeegsadaa candles la xaqiijiyey oo keliya; xog aan dhammaystirnayn laguma buuxiyo xog la sameeyey.",
+        "تختلف التغطية التاريخية حسب الإطار الزمني ومصدر البيانات. تُستخدم الشموع الموثقة فقط؛ وتُرفض الفترات غير المكتملة بدلاً من ملئها ببيانات مصطنعة."
+      )}</p>
 
-      {searchParams.queued === "1" && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{label("Backtest queued. The worker will download any missing supported history, then run the test.", "Backtest waa la safay. Worker-ku wuxuu soo dejin doonaa xogta maqan ee la heli karo kadibna tijaabada ayuu bilaabayaa.", "تمت إضافة الاختبار إلى قائمة الانتظار. سيجلب العامل البيانات التاريخية المتاحة ثم يبدأ الاختبار.")}</p>}
+      {searchParams.queued === "1" && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{label("Backtest queued. The worker will fetch missing history where the provider has it, then verify coverage before running.", "Backtest waa la safay. Worker-ku wuxuu soo dejinayaa xogta maqan halka provider-ku hayo, kadibna wuxuu hubinayaa coverage-ka.", "تمت إضافة الاختبار. سيجلب العامل البيانات المتاحة ثم يتحقق من التغطية قبل التشغيل.")}</p>}
       {searchParams.error && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{label(
         searchParams.error === "strategy" ? "One or more selected strategies are no longer enabled." : searchParams.error === "queue" ? "The job could not be queued. Check the active job limit or try again." : "Check the selected strategies, timeframes and date range.",
         searchParams.error === "strategy" ? "Mid ka mid ah strategies-ka la doortay hadda ma ON aha." : searchParams.error === "queue" ? "Backtest-ka lama safayn. Hubi tirada shaqooyinka socda ama mar kale isku day." : "Hubi strategies-ka, timeframes-ka iyo taariikhaha.",

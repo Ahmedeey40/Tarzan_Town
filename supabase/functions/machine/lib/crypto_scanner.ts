@@ -56,10 +56,10 @@ async function sendAdminTestSignal(secret: string, eventKey: string, direction: 
   return await response.json().catch(() => ({ ok: false, status: response.status }));
 }
 
-function cryptoSetupChecks(entry: Awaited<ReturnType<typeof loadCandles>>, setup: Awaited<ReturnType<typeof loadCandles>>, context: Awaited<ReturnType<typeof loadCandles>>, params: Record<string, number | string | boolean>) {
+function cryptoSetupChecks(entry: Awaited<ReturnType<typeof loadCandles>>, setup: Awaited<ReturnType<typeof loadCandles>>, context: Awaited<ReturnType<typeof loadCandles>>, params: Record<string, number | string | boolean>, atrPeriod: number) {
   const i = entry.t.length - 1, s = closedIndex(entry, setup)[i], x = closedIndex(entry, context)[i];
   if (i < 60 || s < 50 || x < 20) return { checks: [{ label: "M15/H1/H4 history", ok: false, detail: "Below strategy minimum" }], blockers: ["insufficient_history"], direction: "none" };
-  const E = analyse(entry), H = analyse(setup), C = analyse(context);
+  const E = analyse(entry, atrPeriod), H = analyse(setup, atrPeriod), C = analyse(context, atrPeriod);
   const atr = E.atr[i], fast = E.ema20[i], slow = E.ema50[i], rsi = E.rsi[i], macd = E.macd[i];
   const hf = H.ema20[s], hs = H.ema50[s], cf = C.ema20[x], cs = C.ema50[x];
   const valid = [atr,fast,slow,rsi,macd,hf,hs,cf,cs].every(Number.isFinite) && atr > 0;
@@ -73,13 +73,19 @@ function cryptoSetupChecks(entry: Awaited<ReturnType<typeof loadCandles>>, setup
     if (Number.isFinite(distance) && distance <= Number(params.pullback_atr ?? .25)*E.atr[k]) touched = true;
   }
   const candle = dir === 1 ? entry.c[i] > entry.o[i] && entry.c[i] > fast : dir === -1 ? entry.c[i] < entry.o[i] && entry.c[i] < fast : false;
+  let extreme = dir === 1 ? Infinity : -Infinity;
+  for (let k = Math.max(0, i - 5); dir && k <= i; k++) extreme = dir === 1 ? Math.min(extreme, entry.l[k]) : Math.max(extreme, entry.h[k]);
+  const entryPrice = entry.c[i], stop = extreme - dir * Number(params.stop_buffer_atr ?? .2) * atr;
+  const riskAtr = dir ? dir * (entryPrice - stop) / atr : NaN;
+  const riskValid = dir !== 0 && riskAtr > 0 && riskAtr >= Number(params.min_stop_atr ?? .5) && riskAtr <= Number(params.max_stop_atr ?? 2.2);
   const checks = [
     {label:"M15/H1/H4 history",ok:true,detail:`M15 ${entry.t.length} · H1 ${setup.t.length} · H4 ${context.t.length}`},
     {label:"Indicators valid",ok:valid,detail:valid?"ATR/EMA/RSI/MACD ready":"Indicator values missing"},
     {label:"Trend + EMA20/50 alignment",ok:dir!==0,detail:dir===1?"BUY alignment":dir===-1?"SELL alignment":"Timeframes/momentum not aligned"},
     {label:"RSI + MACD confirmation",ok:dir!==0,detail:valid?`RSI ${rsi.toFixed(1)} · MACD ${macd.toFixed(4)}`:"Not available"},
     {label:"EMA20 pullback",ok:touched,detail:touched?"Pullback found":"No qualifying pullback yet"},
-    {label:"Closed candle confirmation",ok:candle,detail:candle?"Directional candle confirmed":"Waiting for directional close"}
+    {label:"Closed candle confirmation",ok:candle,detail:candle?"Directional candle confirmed":"Waiting for directional close"},
+    {label:"SL distance / risk validation",ok:riskValid,detail:Number.isFinite(riskAtr)?`Stop distance ${riskAtr.toFixed(2)} ATR`:"Waiting for valid direction/entry"}
   ];
   return {checks,blockers:checks.filter(v=>!v.ok).map(v=>v.label),direction:dir===1?"BUY":dir===-1?"SELL":"none"};
 }
@@ -125,6 +131,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
       mode: "private_admin_test", provider: "Coinbase Exchange BTC-USD", symbol: "BTCUSD",
       session: sessionState.label, last_bar: latest.t, scanned: 0, candidates: 0,
       reason: "Latest closed M15 candle was already scanned.",
+      setup_checks: previousInfo.setup_checks ?? [], setup_blockers: previousInfo.setup_blockers ?? [], setup_direction: previousInfo.setup_direction ?? "none",
       customer_delivery: false, member_telegram_delivery: false, admin_test_telegram: true, execution: false,
       at: new Date(now).toISOString(),
     });
@@ -138,7 +145,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     loadCandles(db, "BTCUSD", "H4", from, now + 1),
   ]);
   const bars = { M15: entry.t.length, H1: setup.t.length, H4: context.t.length };
-  const setupDiagnostics = cryptoSetupChecks(entry, setup, context, strategyState.params.crypto_trend ?? {});
+  const setupDiagnostics = cryptoSetupChecks(entry, setup, context, strategyState.params.crypto_trend ?? {}, engine.risk.atr_period);
   if (entry.t.length < 80 || setup.t.length < 55 || context.t.length < 25) {
     await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "insufficient_history", bars, last_bar: latest.t, session: sessionState.label });
     return { status: "insufficient_history", bars, scanned: 1, candidates: 0 };

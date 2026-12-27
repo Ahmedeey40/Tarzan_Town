@@ -2,6 +2,7 @@
 import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
 import { storeCryptoWindows } from "./lib/binance.ts";
+import { runCryptoBackfill } from "./lib/crypto_backfill.ts";
 import { scanCryptoResearch } from "./lib/crypto_scanner.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import { runSegment, newState } from "./engine/backtest.ts";
@@ -71,6 +72,15 @@ async function marketData(db: DB, now: Date) {
       status.crypto = { status: "error", error: message };
       await heartbeat(db, "crypto_market_data", "error", { error: message, at: now.toISOString() });
       await log(db, "crypto_market_data", "error", message).catch(() => {});
+    }
+    // Historical import has its own lock, queue and heartbeat; it runs independently of XAUUSD hours.
+    try {
+      status.crypto_backfill = await runCryptoBackfill(db, now);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      status.crypto_backfill = { status: "error", error: message };
+      await heartbeat(db, "crypto_historical_backfill", "error", { error: message, at: now.toISOString() });
+      await log(db, "crypto_historical_backfill", "error", message).catch(() => {});
     }
     await heartbeat(db, "market_data", "ok", { ...status, at: now.toISOString() });
     return "ok";

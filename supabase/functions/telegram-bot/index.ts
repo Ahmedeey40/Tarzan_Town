@@ -305,10 +305,18 @@ async function handleMachine(request: Request) {
   if (adminError || subscriptionError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
   const planIds = [...new Set((subscriptions ?? []).map((row: { plan_id: string }) => row.plan_id).filter(Boolean))];
   const { data: machinePlans, error: plansError } = planIds.length
-    ? await db.from("machine_plans").select("id").in("id", planIds)
+    ? await db.from("machine_plans").select("id,product_id").in("id", planIds)
     : { data: [], error: null };
   if (plansError) return json({ ok: false, code: "machine_plan_lookup_failed" }, 500);
-  const machinePlanIds = new Set((machinePlans ?? []).map((row: { id: string }) => row.id));
+  const productIds = [...new Set((machinePlans ?? []).map((row: { product_id: string }) => row.product_id).filter(Boolean))];
+  const { data: machineProducts, error: productsError } = productIds.length
+    ? await db.from("products").select("id").in("id", productIds).eq("kind", "machine")
+    : { data: [], error: null };
+  if (productsError) return json({ ok: false, code: "machine_product_lookup_failed" }, 500);
+  const machineProductIds = new Set((machineProducts ?? []).map((row: { id: string }) => row.id));
+  const machinePlanIds = new Set((machinePlans ?? [])
+    .filter((row: { product_id: string }) => machineProductIds.has(row.product_id))
+    .map((row: { id: string }) => row.id));
   const machineSubscriberIds = (subscriptions ?? [])
     .filter((row: { user_id: string; plan_id: string }) => machinePlanIds.has(row.plan_id))
     .map((row: { user_id: string }) => row.user_id);
@@ -343,7 +351,13 @@ async function handleMachine(request: Request) {
   let sent = 0, failed = 0, skipped = 0;
   for (const link of (links ?? []) as { user_id: string; chat_id: number }[]) {
     const dedupeKey = `signal:${signal.id}:${link.user_id}`;
-    const { data: previousDelivery } = await db.from("telegram_deliveries").select("id,status").eq("dedupe_key", dedupeKey).maybeSingle();
+    const { data: previousDelivery, error: deliveryLookupError } = await db.from("telegram_deliveries")
+      .select("id,status").eq("dedupe_key", dedupeKey).maybeSingle();
+    if (deliveryLookupError) {
+      failed++;
+      console.error("delivery lookup", deliveryLookupError.message);
+      continue;
+    }
     if (previousDelivery?.status === "sent") { skipped++; continue; }
     const result = await send(Number(link.chat_id), message);
     const status = result.ok ? "sent" : "failed";

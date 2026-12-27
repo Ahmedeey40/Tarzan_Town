@@ -536,7 +536,7 @@ async function tick(secret: string) {
   const phase = marketPhase(engine.market_hours, new Date(started));
   const result: Record<string, unknown> = { version: ENGINE_VERSION, market: phase };
   result.market_data = await marketData(db, new Date(started));
-  // BTCUSD is a private New York-session research scanner. It can send TEST SIGNALs to admins only.
+  // BTCUSD is a private 24/7 research scanner. London/New York/Asia labels are informational; TEST SIGNALs go to admins only.
   // It never creates customer trading_signals, never delivers to members, and never executes orders.
   if (!(controls.master && controls.auto && controls.scanner && controls.signals)) {
     await heartbeat(db, "crypto_signal_scanner", "off", {

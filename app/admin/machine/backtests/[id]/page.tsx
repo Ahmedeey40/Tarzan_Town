@@ -99,7 +99,7 @@ export default async function BacktestReport({ params, searchParams }: { params:
               <Stat label={t("m.profitFactor")} value={s.trades === 0 ? "—" : pf(s.profit_factor)} tone={s.trades === 0 ? "muted" : s.profit_factor === null || s.profit_factor >= 1.2 ? "ok" : s.profit_factor >= 1 ? "warn" : "bad"} />
               <Stat label={t("m.totalR")} value={s.total_r.toFixed(2)} tone={rTone(s.total_r)} />
               <Stat label={t("m.expectancy")} value={s.expectancy_r.toFixed(3)} tone={rTone(s.expectancy_r)} />
-              <Stat label="Avg R:R" value={s.risk_reward_ratio === null ? "—" : "1:" + s.risk_reward_ratio.toFixed(2)} />
+              <Stat label="Avg R:R" value={s.risk_reward_ratio == null ? "—" : "1:" + s.risk_reward_ratio.toFixed(2)} />
               <Stat label={t("m.maxDd")} value={s.max_drawdown_r.toFixed(2)} tone="warn" />
               {job.symbol && job.symbol !== "XAUUSD" ? <Stat label={t("m.totalUsd")} value="—" /> : <Stat label={t("m.totalUsd")} value={s.total_usd == null ? "—" : (s.total_usd >= 0 ? "+" : "") + s.total_usd.toFixed(2)} tone={s.total_usd == null ? "muted" : rTone(s.total_usd)} />}
             </div>

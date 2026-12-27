@@ -281,6 +281,31 @@ async function handleMachine(request: Request) {
     if (updateError) return json({ ok: false, code: "event_update_failed" }, 500);
     return json({ ok: status === "sent", sent, failed, eligible: links.length });
   }
+  if (body.action === "retry_failed") {
+    if (!(controls.master && controls.auto && controls.signals && controls.telegram)) {
+      return json({ ok: true, retried: 0, skipped: "controls_off" });
+    }
+    const cutoff = new Date(Date.now() - 5 * 60_000).toISOString();
+    const { data: failedRows, error: failedError } = await db.from("telegram_deliveries").select("signal_id")
+      .eq("status", "failed").lt("attempt_count", 6).lt("last_attempt_at", cutoff)
+      .not("signal_id", "is", null).order("last_attempt_at").limit(500);
+    if (failedError) return json({ ok: false, code: "retry_lookup_failed" }, 500);
+    const signalIds = [...new Set((failedRows ?? []).map((row: { signal_id: string | null }) => row.signal_id).filter((id): id is string => Boolean(id)))];
+    if (!signalIds.length) return json({ ok: true, retried: 0, failed_pending: 0 });
+    const { data: activeSignals, error: activeError } = await db.from("trading_signals").select("id")
+      .in("id", signalIds).eq("symbol", "XAUUSD").eq("status", "active");
+    if (activeError) return json({ ok: false, code: "retry_signal_lookup_failed" }, 500);
+    const signalId = (activeSignals ?? [])[0]?.id;
+    if (!signalId) return json({ ok: true, retried: 0, failed_pending: signalIds.length });
+    const retryRequest = new Request(request.url, {
+      method: "POST", headers: request.headers,
+      body: JSON.stringify({ action: "signal", signal_id: signalId }),
+    });
+    const retryResponse = await handleMachine(retryRequest);
+    const retryResult = await retryResponse.json().catch(() => ({ ok: false, status: retryResponse.status }));
+    return json({ ok: retryResponse.ok, retried: 1, signal_id: signalId, result: retryResult });
+  }
+
   if (body.action !== "signal" || !body.signal_id || !/^[0-9a-f-]{36}$/i.test(body.signal_id)) {
     return json({ ok: false, code: "bad_request" }, 400);
   }
@@ -297,7 +322,7 @@ async function handleMachine(request: Request) {
     return json({ ok: false, code: "signal_not_found" }, 404);
   }
 
-  const now = new Date().toISOString();
+  const now = signal.created_at ?? new Date().toISOString();
   const admins: { id: string }[] = [];
   const subscriptions: { user_id: string; plan_id: string }[] = [];
   const pageSize = 1000;
@@ -345,13 +370,13 @@ async function handleMachine(request: Request) {
     }
   }
   const links = [...linksByUser.values()];
-  const previousByUser = new Map<string, { id: string; status: string }>();
+  const previousByUser = new Map<string, { id: string; status: string; attempt_count: number }>();
   const linkedIds = links.map((link) => link.user_id);
   for (let offset = 0; offset < linkedIds.length; offset += 500) {
-    const { data, error } = await db.from("telegram_deliveries").select("id,user_id,status")
+    const { data, error } = await db.from("telegram_deliveries").select("id,user_id,status,attempt_count")
       .eq("signal_id", signal.id).in("user_id", linkedIds.slice(offset, offset + 500));
     if (error) return json({ ok: false, code: "delivery_lookup_failed" }, 500);
-    for (const delivery of (data ?? []) as { id: string; user_id: string; status: string }[]) {
+    for (const delivery of (data ?? []) as { id: string; user_id: string; status: string; attempt_count: number }[]) {
       if (!previousByUser.has(delivery.user_id) || delivery.status === "sent") previousByUser.set(delivery.user_id, delivery);
     }
   }
@@ -388,9 +413,14 @@ async function handleMachine(request: Request) {
         status: result.ok ? "sent" : "failed",
         error: result.ok ? null : (result.description ?? "Telegram delivery failed").slice(0, 500),
         dedupe_key: `signal:${signal.id}:${link.user_id}`,
+        attempt_count: (previousDelivery?.attempt_count ?? 0) + 1,
+        last_attempt_at: new Date().toISOString(),
       };
       const saved = previousDelivery
-        ? await db.from("telegram_deliveries").update({ status: delivery.status, error: delivery.error, chat_id: delivery.chat_id }).eq("id", previousDelivery.id)
+        ? await db.from("telegram_deliveries").update({
+            status: delivery.status, error: delivery.error, chat_id: delivery.chat_id,
+            attempt_count: delivery.attempt_count, last_attempt_at: delivery.last_attempt_at,
+          }).eq("id", previousDelivery.id)
         : await db.from("telegram_deliveries").insert(delivery);
       if (saved.error) console.error("delivery log", saved.error.message);
       return result.ok;

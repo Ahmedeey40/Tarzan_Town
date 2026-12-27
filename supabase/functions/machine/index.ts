@@ -888,11 +888,11 @@ async function tick(secret: string) {
   const phase = marketPhase(engine.market_hours, new Date(started));
   const result: Record<string, unknown> = { version: ENGINE_VERSION, market: phase };
   result.market_data = await marketData(db, new Date(started));
-  // BTCUSD is a private 24/7 research scanner. London/New York/Asia labels are informational; TEST SIGNALs go to admins only.
-  // It never creates customer trading_signals, never delivers to members, and never executes orders.
-  // Existing BTC research trades must keep monitoring even if global switches pause new entries.
+  // BTCUSD runs 24/7 from BiQuote data. When Admin enables public delivery, signals are subscription-gated.
+  // Raw market data is never exposed, and live execution remains disabled.
+  // Existing BTC research trades keep monitoring even if global switches pause new entries.
   // The per-setup switches only stop new setups; an already OPEN trade is still tracked to TP/SL.
-  // BTC private-research entries use the machine controls, not the XAUUSD/customer signal-delivery switch.
+  // BTC entries use the machine master/auto/scanner controls, independently of XAUUSD market hours.
   const btcCanOpen = controls.master && controls.auto && controls.scanner;
   const btcRuntimeSettings = { ...btc, allow_new_setups: btcCanOpen };
   try {

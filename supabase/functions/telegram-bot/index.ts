@@ -268,7 +268,7 @@ async function handleAdmin(request: Request) {
     if (!me.ok || !me.result?.username) return json({ ok: false, code: "telegram" });
     const saved = await db.rpc("admin_set_bot_secret", { p_hash: await sha256(SECRET) });
     if (saved.error) return json({ ok: false, code: "database" });
-    const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message"], drop_pending_updates: true });
+    const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message", "callback_query"], drop_pending_updates: true });
     if (!hook.ok) return json({ ok: false, code: "telegram", detail: hook.description ?? null });
     await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
     const setting = await db.from("settings").upsert({ key: "telegram_bot", value: { username: me.result.username }, updated_at: new Date().toISOString() });

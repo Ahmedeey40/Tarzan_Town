@@ -28,12 +28,26 @@ export interface Controls {
   daily_backtest: boolean;
 }
 
-export async function loadSettings(db: DB): Promise<{ engine: EngineSettings; controls: Controls; btc: { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean } }> {
+export type BtcRuntimeSettings = {
+  visibility: "private" | "public";
+  day_trade_enabled: boolean;
+  scalp_enabled: boolean;
+  admin_telegram_enabled: boolean;
+  member_telegram_enabled: boolean;
+  customer_delivery_enabled: boolean;
+  execution_enabled: boolean;
+};
+export async function loadSettings(db: DB): Promise<{ engine: EngineSettings; controls: Controls; btc: BtcRuntimeSettings }> {
   const rows = await must(db.from("machine_settings").select("key, value"), "settings") as { key: string; value: Record<string, unknown> }[];
   const get = (key: string) => rows.find((row) => row.key === key)?.value ?? {};
   const risk = get("risk") as Partial<EngineSettings["risk"]>;
   return {
-    btc: { visibility: "private", day_trade_enabled: true, scalp_enabled: true, ...(get("btc") as { visibility?: "private" | "public"; day_trade_enabled?: boolean; scalp_enabled?: boolean }) },
+    btc: {
+      visibility: "private", day_trade_enabled: true, scalp_enabled: true,
+      admin_telegram_enabled: true, member_telegram_enabled: false,
+      customer_delivery_enabled: false, execution_enabled: false,
+      ...(get("btc") as Partial<BtcRuntimeSettings>),
+    },
     controls: { master: false, auto: false, scanner: false, signals: false, telegram: false, telegram_machine_alerts: false, backtesting: false, daily_backtest: true, ...(get("controls") as Partial<Controls>) },
     engine: {
       trade: { ...DEFAULT_TRADE, ...(get("trade") as Partial<EngineSettings["trade"]>) },

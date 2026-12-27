@@ -103,12 +103,38 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   if (!link) { await send(chat, "⛔ Admin Telegram link lama xaqiijin. Amarkan Admin oo keliya ayaa isticmaali kara."); return; }
   const { data: profile } = await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle();
   if (!profile || !["admin","super_admin"].includes(String(profile.role))) { await send(chat, "⛔ Amarkan waxaa heli kara Admin iyo Super Admin oo keliya."); return; }
+  await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message", "callback_query"] });
   await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
   const now=Date.now(), isBtc=symbol==="BTCUSD";
   const {data:scanner}=await db.from("worker_heartbeats").select("status,last_seen,info").eq("worker",isBtc?"crypto_signal_scanner":"signal_scanner").maybeSingle();
   const info=(scanner?.info??{}) as Record<string,any>;
-  const refreshKeyboard = { inline_keyboard: [[{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }]] };
-  const lines: string[] = [isBtc ? "🪙 <b>BTCUSD · SETUP</b>" : "🥇 <b>XAUUSD · SETUP</b>"];
+  const { data: btcSetting } = isBtc ? await db.from("machine_settings").select("value").eq("key", "btc").maybeSingle() : { data: null };
+  const btcConfig = (btcSetting?.value ?? {}) as Record<string, unknown>;
+  const visibility = btcConfig.visibility === "public" ? "public" : "private";
+  const switchValue = (key: string, fallback = false) => btcConfig[key] === undefined ? fallback : btcConfig[key] === true;
+  const switchButton = (label: string, key: string, fallback = false) => ({
+    text: `${switchValue(key, fallback) ? "🟢" : "⚪"} ${label}: ${switchValue(key, fallback) ? "ON" : "OFF"}`,
+    callback_data: `btcset:${key}:${switchValue(key, fallback) ? "0" : "1"}`,
+  });
+  const refreshKeyboard = isBtc
+    ? { inline_keyboard: [
+        [{ text: visibility === "private" ? "● Private" : "Private", callback_data: "btcvis:private" }, { text: visibility === "public" ? "● Public" : "Public", callback_data: "btcvis:public" }],
+        [switchButton("Day Trade", "day_trade_enabled", true), switchButton("Scalp", "scalp_enabled", true)],
+        [switchButton("Admin Telegram", "admin_telegram_enabled", true)],
+        [switchButton("Member Telegram", "member_telegram_enabled")],
+        [switchButton("Customer Delivery", "customer_delivery_enabled")],
+        [switchButton("Execution", "execution_enabled")],
+        [{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }],
+      ] }
+    : { inline_keyboard: [[{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }]] };
+  const lines: string[] = [isBtc ? "🪙 <b>BTCUSD · ADMIN CONTROLS</b>" : "🥇 <b>XAUUSD · SETUP</b>"];
+  if (isBtc) {
+    lines.push(`Visibility mode: <b>${visibility.toUpperCase()}</b>`);
+    lines.push(`Day Trade: ${switchValue("day_trade_enabled", true) ? "ON" : "OFF"} · Scalp: ${switchValue("scalp_enabled", true) ? "ON" : "OFF"}`);
+    lines.push(`Admin Telegram: ${switchValue("admin_telegram_enabled", true) ? "ON" : "OFF"} · Member Telegram: ${switchValue("member_telegram_enabled") ? "ON" : "OFF"}`);
+    lines.push(`Customer Delivery: ${switchValue("customer_delivery_enabled") ? "ON" : "OFF"} · Execution: ${switchValue("execution_enabled") ? "ON" : "OFF"}`);
+    lines.push("Member/customer delivery needs licensed distribution; execution needs a configured broker adapter.");
+  }
   if (isBtc) {
     const [{data:dayBeat},{data:scalpBeat},{data:openTrades}] = await Promise.all([
       db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","btc_day_trade").maybeSingle(),
@@ -167,8 +193,43 @@ async function handleTelegram(request: Request) {
   const callback = update?.callback_query;
   if (callback) {
     if (!callback.from || callback.from.is_bot || !callback.message?.chat || callback.message.chat.type !== "private") return json({ ok: true });
+    const settingMatch = /^btcset:(day_trade_enabled|scalp_enabled|admin_telegram_enabled|member_telegram_enabled|customer_delivery_enabled|execution_enabled):(0|1)$/.exec(callback.data ?? "");
+    const visibilityMatch = /^btcvis:(private|public)$/.exec(callback.data ?? "");
+    if (settingMatch || visibilityMatch) {
+      const chat = callback.message.chat.id;
+      const userId = callback.from.id;
+      if (!SERVICE_ROLE_KEY) {
+        await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Settings service unavailable.", show_alert: true });
+        return json({ ok: true });
+      }
+      const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+      const { data: link } = await db.from("telegram_links").select("user_id").eq("telegram_user_id", userId).eq("chat_id", chat).maybeSingle();
+      const { data: profile } = link ? await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle() : { data: null };
+      if (!profile || !["admin", "super_admin"].includes(String(profile.role))) {
+        await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Admin access required.", show_alert: true });
+        return json({ ok: true });
+      }
+      const { data: current, error: readError } = await db.from("machine_settings").select("value").eq("key", "btc").maybeSingle();
+      if (readError) {
+        await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Could not load BTC settings.", show_alert: true });
+        return json({ ok: true });
+      }
+      const currentValue = (current?.value ?? {}) as Record<string, unknown>;
+      const updated = settingMatch
+        ? { ...currentValue, [settingMatch[1]]: settingMatch[2] === "1" }
+        : { ...currentValue, visibility: visibilityMatch![1] };
+      const { error: saveError } = await db.from("machine_settings").upsert({ key: "btc", value: updated, updated_at: new Date().toISOString() }, { onConflict: "key" });
+      if (saveError) {
+        await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Could not save BTC setting.", show_alert: true });
+        return json({ ok: true });
+      }
+      const changed = settingMatch ? `${settingMatch[1]} ${settingMatch[2] === "1" ? "ON" : "OFF"}` : `visibility ${visibilityMatch![1].toUpperCase()}`;
+      await tg("answerCallbackQuery", { callback_query_id: callback.id, text: `Saved: ${changed}.` });
+      await adminMachineReport(chat, userId, "BTCUSD");
+      return json({ ok: true });
+    }
     const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(callback.data ?? "");
-    if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Refresh action is not available." }); return json({ ok: true }); }
+    if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Action is not available." }); return json({ ok: true }); }
     await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });
     await adminMachineReport(callback.message.chat.id, callback.from.id, match[1] as "BTCUSD" | "XAUUSD");
     return json({ ok: true });
@@ -228,7 +289,7 @@ async function handleAdmin(request: Request) {
     if (!me.ok || !me.result?.username) return json({ ok: false, code: "telegram" });
     const saved = await db.rpc("admin_set_bot_secret", { p_hash: await sha256(SECRET) });
     if (saved.error) return json({ ok: false, code: "database" });
-    const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message"], drop_pending_updates: true });
+    const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message", "callback_query"], drop_pending_updates: true });
     if (!hook.ok) return json({ ok: false, code: "telegram", detail: hook.description ?? null });
     await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
     const setting = await db.from("settings").upsert({ key: "telegram_bot", value: { username: me.result.username }, updated_at: new Date().toISOString() });
@@ -258,7 +319,15 @@ async function handleMachine(request: Request) {
   const controls = (setting?.value ?? {}) as Record<string, boolean>;
   if (body.action === "machine_alert") {
     if (!/^[A-Za-z0-9:._+-]{1,240}$/.test(body.event_key ?? "") || !/^[A-Za-z0-9_+:-]{1,160}$/.test(body.state_key ?? "") || typeof body.message !== "string" || body.message.length < 5 || body.message.length > 3500) return json({ ok: false, code: "bad_request" }, 400);
-    if (controls.telegram_machine_alerts !== true) return json({ ok: true, skipped: "machine_alerts_off", sent: 0 });
+    if (body.state_key.startsWith("btc_")) {
+      const { data: btcRow } = await db.from("machine_settings").select("value").eq("key", "btc").maybeSingle();
+      const btcFlags = (btcRow?.value ?? {}) as Record<string, unknown>;
+      if (btcFlags.admin_telegram_enabled === false || controls.telegram_machine_alerts !== true || controls.master !== true) {
+        return json({ ok: true, skipped: "btc_admin_telegram_off", sent: 0 });
+      }
+    } else if (controls.telegram_machine_alerts !== true) {
+      return json({ ok: true, skipped: "machine_alerts_off", sent: 0 });
+    }
     let alertMessage = body.message;
     if (body.state_key === "btc_test_signal") {
       const direction = /BTCUSD\s+(BUY|SELL)/i.exec(body.message)?.[1]?.toUpperCase() ?? "BTCUSD";

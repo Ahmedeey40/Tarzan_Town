@@ -180,6 +180,13 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     const { data: progressRows, error: progressError } = await db.from("crypto_backfill_progress")
       .select("tf,status").eq("symbol", symbol).in("tf", required.map((item) => item.tf));
     if (progressError) throw new Error("load crypto backfill progress: " + progressError.message);
+    const failedFrames = (progressRows ?? []).filter((row: { status: string }) => row.status === "error").map((row: { tf: string }) => row.tf);
+    if (failedFrames.length) {
+      const message = "Crypto backtest stopped: BiQuote does not currently provide verified long-range BTCUSD history for " + failedFrames.join(", ") + ". Use a licensed historical archive before testing this period.";
+      await save(db, job, { status: "failed", error: message, state, progress: 20 });
+      await log(db, "backtester", "warning", message, { job: job.id, symbol, failed_timeframes: failedFrames });
+      return false;
+    }
     const complete = new Set((progressRows ?? []).filter((row: { status: string }) => row.status === "complete").map((row: { tf: string }) => row.tf));
     state.chunksTotal = required.length;
     state.chunksDone = required.filter((item) => complete.has(item.tf)).length;

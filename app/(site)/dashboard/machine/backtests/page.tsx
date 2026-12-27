@@ -110,7 +110,7 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
             </label>
             <label className="block space-y-1">
               <span className="text-sm font-medium text-slate-200">{label("To", "Ilaa", "إلى")}</span>
-              <input type="date" name="date_to" required defaultValue="2025-12-31" className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm text-white" />
+              <input type="date" name="date_to" required max={today} defaultValue="2025-12-31" className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm text-white" />
             </label>
           </div>
           <button type="submit" className="btn-primary btn-sm">{label("Start backtest", "Bilow Backtest", "ابدأ الاختبار")}</button>

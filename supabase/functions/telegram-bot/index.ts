@@ -107,8 +107,17 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   const now=Date.now(), isBtc=symbol==="BTCUSD";
   const {data:scanner}=await db.from("worker_heartbeats").select("status,last_seen,info").eq("worker",isBtc?"crypto_signal_scanner":"signal_scanner").maybeSingle();
   const info=(scanner?.info??{}) as Record<string,any>;
-  const refreshKeyboard = { inline_keyboard: [[{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }]] };
+  const { data: btcSetting } = isBtc ? await db.from("machine_settings").select("value").eq("key", "btc").maybeSingle() : { data: null };
+  const btcConfig = (btcSetting?.value ?? {}) as Record<string, unknown>;
+  const visibility = btcConfig.visibility === "public" ? "public" : "private";
+  const refreshKeyboard = isBtc
+    ? { inline_keyboard: [
+        [{ text: visibility === "private" ? "● Private" : "Private", callback_data: "btcvis:private" }, { text: visibility === "public" ? "● Public" : "Public", callback_data: "btcvis:public" }],
+        [{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }],
+      ] }
+    : { inline_keyboard: [[{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }]] };
   const lines: string[] = [isBtc ? "🪙 <b>BTCUSD · SETUP</b>" : "🥇 <b>XAUUSD · SETUP</b>"];
+  if (isBtc) lines.push(`Visibility mode: <b>${visibility.toUpperCase()}</b>`, "Public mode changes visibility preference only; customer/member delivery and live execution remain OFF.");
   if (isBtc) {
     const [{data:dayBeat},{data:scalpBeat},{data:openTrades}] = await Promise.all([
       db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","btc_day_trade").maybeSingle(),
@@ -167,8 +176,35 @@ async function handleTelegram(request: Request) {
   const callback = update?.callback_query;
   if (callback) {
     if (!callback.from || callback.from.is_bot || !callback.message?.chat || callback.message.chat.type !== "private") return json({ ok: true });
+    const visibilityMatch = /^btcvis:(private|public)$/.exec(callback.data ?? "");
+    if (visibilityMatch) {
+      const chat = callback.message.chat.id;
+      const userId = callback.from.id;
+      const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+      const { data: link } = await db.from("telegram_links").select("user_id").eq("telegram_user_id", userId).eq("chat_id", chat).maybeSingle();
+      const { data: profile } = link ? await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle() : { data: null };
+      if (!profile || !["admin", "super_admin"].includes(String(profile.role))) {
+        await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Admin access required.", show_alert: true });
+        return json({ ok: true });
+      }
+      const { data: current, error: readError } = await db.from("machine_settings").select("value").eq("key", "btc").maybeSingle();
+      if (readError) {
+        await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Could not load BTC settings.", show_alert: true });
+        return json({ ok: true });
+      }
+      const currentValue = (current?.value ?? {}) as Record<string, unknown>;
+      const updated = { ...currentValue, visibility: visibilityMatch[1] };
+      const { error: saveError } = await db.from("machine_settings").upsert({ key: "btc", value: updated, updated_at: new Date().toISOString() }, { onConflict: "key" });
+      if (saveError) {
+        await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Could not save BTC visibility.", show_alert: true });
+        return json({ ok: true });
+      }
+      await tg("answerCallbackQuery", { callback_query_id: callback.id, text: `BTC visibility set to ${visibilityMatch[1].toUpperCase()}.` });
+      await adminMachineReport(chat, userId, "BTCUSD");
+      return json({ ok: true });
+    }
     const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(callback.data ?? "");
-    if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Refresh action is not available." }); return json({ ok: true }); }
+    if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Action is not available." }); return json({ ok: true }); }
     await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });
     await adminMachineReport(callback.message.chat.id, callback.from.id, match[1] as "BTCUSD" | "XAUUSD");
     return json({ ok: true });

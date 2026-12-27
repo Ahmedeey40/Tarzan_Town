@@ -8,6 +8,7 @@ import { formatDate } from "@/lib/format";
 export const dynamic = "force-dynamic";
 const UUID = /^[0-9a-f-]{36}$/i;
 const num = (value: unknown, digits = 2) => {
+  if (value == null || value === "") return "—";
   const n = Number(value);
   return Number.isFinite(n) ? n.toFixed(digits) : "—";
 };

@@ -163,6 +163,8 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
         const countryCode = typeof item.countryCode === "string" ? item.countryCode.trim().toUpperCase() : "";
         const scheduled = typeof item.time === "string" ? Date.parse(item.time) : NaN;
         const impact = typeof item.importance === "string" ? item.importance.toLowerCase() : "";
+        // Date-only and tentative releases carry placeholder clock times; only exact-time releases can block signals.
+        if (item.timeMode !== "exact") continue;
         if (name.length < 2 || name.length > 160 || (currency !== "USD" && countryCode !== "US") || !Number.isFinite(scheduled)) continue;
         if (impact !== "low" && impact !== "medium" && impact !== "high") continue;
         const asText = (value: unknown) => typeof value === "string" ? value.trim().slice(0, 80) : typeof value === "number" ? String(value) : null;

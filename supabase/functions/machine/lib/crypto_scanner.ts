@@ -1,7 +1,7 @@
 // BTCUSD private-research Day Trade + Scalp engine.
 // No customer signals, no public delivery, no order execution. Coinbase data stays private.
 import { analyse, closedIndex } from "../engine/analysis.ts";
-import { candles as loadCandles, heartbeat, log, type DB } from "./db.ts";
+import { candles as loadCandles, heartbeat, log, strategyParams, type DB } from "./db.ts";
 import type { EngineSettings } from "../engine/types.ts";
 import type { Candles } from "../engine/types.ts";
 import { TF_MS, type TF } from "../engine/types.ts";
@@ -135,7 +135,7 @@ async function openTrade(db: DB, secret: string, setup: Setup) {
   return {status:"opened",trade_id:trade.id,alert};
 }
 
-async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: SetupKind, enabled: boolean, allowNew: boolean) {
+async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: SetupKind, enabled: boolean, allowNew: boolean, params: Record<string, unknown>) {
   if(!enabled) {
     await heartbeat(db,`btc_${kind}`,"off",{enabled:false,progress:0,required:7,checks:[]});
     return {status:"off",checks:[],progress:0,required:7};
@@ -166,7 +166,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   ]);
   if(!instrument?.enabled || instrument.venue!=="coinbase_exchange") throw new Error("BTCUSD Coinbase instrument is disabled or invalid.");
   const priorInfo=(prior?.info??{}) as Record<string,unknown>;
-  const evaluated=aligned(entry,setup,context,{},engine.risk.atr_period,kind);
+  const evaluated=aligned(entry,setup,context,params,engine.risk.atr_period,kind);
   const checks=evaluated?.checks??[];
   const complete=checks.length===7 && checks.every(v=>v.ok);
   const currentBar=new Date(latest).toISOString();
@@ -199,9 +199,11 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
       monitorOpenTrade(db,secret,"scalp","M5"),
     ]);
     const dayEnabled=btc.day_trade_enabled===true, scalpEnabled=btc.scalp_enabled===true;
+    const strategyState=await strategyParams(db);
+    const params=strategyState.params.crypto_trend ?? {};
     const [day,scalp]=await Promise.all([
-      scanSetup(db,secret,engine,"day_trade",dayEnabled,btc.allow_new_setups!==false),
-      scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false),
+      scanSetup(db,secret,engine,"day_trade",dayEnabled,btc.allow_new_setups!==false,params),
+      scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false,params),
     ]);
     await heartbeat(db,"crypto_signal_scanner","ok",{
       symbol:"BTCUSD",provider:"Coinbase Exchange BTC-USD",mode:"private_research",

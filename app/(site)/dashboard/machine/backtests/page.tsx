@@ -127,7 +127,7 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
               return (
                 <li key={job.id} className="space-y-2 py-4">
                   <div className="flex flex-wrap items-center gap-2">
-                    <strong className="text-white">{job.name}</strong>
+                    <Link href={`/dashboard/machine/backtests/${job.id}`} className="font-semibold text-white hover:text-amber-200">{job.name}</Link>
                     <span className={`text-xs font-semibold uppercase ${tone}`}>{job.status}</span>
                     <span className="text-xs text-muted">{Math.round(Number(job.progress))}%</span>
                   </div>

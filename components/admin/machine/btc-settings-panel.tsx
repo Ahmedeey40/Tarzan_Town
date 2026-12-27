@@ -17,11 +17,11 @@ export function BtcSettingsPanel({ initial }: { initial: { visibility: "private"
     <div className="rounded-xl border border-line bg-surface/60 p-4">
       <div className="flex items-center justify-between gap-4">
         <div><p className="text-sm font-medium text-white">Private BTC research</p><p className="hint">Admin-only Telegram and private research.</p></div>
-        <Toggle id="btc-private" checked={value.visibility === "private"} onChange={() => save({ ...value, visibility: "private" })} label={value.visibility === "private" ? "ON" : "OFF"} />
+        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">ON</span>
       </div>
       <div className="mt-4 flex items-center justify-between gap-4">
         <div><p className="text-sm font-medium text-white">Public BTC delivery</p><p className="hint">Locked until a licensed provider and public redistribution rights are verified.</p></div>
-        <Toggle id="btc-public" checked={false} onChange={() => setMessage("Public mode is locked. Coinbase data is restricted to private research.")} label="LOCKED" />
+        <span className="rounded-full border border-line bg-surface px-3 py-1 text-xs font-semibold text-muted">LOCKED</span>
       </div>
     </div>
     <div className="grid gap-3 sm:grid-cols-2">

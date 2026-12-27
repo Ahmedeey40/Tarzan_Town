@@ -89,6 +89,15 @@ async function notify(secret: string, eventKey: string, stateKey: string, messag
   return await response.json().catch(()=>({ok:false,status:response.status}));
 }
 
+async function deliverSubscriberSignal(secret: string, signalId: string) {
+  const response = await fetch(`${Deno.env.get("SUPABASE_URL")}${BOT_PATH}`, {
+    method: "POST", headers: { "content-type": "application/json", "x-machine-secret": secret },
+    body: JSON.stringify({ action: "signal", signal_id: signalId }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return await response.json().catch(() => ({ ok: false, status: response.status }));
+}
+
 async function monitorOpenTrade(db: DB, secret: string, kind: SetupKind, tf: "M5"|"M15") {
   const {data: trade,error}=await db.from("btc_research_trades").select("*")
     .eq("setup_type",kind).eq("status","OPEN").maybeSingle();
@@ -157,7 +166,7 @@ async function retryClosedTradeAlerts(db: DB, secret: string, now: number) {
   return retried;
 }
 
-async function openTrade(db: DB, secret: string, setup: Setup, publish: boolean) {
+async function openTrade(db: DB, secret: string, setup: Setup, publish: boolean, memberTelegram: boolean) {
   const {data:existing,error}=await db.from("btc_research_trades").select("id").eq("setup_type",setup.kind).eq("status","OPEN").maybeSingle();
   if(error) throw new Error("check existing BTC trade: "+error.message);
   if(existing) return {status:"already_open"};
@@ -217,10 +226,11 @@ async function openTrade(db: DB, secret: string, setup: Setup, publish: boolean)
   const audience = publish ? "Public subscriber signal (active subscription required)." : "Private research only.";
   const message=`🟢 <b>BTCUSD ${setup.kind==="day_trade"?"DAY TRADE":"SCALP"} · 7/7 SETUP CONFIRMED</b>\n\n<b>${setup.direction.toUpperCase()}</b>\nEntry: ${setup.entry.toFixed(2)}\nSL: ${setup.sl.toFixed(2)}\nTP: ${setup.tp.toFixed(2)}\nTarget: ${setup.rr.toFixed(2)}R\n\n<b>Validation</b>\n${passedChecks}\n\n${audience} No trade execution.`;
   const alert=await notify(secret,`btc-trade:${trade.id}:OPEN`,"btc_trade_open",message);
-  return {status:"opened",trade_id:trade.id,signal_id:signalId,alert};
+  const telegram = signalId && memberTelegram ? await deliverSubscriberSignal(secret, signalId) : { skipped: "member_telegram_off" };
+  return {status:"opened",trade_id:trade.id,signal_id:signalId,alert,telegram};
 }
 
-async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: SetupKind, enabled: boolean, allowNew: boolean, params: Record<string, unknown>, publish: boolean) {
+async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: SetupKind, enabled: boolean, allowNew: boolean, params: Record<string, unknown>, publish: boolean, memberTelegram: boolean) {
   if(!enabled) {
     await heartbeat(db,`btc_${kind}`,"off",{enabled:false,progress:0,required:7,checks:[]});
     return {status:"off",checks:[],progress:0,required:7};
@@ -296,7 +306,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   }
   if(complete && !sameState) await log(db,`btc_${kind}`,"info","BTC setup passed all 7 checks (7/7)",{symbol:"BTCUSD",timeframe:tf,direction,entry:evaluated?.setup?.entry,sl:evaluated?.setup?.sl,tp:evaluated?.setup?.tp,rr:evaluated?.setup?.rr,checks}).catch(()=>{});
   let opened:unknown={status:"no_valid_setup"};
-  if(evaluated?.setup) opened=await openTrade(db,secret,evaluated.setup,publish);
+  if(evaluated?.setup) opened=await openTrade(db,secret,evaluated.setup,publish,memberTelegram);
   const info={...baseInfo,status:complete?"ready":"building",trade:opened};
   await heartbeat(db,`btc_${kind}`,complete?"ready":"scanning",info);
   return info;
@@ -304,6 +314,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
 
 async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSettings, btc: BtcSettings, secret: string) {
   const publish = btc.visibility === "public" && btc.customer_delivery_enabled === true;
+  const memberTelegram = publish && btc.member_telegram_enabled === true;
   const {data:instrument,error}=await db.from("market_instruments").select("symbol,venue,enabled").eq("symbol","BTCUSD").maybeSingle();
   if(error) throw new Error("load BTCUSD instrument: "+error.message);
   if(!instrument?.enabled || instrument.venue!=="biquote") {
@@ -320,13 +331,13 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     const strategyState=await strategyParams(db);
     const params=strategyState.params.crypto_trend ?? {};
     const [day,scalp]=await Promise.all([
-      scanSetup(db,secret,engine,"day_trade",dayEnabled,btc.allow_new_setups!==false,params,publish),
+      scanSetup(db,secret,engine,"day_trade",dayEnabled,btc.allow_new_setups!==false,params,publish,memberTelegram),
       scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false,params,publish),
     ]);
     await heartbeat(db,"crypto_signal_scanner","ok",{
       symbol:"BTCUSD",provider:"BiQuote",source:"biquote",mode:btc.visibility==="public"?"public_subscription_gated":"private_research",
       day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried,
-      customer_delivery:publish,admin_telegram_delivery:"admin_only_via_machine_alerts",member_telegram_delivery:false,execution:false,at:new Date(now).toISOString(),
+      customer_delivery:publish,admin_telegram_delivery:"admin_only_via_machine_alerts",member_telegram_delivery:memberTelegram,execution:false,at:new Date(now).toISOString(),
     });
     return {status:"ok",day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried};
 

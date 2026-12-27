@@ -17,6 +17,11 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     return { status: "no_instruments", scanned: 0, candidates: 0 };
   }
 
+  const { data: marketBeat } = await db.from("worker_heartbeats").select("info").eq("worker", "crypto_market_data").maybeSingle();
+  const ingestionBatch = Array.isArray((marketBeat?.info as Record<string, unknown> | null)?.batch)
+    ? ((marketBeat!.info as Record<string, unknown>).batch as unknown[]).filter((value): value is string => typeof value === "string" && symbols.includes(value))
+    : [];
+  const batch = ingestionBatch.length ? ingestionBatch : symbols.slice(0, 4);
   const strategyState = await strategyParams(db);
   const settings = structuredClone(engine);
   settings.news.mode = "adaptive"; // Crypto research does not depend on the USD Forex Factory calendar.
@@ -27,7 +32,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
   let candidates = 0;
   let skipped = 0;
   const errors: string[] = [];
-  const batch = symbols.slice(0, 8); // Bound per-tick database work; ingestion rotates its own bounded batch.
+  // Scan the same small instrument batch whose candles were just refreshed by the ingestion worker.
 
   for (const symbol of batch) {
     for (const tf of ENTRY_FRAMES) {

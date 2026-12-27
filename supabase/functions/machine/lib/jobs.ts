@@ -320,7 +320,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     for (let k = 0; ; k += 1000) {
       const page = await must(db.from("backtest_trades").select("strategy, timeframe, direction, opened_at, closed_at, outcome, r_multiple, session, entry, sl").eq("job_id", job.id).order("opened_at").range(k, k + 999), "load trades") as
         { strategy: string; timeframe: string; direction: "buy" | "sell"; opened_at: string; closed_at: string | null; outcome: string; r_multiple: number; session: string | null; entry: number; sl: number }[];
-      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session, risk: Math.abs(Number(r.entry) - Number(r.sl)) });
+      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session, risk: (job.symbol || SYMBOL) === SYMBOL ? Math.abs(Number(r.entry) - Number(r.sl)) : undefined });
       if (page.length < 1000) break;
     }
     const metrics = report(rows, {

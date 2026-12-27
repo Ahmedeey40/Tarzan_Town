@@ -166,6 +166,22 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
       `🧩 BBR/FVG pattern: ${xauMarketClosed?"not evaluated; market closed":info.setup_candle?"detected":"not detected on latest completed scan"}`,
       `📈 XAUUSD signal records: ${signalCount??0}`,
       "<i>Read-only status. No trade or signal is created by this command.</i>");
+    const stages = Array.isArray(info.setup_checks) ? info.setup_checks as {dir:number;trend:boolean;breaker:boolean;fvg:boolean;wickRejection:boolean;rangeBreak:boolean;waitingBreakout:boolean;waitingRetest:boolean}[] : [];
+    if (!xauMarketClosed && stages.length) {
+      lines.push("", "<b>LIVE BBR/FVG STAGES</b>");
+      for (const stage of stages) {
+        const side = stage.dir === 1 ? "BUY" : "SELL";
+        const checks = [
+          ["Trend bias", stage.trend], ["Breaker block", stage.breaker], ["FVG near breaker", stage.fvg],
+          ["Wick rejection", stage.wickRejection], ["Range breakout", stage.rangeBreak],
+        ] as [string, boolean][];
+        lines.push(`<b>${side}</b>`, ...checks.map(([label,ok]) => `${ok?"🟢":"⏳"} ${label}`));
+        if (stage.waitingBreakout) lines.push("⏳ Range break is still pending");
+        if (stage.waitingRetest) lines.push("🟢 Break confirmed · waiting for retest");
+      }
+    } else if (!xauMarketClosed) {
+      lines.push("", "⏳ Detailed BBR/FVG stages will appear after the next completed M5 scan.");
+    }
   }
   await send(chat,lines.join("\n"));
 }

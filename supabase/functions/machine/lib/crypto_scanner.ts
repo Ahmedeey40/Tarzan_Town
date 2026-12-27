@@ -1,6 +1,7 @@
 // Private BTCUSD 24/7 research scanner. It stores research candidates and sends TEST SIGNALs to admins only.
 // It never creates trading_signals, never delivers to members, and never executes orders.
 import { newState, runSegment } from "../engine/backtest.ts";
+import { analyse, closedIndex } from "../engine/analysis.ts";
 import { strategyParams, candles as loadCandles, heartbeat, log, type DB } from "./db.ts";
 import type { EngineSettings } from "../engine/types.ts";
 import { TF_MS } from "../engine/types.ts";
@@ -53,6 +54,34 @@ async function sendAdminTestSignal(secret: string, eventKey: string, direction: 
     signal: AbortSignal.timeout(20_000),
   });
   return await response.json().catch(() => ({ ok: false, status: response.status }));
+}
+
+function cryptoSetupChecks(entry: Awaited<ReturnType<typeof loadCandles>>, setup: Awaited<ReturnType<typeof loadCandles>>, context: Awaited<ReturnType<typeof loadCandles>>, params: Record<string, number>) {
+  const i = entry.t.length - 1, s = closedIndex(entry, setup)[i], x = closedIndex(entry, context)[i];
+  if (i < 60 || s < 50 || x < 20) return { checks: [{ label: "M15/H1/H4 history", ok: false, detail: "Below strategy minimum" }], blockers: ["insufficient_history"], direction: "none" };
+  const E = analyse(entry), H = analyse(setup), C = analyse(context);
+  const atr = E.atr[i], fast = E.ema20[i], slow = E.ema50[i], rsi = E.rsi[i], macd = E.macd[i];
+  const hf = H.ema20[s], hs = H.ema50[s], cf = C.ema20[x], cs = C.ema50[x];
+  const valid = [atr,fast,slow,rsi,macd,hf,hs,cf,cs].every(Number.isFinite) && atr > 0;
+  const rMin = Number(params.rsi_min ?? 48), rMax = Number(params.rsi_max ?? 68);
+  const dir = valid && fast > slow && hf > hs && cf > cs && macd > 0 && rsi >= rMin && rsi <= rMax ? 1
+    : valid && fast < slow && hf < hs && cf < cs && macd < 0 && rsi >= 100-rMax && rsi <= 100-rMin ? -1 : 0;
+  let touched = false;
+  const lookback = Math.max(2, Math.min(8, Math.floor(Number(params.pullback_lookback ?? 4))));
+  for (let k = Math.max(1, i-lookback+1); dir && k <= i; k++) {
+    const distance = dir === 1 ? Math.abs(entry.l[k]-E.ema20[k]) : Math.abs(entry.h[k]-E.ema20[k]);
+    if (Number.isFinite(distance) && distance <= Number(params.pullback_atr ?? .25)*E.atr[k]) touched = true;
+  }
+  const candle = dir === 1 ? entry.c[i] > entry.o[i] && entry.c[i] > fast : dir === -1 ? entry.c[i] < entry.o[i] && entry.c[i] < fast : false;
+  const checks = [
+    {label:"M15/H1/H4 history",ok:true,detail:`M15 ${entry.t.length} · H1 ${setup.t.length} · H4 ${context.t.length}`},
+    {label:"Indicators valid",ok:valid,detail:valid?"ATR/EMA/RSI/MACD ready":"Indicator values missing"},
+    {label:"Trend + EMA20/50 alignment",ok:dir!==0,detail:dir===1?"BUY alignment":dir===-1?"SELL alignment":"Timeframes/momentum not aligned"},
+    {label:"RSI + MACD confirmation",ok:dir!==0,detail:valid?`RSI ${rsi.toFixed(1)} · MACD ${macd.toFixed(4)}`:"Not available"},
+    {label:"EMA20 pullback",ok:touched,detail:touched?"Pullback found":"No qualifying pullback yet"},
+    {label:"Closed candle confirmation",ok:candle,detail:candle?"Directional candle confirmed":"Waiting for directional close"}
+  ];
+  return {checks,blockers:checks.filter(v=>!v.ok).map(v=>v.label),direction:dir===1?"BUY":dir===-1?"SELL":"none"};
 }
 
 async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSettings, secret: string) {
@@ -109,6 +138,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     loadCandles(db, "BTCUSD", "H4", from, now + 1),
   ]);
   const bars = { M15: entry.t.length, H1: setup.t.length, H4: context.t.length };
+  const setupDiagnostics = cryptoSetupChecks(entry, setup, context, strategyState.params.crypto_trend ?? {});
   if (entry.t.length < 80 || setup.t.length < 55 || context.t.length < 25) {
     await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "insufficient_history", bars, last_bar: latest.t, session: sessionState.label });
     return { status: "insufficient_history", bars, scanned: 1, candidates: 0 };
@@ -158,7 +188,8 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     mode: "private_admin_test", provider: "Coinbase Exchange BTC-USD", symbol: "BTCUSD",
     session: sessionState.label, session_mode: "24/7", active_sessions: sessionState.active, session_hours: "24/7 · every closed M15 candle",
     last_bar: latest.t, bars, scanned: 1, candidates: candidateCount,
-    alert, customer_delivery: false, member_telegram_delivery: false, admin_test_telegram: true, execution: false,
+    alert, setup_checks: setupDiagnostics.checks, setup_blockers: setupDiagnostics.blockers, setup_direction: setupDiagnostics.direction,
+    customer_delivery: false, member_telegram_delivery: false, admin_test_telegram: true, execution: false,
     at: new Date(now).toISOString(),
   });
   if (candidateCount && !alertData.sent) {

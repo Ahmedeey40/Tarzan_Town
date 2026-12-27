@@ -5,7 +5,7 @@ import { machineAdmin } from "@/lib/machine/admin-data";
 import { formatDate } from "@/lib/format";
 import { getT } from "@/lib/locale";
 
-type Job = { id: string; name: string; strategy_keys: string[]; timeframes: string[]; date_from: string; date_to: string; status: string; progress: number; error: string | null; created_at: string };
+type Job = { id: string; name: string; symbol: string; strategy_keys: string[]; timeframes: string[]; date_from: string; date_to: string; status: string; progress: number; error: string | null; created_at: string };
 const TONE: Record<string, Tone> = { queued: "info", running: "ok", paused: "warn", cancelled: "muted", done: "ok", failed: "bad" };
 
 export default async function MachineBacktests() {
@@ -49,7 +49,7 @@ export default async function MachineBacktests() {
               return (
                 <li key={job.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0 space-y-1">
-                    <p className="font-semibold text-white">{job.name} <Pill tone={TONE[job.status]}>{t(`m.st_${job.status}`)}</Pill></p>
+                    <p className="font-semibold text-white">{job.name} <Pill tone="info">{job.symbol || "XAUUSD"}</Pill> <Pill tone={TONE[job.status]}>{t(`m.st_${job.status}`)}</Pill></p>
                     <p className="text-xs text-muted">{job.strategy_keys.join(", ")} · {job.timeframes.join(", ")} · {job.date_from} → {job.date_to} · {formatDate(job.created_at, locale)}</p>
                     {job.status === "running" && <div className="h-1.5 w-48 overflow-hidden rounded bg-white/10"><div className="h-full bg-amber-300" style={{ width: `${job.progress}%` }} /></div>}
                     {job.error && <p className="text-xs text-rose-300">{job.error}</p>}

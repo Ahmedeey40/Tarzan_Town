@@ -27,7 +27,10 @@ export default async function MachineBacktests() {
       <Panel title={t("m.newJob")}>
         <JobForm strategies={(strategies ?? []) as { key: string; name: string }[]}
           labels={{
-            name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"),
+            name: t("m.jobName"), market: locale === "so" ? "Suuqa" : locale === "ar" ? "السوق" : "Market", strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"),
+            days: locale === "so" ? "maalmood" : locale === "ar" ? "أيام" : "days",
+            cryptoWindow: locale === "so" ? "Crypto: xogta hadda la hayo waxay taageertaa ilaa 45 maalmood; M5/M15 iyo istaraatiijiyadda Crypto Trend Pullback ayaa la isticmaalayaa." : locale === "ar" ? "العملات الرقمية: البيانات الحالية تدعم حتى 45 يوماً؛ يستخدم M5/M15 واستراتيجية الارتداد مع الاتجاه." : "Crypto: current history supports up to 45 days; uses M5/M15 and Crypto Trend Pullback.",
+
             quickYear: locale === "so" ? "Sanad degdeg ah" : locale === "ar" ? "السنة بسرعة" : "Quick year",
             onlyM5: locale === "so" ? "BBR + FVG wuxuu ku shaqeeyaa M5 oo keliya. M5 si toos ah ayaa loo doortay." : locale === "ar" ? "استراتيجية BBR + FVG تعمل على M5 فقط. تم اختيار M5 تلقائياً." : "BBR + FVG is M5-only. M5 is selected automatically.",
             adminSettingsNote: locale === "so" ? "Backtest-ku wuxuu adeegsanayaa dejimaha Admin ee Risk, Trade iyo Strategy." : locale === "ar" ? "يستخدم الاختبار إعدادات المسؤول للمخاطر والتداول والاستراتيجية." : "Backtest uses the active Admin risk, trade and strategy settings.",

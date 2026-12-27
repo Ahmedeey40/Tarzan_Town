@@ -46,6 +46,12 @@ export async function setStrategyEnabled(id: string, enabled: boolean): Promise<
   const { t } = getT();
   const admin = await adminDb();
   if (!admin || !UUID.test(id)) return fail(t("common.error"));
+  const { data: strategy, error: lookupError } = await admin.db.from("strategies")
+    .select("key, implemented").eq("id", id).maybeSingle();
+  if (lookupError || !strategy) return fail(t("common.error"), lookupError);
+  if (enabled && strategy.implemented !== true) {
+    return fail("This strategy is not implemented yet and cannot be enabled.");
+  }
   const { error } = await admin.db.from("strategies").update({ enabled }).eq("id", id);
   if (error) return fail(t("common.error"), error);
   return done("/admin/machine/strategies", t("common.saved"));

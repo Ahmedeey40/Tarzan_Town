@@ -2,7 +2,7 @@
 import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
 import { historyEnd } from "./lib/algospecial.ts";
-import { storeCryptoWindows } from "./lib/coinbase.ts";
+
 import { runCryptoBackfill } from "./lib/crypto_backfill.ts";
 import { scanCryptoResearch } from "./lib/crypto_scanner.ts";
 import { setupDiagnostics as bbrSetupDiagnostics } from "./engine/strategies/bbr_fvg.ts";
@@ -38,6 +38,44 @@ function marketPhase(hours: { tz: string; open_day: number; open_time: string; c
   return "open";
 }
 
+/** Store BTCUSD from BiQuote only; Coinbase is no longer an ingestion source. */
+async function storeBtcWindows(db: DB, now: Date) {
+  const { data: instrument, error } = await db.from("market_instruments")
+    .select("symbol,venue,enabled").eq("symbol", "BTCUSD").maybeSingle();
+  if (error) throw new Error("load BTCUSD BiQuote instrument: " + error.message);
+  if (!instrument?.enabled || instrument.venue !== "biquote") {
+    await heartbeat(db, "crypto_market_data", "off", { reason: "BTCUSD BiQuote instrument is disabled or invalid." });
+    return { status: "off", provider: "BiQuote", symbols: 0, stored: 0 };
+  }
+  if (!(await sourceEnabled(db, "biquote.io"))) {
+    await heartbeat(db, "crypto_market_data", "off", { reason: "BiQuote data source is disabled in Admin settings." });
+    return { status: "source_off", provider: "BiQuote", symbols: 0, stored: 0 };
+  }
+  const minute = now.getUTCMinutes();
+  const frames: Array<"M5" | "M15" | "H1" | "H4"> = [];
+  if (minute % 5 === 0) frames.push("M5");
+  if (minute % 15 === 0) frames.push("M15");
+  if (minute === 0) frames.push("H1", "H4");
+  const stored: Record<string, number> = {};
+  const failures: string[] = [];
+  for (const tf of frames) {
+    try {
+      stored[tf] = (await storeWindow(db, "BTCUSD", tf)).received;
+    } catch (error) {
+      failures.push(tf + ": " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+  await markSource(db, "biquote.io", failures.length ? failures.join("; ") : null);
+  const status = failures.length ? (Object.keys(stored).length ? "partial" : "error") : "ok";
+  await heartbeat(db, "crypto_market_data", status, {
+    provider: "BiQuote BTCUSD", source: "biquote", symbols: ["BTCUSD"],
+    timeframes: frames, stored, failures, scope: "public_subscription_gated_signals",
+    end_user_delivery: true, execution: false, at: now.toISOString(),
+  });
+  if (failures.length) throw new Error("BiQuote BTCUSD ingestion: " + failures.join("; "));
+  return { status, provider: "BiQuote BTCUSD", symbols: 1, timeframes: frames, stored };
+}
+
 /** Keep storing closed live candles so the history grows past the archive. */
 async function marketData(db: DB, now: Date) {
   const { data: locked } = await db.rpc("machine_lock", { p_name: "market_data", p_seconds: 50 });
@@ -69,7 +107,7 @@ async function marketData(db: DB, now: Date) {
       status.xauusd = { status: "source_off" };
     }
     try {
-      status.crypto = await storeCryptoWindows(db, now);
+      status.crypto = await storeBtcWindows(db, now);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       status.crypto = { status: "error", error: message };

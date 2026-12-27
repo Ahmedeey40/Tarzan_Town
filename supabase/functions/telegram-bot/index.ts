@@ -121,9 +121,19 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   }));
   const age=(b:any)=>b?.last_seen?Math.max(0,Math.round((now-Date.parse(b.last_seen))/60000))+"m ago":"unknown";
   const info=(scanner?.info??{}) as Record<string,any>;
-  const lines=[
-    isBtc?"🪙 <b>BTCUSD · PRIVATE RESEARCH</b>":"🥇 <b>XAUUSD · MACHINE STATUS</b>",
-    `🕐 ${new Intl.DateTimeFormat("en-GB",{timeZone:"Africa/Mogadishu",hour:"2-digit",minute:"2-digit",hour12:true}).format(new Date(now))} Somalia`,
+  const localTime = new Intl.DateTimeFormat("en-GB",{timeZone:"Africa/Mogadishu",hour:"2-digit",minute:"2-digit",hour12:true}).format(new Date(now));
+  const lines=isBtc?[
+    "🪙 <b>BTCUSD · STATUS</b>",
+    `🕐 ${localTime} Somalia`,
+    `⚙️ Machine ${controls.master?"ON":"OFF"} · Auto ${controls.auto?"ON":"OFF"} · Scanner ${controls.scanner?"ON":"OFF"}`,
+    `📡 Data: ${esc(market?.status??"unknown")} · ${age(market)}`,
+    `🔎 Scanner: ${esc(scanner?.status??"unknown")} · ${age(scanner)}`,
+    "",
+    "<b>MARKET</b>",
+    ...candles.map(c=>`${c.fresh?"🟢":"🔴"} ${c.tf} ${c.fresh?"FRESH":c.t?"STALE":"MISSING"}`)
+  ]:[
+    "🥇 <b>XAUUSD · MACHINE STATUS</b>",
+    `🕐 ${localTime} Somalia`,
     `⚙️ Master ${controls.master?"ON":"OFF"} · Auto ${controls.auto?"ON":"OFF"} · Scanner ${controls.scanner?"ON":"OFF"}`,
     `📡 Data worker: ${esc(market?.status??"no heartbeat")} · ${age(market)}`,
     `🔎 Scanner: ${esc(scanner?.status??"no heartbeat")} · ${age(scanner)}`,
@@ -135,14 +145,13 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
       db.from("crypto_signal_candidates").select("id",{count:"exact",head:true}).eq("symbol","BTCUSD"),
       db.from("market_instruments").select("enabled,venue").eq("asset_class","crypto").eq("symbol","BTCUSD").maybeSingle()
     ]);
-    lines.push("","<b>CRYPTO TREND · SETUP CHECKS</b>");
     const checks=Array.isArray(info.setup_checks)?info.setup_checks as {label:string;ok:boolean;detail:string}[]:[];
-    if(checks.length) lines.push(...checks.map(c=>`${c.ok?"🟢":"⏳"} ${esc(c.label)} — ${esc(c.detail)}`));
-    else lines.push("⏳ Detailed indicator checks will appear after the next full scan.");
-    lines.push("",`Coinbase BTC-USD: ${instrument?.enabled&&instrument.venue==="coinbase_exchange"?"ON":"OFF / invalid"}`,
-      `Research candidates: ${count??0}`,`Last closed M15: ${esc(String(info.last_bar??"not reported"))}`,
-      "Customer signals: OFF · Member Telegram: OFF · Execution: OFF",
-      "<i>Private research only. This report does not create signals.</i>");
+    const blockers=checks.filter(c=>!c.ok);
+    lines.push("","<b>SETUP</b>");
+    if(blockers.length) lines.push(...blockers.map(c=>`⏳ ${esc(c.label)}: ${esc(c.detail)}`));
+    else if(checks.length) lines.push("🟢 Setup conditions met");
+    else lines.push("⏳ Waiting for next complete scan");
+    lines.push(`📊 Research candidates: ${count??0}`);
   } else {
     const [{data:strategy},{data:newsBeat},{data:newsSettings},{count:signalCount}]=await Promise.all([
       db.from("strategies").select("enabled,implemented,current_version").eq("key","bbr_fvg").maybeSingle(),

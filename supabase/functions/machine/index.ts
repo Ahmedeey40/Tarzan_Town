@@ -329,15 +329,15 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_unavailable", last_bar: latest.t });
       return { status: "news_unavailable" };
     }
-    const newsRows = await db.from("news_events").select("name, country, impact, scheduled_at")
+    const newsRows = await db.from("news_events").select("name, country, impact, scheduled_at, time_mode")
       .gte("scheduled_at", new Date(now - 14 * DAY).toISOString())
       .lte("scheduled_at", new Date(now + 2 * 60 * 60_000).toISOString()).limit(500);
     if (newsRows.error && engine.news.mode !== "adaptive") {
       await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_query_failed", last_bar: latest.t });
       return { status: "news_unavailable" };
     }
-    const news: NewsEvent[] = (newsRows.data ?? []).map((row: { name: string; country: string; impact: string; scheduled_at: string }) => ({
-      name: row.name, country: row.country, impact: row.impact.toLowerCase() as NewsEvent["impact"], at: Date.parse(row.scheduled_at),
+    const news: NewsEvent[] = (newsRows.data ?? []).map((row: { name: string; country: string; impact: string; scheduled_at: string; time_mode?: string }) => ({
+      name: row.name, country: row.country, impact: row.impact.toLowerCase() as NewsEvent["impact"], at: Date.parse(row.scheduled_at), timeMode: row.time_mode ?? "exact",
     })).filter((event) => Number.isFinite(event.at) && ["low", "medium", "high"].includes(event.impact));
 
     const run = runSegment({

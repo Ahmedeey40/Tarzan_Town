@@ -55,16 +55,10 @@ SET value = value || jsonb_build_object(
 ), updated_at = now()
 WHERE key = 'btc';
 
--- Re-run the historical queue using BiQuote ranges; previously completed Coinbase jobs are not trusted.
+-- BiQuote rolling windows are available, but a complete 120-day archive is not verified.
+-- Mark long-range backfill unavailable; never treat empty ranges as completed historical coverage.
 UPDATE public.crypto_backfill_progress
-SET start_ms = floor((extract(epoch FROM (now() - interval '120 days')) * 1000) /
-      CASE tf WHEN 'M5' THEN 300000 WHEN 'M15' THEN 900000 WHEN 'H1' THEN 3600000 WHEN 'H4' THEN 14400000 END) *
-      CASE tf WHEN 'M5' THEN 300000 WHEN 'M15' THEN 900000 WHEN 'H1' THEN 3600000 WHEN 'H4' THEN 14400000 END,
-    next_start_ms = floor((extract(epoch FROM (now() - interval '120 days')) * 1000) /
-      CASE tf WHEN 'M5' THEN 300000 WHEN 'M15' THEN 900000 WHEN 'H1' THEN 3600000 WHEN 'H4' THEN 14400000 END) *
-      CASE tf WHEN 'M5' THEN 300000 WHEN 'M15' THEN 900000 WHEN 'H1' THEN 3600000 WHEN 'H4' THEN 14400000 END,
-    target_end_ms = floor((extract(epoch FROM now()) * 1000) /
-      CASE tf WHEN 'M5' THEN 300000 WHEN 'M15' THEN 900000 WHEN 'H1' THEN 3600000 WHEN 'H4' THEN 14400000 END) *
-      CASE tf WHEN 'M5' THEN 300000 WHEN 'M15' THEN 900000 WHEN 'H1' THEN 3600000 WHEN 'H4' THEN 14400000 END,
-    status = 'pending', candles_stored = 0, last_error = null, updated_at = now()
+SET next_start_ms = start_ms, status = 'error', candles_stored = 0,
+    last_error = 'BiQuote rolling OHLC only; verified 120-day historical archive unavailable.',
+    updated_at = now()
 WHERE symbol = 'BTCUSD' AND tf IN ('M5', 'M15', 'H1', 'H4');

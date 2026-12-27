@@ -381,7 +381,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     const params=strategyState.params.btc_setup ?? {};
     const [day,scalp]=await Promise.all([
       scanSetup(db,secret,engine,"day_trade",dayEnabled,btc.allow_new_setups!==false,params,publish,memberTelegram),
-      scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false,params,publish),
+      scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false,params,publish,memberTelegram),
     ]);
     await heartbeat(db,"crypto_signal_scanner","ok",{
       symbol:"BTCUSD",provider:"BiQuote",source:"biquote",mode:btc.visibility==="public"?"public_subscription_gated":"private_research",

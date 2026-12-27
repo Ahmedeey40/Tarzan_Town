@@ -61,6 +61,8 @@ export interface NewsEvent {
   country?: string;
   impact: "low" | "medium" | "high";
   at: number;
+  /** exact or a date-only/tentative clock; non-exact events block the whole UTC day. */
+  timeMode?: string;
 }
 
 export interface RiskSettings {

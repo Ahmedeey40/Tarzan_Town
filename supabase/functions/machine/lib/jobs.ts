@@ -273,9 +273,22 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
 
   // 2. Replay segment after segment.
   const newsRows = (job.symbol || SYMBOL) === SYMBOL
-    ? await db.from("news_events").select("name, country, impact, scheduled_at, time_mode").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString())
+    ? await db.from("news_events").select("name, country, impact, scheduled_at, time_mode, source").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString())
     : { data: [] };
   const news: NewsEvent[] = (newsRows.data ?? []).map((n: { name: string; country: string; impact: "low" | "medium" | "high"; scheduled_at: string; time_mode?: string }) => ({ name: n.name, country: n.country, impact: n.impact, at: Date.parse(n.scheduled_at), timeMode: n.time_mode ?? "exact" }));
+  const protectedNews = news.filter((event) => (!event.country || event.country === "USD") && state.settings!.news.impacts.includes(event.impact));
+  const newsCoverage = {
+    events_loaded: news.length,
+    protected_events: protectedNews.length,
+    exact_time_events: protectedNews.filter((event) => (event.timeMode ?? "exact") === "exact").length,
+    date_only_events: protectedNews.filter((event) => (event.timeMode ?? "exact") !== "exact").length,
+    first_event_at: news.length ? new Date(Math.min(...news.map((event) => event.at))).toISOString() : null,
+    last_event_at: news.length ? new Date(Math.max(...news.map((event) => event.at))).toISOString() : null,
+    sources: [...new Set((newsRows.data ?? []).map((row: { source?: string | null }) => row.source).filter((source): source is string => Boolean(source)))],
+    mode: state.settings!.news.mode,
+    before_minutes: state.settings!.news.before_minutes,
+    after_minutes: state.settings!.news.after_minutes,
+  };
   while (state.phase === "run" && Date.now() < budget.deadline - 5000 && cpu < budget.cpuMs) {
     const tf = state.tfs![state.tfIndex!];
     const set = frameSet(tf);
@@ -343,6 +356,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       strategy_params: Object.fromEntries(Object.entries(state.params ?? {}).filter(([key]) => job.strategy_keys.includes(key))),
       consensus: state.settings!.consensus,
       risk: state.settings!.risk,
+      news_coverage: newsCoverage,
       counts: state.counts ?? {},
       notes: [
         ...(state.notes ?? []),

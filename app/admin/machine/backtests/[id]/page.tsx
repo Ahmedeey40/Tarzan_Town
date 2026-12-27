@@ -9,12 +9,12 @@ import { getT } from "@/lib/locale";
 export const dynamic = "force-dynamic";
 
 type Summary = {
-  trades: number; win_rate: number; profit_factor: number | null; total_r: number; expectancy_r: number; max_drawdown_r: number;
+  trades: number; win_rate: number; profit_factor: number | null; total_r: number; expectancy_r: number; risk_reward_ratio: number | null; max_drawdown_r: number;
   wins: number; losses: number; breakeven: number; longest_losing_streak: number; avg_hold_minutes: number; total_usd?: number;
   avg_win_r?: number; avg_loss_r?: number; longest_winning_streak?: number; tp1_hits?: number; tp2_hits?: number; tp3_hits?: number; sl_hits?: number;
 };
 type Metrics = {
-  headline: string; summary: Summary; streams: Record<string, Summary>; by_session: Record<string, Summary>; by_direction: Record<string, Summary>;
+  headline: string; symbol?: string; market?: string; cost_model?: string; summary: Summary; streams: Record<string, Summary>; by_session: Record<string, Summary>; by_direction: Record<string, Summary>;
   by_month: Record<string, Summary>; by_year?: Record<string, Summary>; split?: { first_70: Summary; last_30: Summary } | null;
   strategy_versions?: Record<string, number>; by_outcome: Record<string, number>; equity: Record<string, { t: string; r: number }[]>;
   counts: Record<string, number>; notes: string[]; period: { from: string; to: string }; timeframes: string[];
@@ -81,7 +81,7 @@ export default async function BacktestReport({ params, searchParams }: { params:
         <div className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
           <Pill tone={job.status === "done" ? "ok" : job.status === "failed" ? "bad" : "info"}>{t(`m.st_${job.status}`)}</Pill>
           <span>{t("m.period")}: {metrics?.period ? `${metrics.period.from} → ${metrics.period.to}` : `${job.date_from} → ${job.date_to}`}</span>
-          <span className="font-mono text-xs">{job.timeframes.join(", ")}</span>
+          <Pill tone="info">{job.symbol || "XAUUSD"}</Pill><span className="font-mono text-xs">{job.timeframes.join(", ")}</span>
           <span className="text-xs text-muted">{job.strategy_keys.join(", ")}</span>
         </div>
         {job.error && <p className="mt-3 text-sm text-rose-300">{job.error}</p>}
@@ -99,8 +99,9 @@ export default async function BacktestReport({ params, searchParams }: { params:
               <Stat label={t("m.profitFactor")} value={s.trades === 0 ? "—" : pf(s.profit_factor)} tone={s.trades === 0 ? "muted" : s.profit_factor === null || s.profit_factor >= 1.2 ? "ok" : s.profit_factor >= 1 ? "warn" : "bad"} />
               <Stat label={t("m.totalR")} value={s.total_r.toFixed(2)} tone={rTone(s.total_r)} />
               <Stat label={t("m.expectancy")} value={s.expectancy_r.toFixed(3)} tone={rTone(s.expectancy_r)} />
+              <Stat label="Avg R:R" value={s.risk_reward_ratio === null ? "—" : "1:" + s.risk_reward_ratio.toFixed(2)} />
               <Stat label={t("m.maxDd")} value={s.max_drawdown_r.toFixed(2)} tone="warn" />
-              <Stat label={t("m.totalUsd")} value={`${(s.total_usd ?? 0) >= 0 ? "+" : ""}${(s.total_usd ?? 0).toFixed(2)}`} tone={rTone(s.total_usd ?? 0)} />
+              {s.total_usd !== null ? <Stat label={t("m.totalUsd")} value={(s.total_usd >= 0 ? "+" : "") + s.total_usd.toFixed(2)} tone={rTone(s.total_usd)} /> : <Stat label={t("m.totalUsd")} value="—" />}
             </div>
           </div>
           <Panel title={t("m.details")}>
@@ -208,16 +209,16 @@ export default async function BacktestReport({ params, searchParams }: { params:
                   <Td className="whitespace-nowrap text-xs">{twoZones(trade.opened_at, zones, locale)}</Td>
                   <Td><span className="block text-white">{trade.strategy}</span><span className="font-mono text-xs text-muted">{trade.timeframe} · {trade.session}</span></Td>
                   <Td><Pill tone={trade.direction === "buy" ? "ok" : "bad"}>{trade.direction.toUpperCase()}</Pill></Td>
-                  <Td className="font-mono text-xs">{Number(trade.entry).toFixed(2)}</Td>
-                  <Td className="font-mono text-xs">{Number(trade.sl).toFixed(2)}</Td>
-                  <Td className="font-mono text-xs">{[trade.tp1, trade.tp2, trade.tp3].map((v) => (v === null ? "—" : Number(v).toFixed(2))).join(" / ")}</Td>
+                  <Td className="font-mono text-xs">{Number(trade.entry).toFixed(job.symbol === "XAUUSD" ? 2 : 4)}</Td>
+                  <Td className="font-mono text-xs">{Number(trade.sl).toFixed(job.symbol === "XAUUSD" ? 2 : 4)}</Td>
+                  <Td className="font-mono text-xs">{[trade.tp1, trade.tp2, trade.tp3].map((v) => (v === null ? "—" : Number(v).toFixed(job.symbol === "XAUUSD" ? 2 : 4))).join(" / ")}</Td>
                   <Td className="font-mono text-xs">{trade.tp2 === null ? "—" : `1:${(Math.abs(Number(trade.tp2) - Number(trade.entry)) / Math.max(Math.abs(Number(trade.entry) - Number(trade.sl)), 1e-9)).toFixed(2)}`}</Td>
                   <Td>
                     <span className="text-xs">{trade.outcome === "time" ? t("m.out_time") : trade.outcome === "open" ? t("m.out_open") : (trade.outcome ?? "").toUpperCase()}</span>
                     {trade.explanation && <span className="mt-1 block max-w-md text-xs leading-5 text-muted">{trade.explanation}</span>}
                   </Td>
                   <Td><Pill tone={rTone(Number(trade.r_multiple))}>{Number(trade.r_multiple) > 0 ? "+" : ""}{Number(trade.r_multiple).toFixed(2)}</Pill></Td>
-                  <Td className={`font-mono text-xs ${Number(trade.r_multiple) >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{(() => { const usd = Number(trade.r_multiple) * Math.abs(Number(trade.entry) - Number(trade.sl)); return `${usd >= 0 ? "+" : ""}${usd.toFixed(2)}`; })()}</Td>
+                  <Td className={`font-mono text-xs ${Number(trade.r_multiple) >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{job.symbol && job.symbol !== "XAUUSD" ? "—" : (() => { const usd = Number(trade.r_multiple) * Math.abs(Number(trade.entry) - Number(trade.sl)); return `${usd >= 0 ? "+" : ""}${usd.toFixed(2)}`; })()}</Td>
                 </tr>
               ))}
             </Table>

@@ -121,7 +121,11 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
       const ready=Number(state.progress??checks.filter(c=>c.ok).length);
       const required=Number(state.required??7);
       lines.push("",`<b>${label} · ${ready}/${required}</b> ${beat?.status==="ready"?"✅ READY":beat?.status==="off"?"⏸ OFF":beat?.status==="paused"?"⏸ PAUSED":"⏳ SCANNING"}`);
-      if(ready<required && checks.length) lines.push(...checks.filter(c=>!c.ok).slice(0,4).map(c=>`⏳ ${esc(c.label)}`));
+      const direction=state.direction==="buy"?"BUY BIAS":state.direction==="sell"?"SELL BIAS":"UNCONFIRMED";
+      lines.push(`Direction: <b>${direction}</b>`);
+      const evidence=Array.isArray(state.evidence)?state.evidence as {timeframe:string;direction:string}[]:[];
+      if(evidence.length) lines.push(...evidence.map(item=>`${esc(item.timeframe)}: ${String(item.direction).toUpperCase()}`));
+      if(ready<required && checks.length) lines.push(...checks.filter(c=>!c.ok).map(c=>`⏳ ${esc(c.label)}`));
       if(state.trade && typeof state.trade==="object" && (state.trade as any).status==="opened") lines.push("🟢 Entry sent to private research monitoring.");
     };
     renderProgress("☀️ DAY TRADE",dayBeat);

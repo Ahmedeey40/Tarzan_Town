@@ -1,9 +1,9 @@
 name: Machine engine checks
 on:
   push:
-    branches: ["feature/24-7-multimarket-free", "btc-new-york-admin-test"]
+    branches: ["feature/24-7-multimarket-free", "btc-new-york-admin-test", "btc-trade-lifecycle-admin"]
   pull_request:
-    branches: ["live-xauusd-signals", "feature/24-7-multimarket-free"]
+    branches: ["live-xauusd-signals", "feature/24-7-multimarket-free", "btc-new-york-admin-test"]
     paths:
       - "supabase/functions/machine/**"
       - ".github/workflows/machine-engine.yml"
@@ -17,5 +17,20 @@ jobs:
           deno-version: v2.x
       - name: Type-check machine entrypoint
         run: deno check --node-modules-dir=none supabase/functions/machine/index.ts
+      - name: Type-check Telegram bot entrypoint
+        run: deno check --node-modules-dir=none supabase/functions/telegram-bot/index.ts
       - name: Run machine strategy and data parser tests
-        run: deno test --node-modules-dir=none --allow-net=api.exchange.coinbase.com supabase/functions/machine/tests/bbr_fvg.test.ts supabase/functions/machine/tests/coinbase.test.ts supabase/functions/machine/tests/crypto_strategy.test.ts supabase/functions/machine/tests/crypto_backfill.test.ts supabase/functions/machine/tests/metrics.test.ts
+        run: deno test --node-modules-dir=none --allow-net=api.exchange.coinbase.com supabase/functions/machine/tests/bbr_fvg.test.ts supabase/functions/machine/tests/coinbase.test.ts supabase/functions/machine/tests/crypto_strategy.test.ts supabase/functions/machine/tests/crypto_backfill.test.ts supabase/functions/machine/tests/crypto_lifecycle.test.ts supabase/functions/machine/tests/metrics.test.ts
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Type-check Next.js application
+        run: npm run typecheck

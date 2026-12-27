@@ -534,30 +534,26 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
 async function tick(secret: string) {
   const db = serviceDb();
   const started = Date.now();
-  const { engine, controls } = await loadSettings(db);
+  const { engine, controls, btc } = await loadSettings(db);
   const phase = marketPhase(engine.market_hours, new Date(started));
   const result: Record<string, unknown> = { version: ENGINE_VERSION, market: phase };
   result.market_data = await marketData(db, new Date(started));
   // BTCUSD is a private 24/7 research scanner. London/New York/Asia labels are informational; TEST SIGNALs go to admins only.
   // It never creates customer trading_signals, never delivers to members, and never executes orders.
-  if (!(controls.master && controls.auto && controls.scanner && controls.signals)) {
-    await heartbeat(db, "crypto_signal_scanner", "off", {
-      reason: "Machine master/auto/scanner/signals control is OFF.",
-      at: new Date().toISOString(), symbols: ["BTCUSD"], customer_delivery: false, member_telegram_delivery: false, execution: false,
-    });
-    result.crypto_signal_scanner = { status: "off", reason: "controls_off" };
-  } else {
-    try {
-      result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine, secret);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      await log(db, "crypto_signal_scanner", "error", message).catch(() => {});
-      await heartbeat(db, "crypto_signal_scanner", "error", {
-        error: message, at: new Date().toISOString(), symbol: "BTCUSD", session: "New York",
-        customer_delivery: false, member_telegram_delivery: false, execution: false,
-      }).catch(() => {});
-      result.crypto_signal_scanner = { status: "error", error: message };
-    }
+  // Existing BTC research trades must keep monitoring even if global switches pause new entries.
+  // The per-setup switches only stop new setups; an already OPEN trade is still tracked to TP/SL.
+  const btcCanOpen = controls.master && controls.auto && controls.scanner && controls.signals;
+  const btcRuntimeSettings = { ...btc, allow_new_setups: btcCanOpen };
+  try {
+    result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine, btcRuntimeSettings, secret);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await log(db, "crypto_signal_scanner", "error", message).catch(() => {});
+    await heartbeat(db, "crypto_signal_scanner", "error", {
+      error: message, at: new Date().toISOString(), symbol: "BTCUSD",
+      customer_delivery: false, member_telegram_delivery: false, execution: false,
+    }).catch(() => {});
+    result.crypto_signal_scanner = { status: "error", error: message };
   }
   const calendar = await syncNewsCalendar(db, Date.now());
   result.news_calendar = calendar;

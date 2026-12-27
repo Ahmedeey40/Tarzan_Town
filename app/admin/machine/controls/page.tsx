@@ -1,4 +1,5 @@
 import { ControlsPanel, SettingForm } from "@/components/admin/machine-forms";
+import { BtcSettingsPanel } from "@/components/admin/machine/btc-settings-panel";
 import { PageTitle, Panel } from "@/components/admin/machine-ui";
 import { machineAdmin } from "@/lib/machine/admin-data";
 import { getT } from "@/lib/locale";
@@ -11,6 +12,9 @@ export default async function MachineControls() {
   return (
     <div className="space-y-6">
       <PageTitle title={t("m.controls")} text={t("m.ctlNote")} />
+      <Panel title="BTCUSD access & strategies" note="BTC-only controls. XAUUSD is unchanged. Public delivery remains locked until licensed data access is verified.">
+        <BtcSettingsPanel initial={m.settings.btc} />
+      </Panel>
       <Panel title={t("m.controls")}>
         <ControlsPanel initial={m.settings.controls} labels={{
           master: t("m.ctlMaster"), auto: t("m.ctlAuto"), scanner: t("m.ctlScanner"), signals: t("m.ctlSignals"), telegram: t("m.ctlTelegram"),

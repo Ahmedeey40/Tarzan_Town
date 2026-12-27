@@ -25,6 +25,7 @@ export async function saveMachineSetting(key: string, value: unknown): Promise<R
   const { t } = getT();
   const admin = await adminDb();
   if (!admin || !isSettingKey(key)) return fail(t("common.error"));
+  if (key === "btc" && (value as { visibility?: string })?.visibility === "public") return fail("Public BTC delivery is locked until a separately licensed market-data provider is configured and verified. Coinbase BTC-USD remains private research only.");
   const parsed = SETTING_SCHEMAS[key].safeParse(value);
   if (!parsed.success) return fail(`${t("common.error")} (${parsed.error.issues[0]?.path.join(".") || key})`);
   const { error } = await admin.db.from("machine_settings").upsert({ key, value: parsed.data });

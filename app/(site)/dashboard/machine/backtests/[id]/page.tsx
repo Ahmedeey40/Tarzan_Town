@@ -23,6 +23,11 @@ type Metrics = {
   headline?: string; summary?: Summary; streams?: Record<string, Summary>;
   notes?: string[]; period?: { from?: string; to?: string }; data_source?: string;
   cost_model?: string; engine_version?: string; timeframes?: string[];
+  news_coverage?: {
+    events_loaded?: number; protected_events?: number; exact_time_events?: number; date_only_events?: number;
+    first_event_at?: string | null; last_event_at?: string | null; sources?: string[];
+    mode?: string; before_minutes?: number; after_minutes?: number;
+  };
 };
 type Trade = {
   id: string; strategy: string; timeframe: string; direction: string; opened_at: string;
@@ -115,6 +120,26 @@ export default async function UserBacktestReport({ params }: { params: { id: str
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted">{metrics.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
         <p className="text-xs text-muted">{metrics.data_source ?? ""} · {metrics.cost_model ?? ""} · Engine {metrics.engine_version ?? "—"}</p>
       </section> : null}
+
+      {metrics?.news_coverage && <section className="card space-y-2 p-6">
+        <h2 className="font-display text-lg font-bold text-white">{label("News protection coverage", "Xogta news protection", "تغطية حماية الأخبار")}</h2>
+        <p className="text-sm text-slate-200">
+          {label("Events loaded", "Warar la helay", "الأحداث المحمّلة")}: {metrics.news_coverage.events_loaded ?? 0} ·
+          {label("Protected events", "Warar la ilaaliyey", "الأحداث المحمية")}: {metrics.news_coverage.protected_events ?? 0} ·
+          {label("Exact-time", "Waqti sax ah", "وقت دقيق")}: {metrics.news_coverage.exact_time_events ?? 0} ·
+          {label("Date-only", "Taariikh keliya", "تاريخ فقط")}: {metrics.news_coverage.date_only_events ?? 0}
+        </p>
+        <p className="text-xs text-muted">
+          {label("Mode", "Habka", "الوضع")}: {metrics.news_coverage.mode ?? "—"} ·
+          {metrics.news_coverage.before_minutes ?? 0}m {label("before", "ka hor", "قبل")} / {metrics.news_coverage.after_minutes ?? 0}m {label("after", "ka dib", "بعد")}
+        </p>
+        <p className="text-xs text-muted">
+          {metrics.news_coverage.first_event_at ? new Date(metrics.news_coverage.first_event_at).toLocaleString(locale) : "—"}
+          {" → "}
+          {metrics.news_coverage.last_event_at ? new Date(metrics.news_coverage.last_event_at).toLocaleString(locale) : "—"}
+          {metrics.news_coverage.sources?.length ? " · " + metrics.news_coverage.sources.join(", ") : ""}
+        </p>
+      </section>}
 
       <section className="card space-y-3 p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">

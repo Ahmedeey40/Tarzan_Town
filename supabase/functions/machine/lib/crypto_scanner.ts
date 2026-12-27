@@ -2,10 +2,9 @@
 // It never creates trading_signals, never delivers to members, and never executes orders.
 import { newState, runSegment } from "../engine/backtest.ts";
 import { strategyParams, candles as loadCandles, heartbeat, log, type DB } from "./db.ts";
-import type { EngineSettings, TF } from "../engine/types.ts";
+import type { EngineSettings } from "../engine/types.ts";
 import { TF_MS } from "../engine/types.ts";
 
-const ENTRY_FRAMES: TF[] = ["M15"]; // Match the validated BTCUSD Crypto Trend backtest timeframe.
 const DAY = 86_400_000;
 const BOT_PATH = "/functions/v1/telegram-bot";
 

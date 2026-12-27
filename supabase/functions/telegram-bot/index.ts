@@ -141,10 +141,7 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
     ...candles.map(c=>`${c.fresh?"🟢":xauMarketClosed&&c.t?"🟡":"🔴"} ${c.tf}: ${c.t?esc(new Date(c.t).toISOString()):"missing"} · ${c.fresh?"fresh/closed":xauMarketClosed&&c.t?"market closed; last stored candle":"stale or missing"}`)
   ];
   if(isBtc){
-    const [{count},{data:instrument}]=await Promise.all([
-      db.from("crypto_signal_candidates").select("id",{count:"exact",head:true}).eq("symbol","BTCUSD"),
-      db.from("market_instruments").select("enabled,venue").eq("asset_class","crypto").eq("symbol","BTCUSD").maybeSingle()
-    ]);
+    const {count}=await db.from("crypto_signal_candidates").select("id",{count:"exact",head:true}).eq("symbol","BTCUSD");
     const checks=Array.isArray(info.setup_checks)?info.setup_checks as {label:string;ok:boolean;detail:string}[]:[];
     const blockers=checks.filter(c=>!c.ok);
     lines.push("","<b>SETUP</b>");

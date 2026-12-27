@@ -351,12 +351,20 @@ async function handleMachine(request: Request) {
   }
 
   const planIds = [...new Set(subscriptions.map((row) => row.plan_id).filter(Boolean))];
-  const machinePlanIds = new Set<string>();
+  const machinePlanRows: { id: string; product_id: string }[] = [];
   for (let offset = 0; offset < planIds.length; offset += 500) {
-    const { data, error } = await db.from("machine_plans").select("id").in("id", planIds.slice(offset, offset + 500));
+    const { data, error } = await db.from("machine_plans").select("id,product_id").in("id", planIds.slice(offset, offset + 500));
     if (error) return json({ ok: false, code: "machine_plan_lookup_failed" }, 500);
-    for (const row of (data ?? []) as { id: string }[]) machinePlanIds.add(row.id);
+    machinePlanRows.push(...((data ?? []) as { id: string; product_id: string }[]));
   }
+  const productIds = [...new Set(machinePlanRows.map((row) => row.product_id).filter(Boolean))];
+  const machineProductIds = new Set<string>();
+  for (let offset = 0; offset < productIds.length; offset += 500) {
+    const { data, error } = await db.from("products").select("id").in("id", productIds.slice(offset, offset + 500)).eq("kind", "machine");
+    if (error) return json({ ok: false, code: "machine_product_lookup_failed" }, 500);
+    for (const row of (data ?? []) as { id: string }[]) machineProductIds.add(row.id);
+  }
+  const machinePlanIds = new Set(machinePlanRows.filter((row) => machineProductIds.has(row.product_id)).map((row) => row.id));
   const machineSubscriberIds = subscriptions
     .filter((row) => machinePlanIds.has(row.plan_id))
     .map((row) => row.user_id);

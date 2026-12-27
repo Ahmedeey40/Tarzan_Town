@@ -534,7 +534,7 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
 async function tick(secret: string) {
   const db = serviceDb();
   const started = Date.now();
-  const { engine, controls } = await loadSettings(db);
+  const { engine, controls, btc } = await loadSettings(db);
   const phase = marketPhase(engine.market_hours, new Date(started));
   const result: Record<string, unknown> = { version: ENGINE_VERSION, market: phase };
   result.market_data = await marketData(db, new Date(started));
@@ -548,7 +548,7 @@ async function tick(secret: string) {
     result.crypto_signal_scanner = { status: "off", reason: "controls_off" };
   } else {
     try {
-      result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine, secret);
+      result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine, btc, secret);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await log(db, "crypto_signal_scanner", "error", message).catch(() => {});

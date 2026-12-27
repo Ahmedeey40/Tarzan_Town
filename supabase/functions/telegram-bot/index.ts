@@ -117,7 +117,7 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
     const {data}=await db.from("market_candles").select("t").eq("symbol",symbol).eq("tf",tf).order("t",{ascending:false}).limit(1).maybeSingle();
     const ms=tf==="M5"?300000:tf==="M15"?900000:tf==="H1"?3600000:14400000;
     const close=data?.t?Date.parse(data.t)+ms:0;
-    return {tf,t:data?.t??null,fresh:Boolean(close&&close<=now&&now-close<=(isBtc?ms*2:600000))};
+    return {tf,t:data?.t??null,fresh:Boolean(close&&close<=now&&now-close<=ms*2)};
   }));
   const age=(b:any)=>b?.last_seen?Math.max(0,Math.round((now-Date.parse(b.last_seen))/60000))+"m ago":"unknown";
   const info=(scanner?.info??{}) as Record<string,any>;

@@ -271,6 +271,131 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
 }
 
 
+async function syncNewsHistory(db: DB, now: number) {
+  const { data: previous } = await db.from("worker_heartbeats").select("last_seen,status,info").eq("worker", "news_history_backfill").maybeSingle();
+  const previousInfo = (previous?.info ?? {}) as Record<string, unknown>;
+  const lastSeen = previous?.last_seen ? Date.parse(previous.last_seen) : 0;
+  const lastFullSync = typeof previousInfo.last_full_sync === "string" ? Date.parse(previousInfo.last_full_sync) : 0;
+
+  const { data: sourceRows, error: sourceError } = await db.from("news_events")
+    .select("event_id,name,country,impact,time_mode")
+    .eq("country", "USD").in("impact", ["high", "medium"]).not("event_id", "is", null)
+    .order("scheduled_at", { ascending: false }).limit(2000);
+  if (sourceError) {
+    await heartbeat(db, "news_history_backfill", "warning", { reason: sourceError.message, checked_at: new Date(now).toISOString() });
+    return { status: "error", error: sourceError.message };
+  }
+
+  const seriesMap = new Map<string, { event_id: string; name: string; country: string; impact: string; time_mode: string }>();
+  for (const row of sourceRows ?? []) {
+    const eventId = String(row.event_id ?? "");
+    if (!eventId || seriesMap.has(eventId)) continue;
+    seriesMap.set(eventId, {
+      event_id: eventId, name: String(row.name ?? "USD economic release"),
+      country: String(row.country ?? "USD"), impact: String(row.impact ?? "high"),
+      time_mode: String(row.time_mode ?? "unknown"),
+    });
+  }
+  const series = [...seriesMap.values()].sort((a, b) => a.event_id.localeCompare(b.event_id));
+  if (!series.length) {
+    await heartbeat(db, "news_history_backfill", "warning", { reason: "waiting_for_biquote_series_ids", checked_at: new Date(now).toISOString(), series_total: 0 });
+    return { status: "waiting_for_calendar", series_total: 0 };
+  }
+
+  const ids = series.map((item) => item.event_id);
+  const previousIds = Array.isArray(previousInfo.event_ids) ? previousInfo.event_ids.map(String) : [];
+  const sameIds = previousIds.length === ids.length && previousIds.every((id, index) => id === ids[index]);
+  const complete = previousInfo.complete === true;
+  if (previous?.status === "ok" && sameIds && lastFullSync && now - lastFullSync < 7 * DAY) {
+    return { status: "fresh", series_total: ids.length, last_full_sync: previousInfo.last_full_sync };
+  }
+  if (previous?.status === "warning" && complete && sameIds && lastSeen && now - lastSeen < 60 * 60_000) {
+    return { status: "retry_wait", series_total: ids.length, last_error: previousInfo.errors };
+  }
+
+  const { data: locked } = await db.rpc("machine_lock", { p_name: "news_history_backfill", p_seconds: 45 });
+  if (locked !== true) return { status: "busy" };
+  try {
+    const cursor = sameIds && previous?.status === "partial" ? Math.max(0, Number(previousInfo.cursor ?? 0)) : 0;
+    const batch = series.slice(cursor, cursor + 20);
+    const asText = (value: unknown): string | null => value == null || value === "" ? null : String(value).slice(0, 100);
+    const normalizeImpact = (value: unknown, fallback: string): "low" | "medium" | "high" => {
+      const raw = String(value ?? fallback).toLowerCase();
+      if (raw.includes("high") || raw === "3") return "high";
+      if (raw.includes("medium") || raw === "2") return "medium";
+      return "low";
+    };
+    const outcomes = await Promise.all(batch.map(async (meta) => {
+      try {
+        const url = new URL(`https://biquote.io/api/calendar/${encodeURIComponent(meta.event_id)}/history`);
+        url.searchParams.set("limit", "500");
+        const response = await fetch(url, {
+          headers: { "user-agent": "TarzanTownMachine/1.0" },
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (response.status === 404) return { meta, rows: [], skipped: "history_not_available", error: null };
+        if (!response.ok) throw new Error("BiQuote history HTTP " + response.status);
+        const payload = await response.json();
+        const history = Array.isArray(payload) ? payload
+          : Array.isArray(payload?.history) ? payload.history
+          : Array.isArray(payload?.events) ? payload.events
+          : Array.isArray(payload?.items) ? payload.items
+          : Array.isArray(payload?.prints) ? payload.prints
+          : Array.isArray(payload?.data) ? payload.data : [];
+        const rows = (history as Record<string, unknown>[]).flatMap((item) => {
+          const rawTime = item.time ?? item.scheduledAt ?? item.scheduled_at ?? item.releaseTime ?? item.timestamp ?? item.date;
+          const at = typeof rawTime === "number" ? (rawTime > 1e12 ? rawTime : rawTime * 1000) : Date.parse(String(rawTime ?? ""));
+          if (!Number.isFinite(at) || at < Date.parse("2017-01-19T00:00:00Z")) return [];
+          const name = String(item.name ?? item.title ?? meta.name).trim();
+          const countryRaw = String(item.currency ?? item.countryCode ?? item.country ?? meta.country).toUpperCase();
+          const country = countryRaw === "US" ? "USD" : countryRaw;
+          if (!name || country !== "USD") return [];
+          const actual = asText(item.actual);
+          return [{
+            name, country, impact: normalizeImpact(item.importance ?? item.impact, meta.impact),
+            scheduled_at: new Date(at).toISOString(),
+            actual, forecast: asText(item.forecast), previous: asText(item.previous),
+            revised_previous: asText(item.revisedPrevious ?? item.revised_previous),
+            event_id: meta.event_id,
+            time_mode: String(item.timeMode ?? item.time_mode ?? meta.time_mode ?? "unknown").toLowerCase(),
+            source: "BiQuote history",
+            published_at: actual == null ? null : new Date(at).toISOString(),
+          }];
+        });
+        return { meta, rows, skipped: null, error: null };
+      } catch (error) {
+        return { meta, rows: [], skipped: null, error: error instanceof Error ? error.message : String(error) };
+      }
+    }));
+
+    const rows = outcomes.flatMap((item) => item.rows);
+    const newErrors = outcomes.filter((item) => item.error).map((item) => ({ event_id: item.meta.event_id, error: item.error }));
+    const errors = [...(sameIds && Array.isArray(previousInfo.errors) ? previousInfo.errors as { event_id: string; error: string }[] : []), ...newErrors];
+    const skipped = [...(sameIds && Array.isArray(previousInfo.skipped_series) ? previousInfo.skipped_series as string[] : []),
+      ...outcomes.filter((item) => item.skipped).map((item) => item.meta.event_id)];
+    for (let offset = 0; offset < rows.length; offset += 500) {
+      const { error } = await db.from("news_events").upsert(rows.slice(offset, offset + 500), { onConflict: "name,country,scheduled_at" });
+      if (error) errors.push({ event_id: "database_upsert", error: error.message });
+    }
+
+    const nextCursor = cursor + batch.length;
+    const finished = nextCursor >= series.length;
+    const nowIso = new Date(now).toISOString();
+    const nextInfo = {
+      event_ids: ids, cursor: finished ? 0 : nextCursor, complete: finished,
+      last_full_sync: finished ? nowIso : (previousInfo.last_full_sync ?? null),
+      series_total: series.length, series_processed: batch.length,
+      events_imported: rows.length, skipped_series: skipped, errors,
+      checked_at: nowIso, history_from: "2017-01-19",
+    };
+    const status = finished ? (errors.length ? "warning" : "ok") : "partial";
+    await heartbeat(db, "news_history_backfill", status, nextInfo);
+    return { status, series_total: series.length, series_processed: batch.length, events_imported: rows.length, skipped: skipped.length, errors };
+  } finally {
+    await db.rpc("machine_unlock", { p_name: "news_history_backfill" });
+  }
+}
+
 async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady: boolean, engine: Awaited<ReturnType<typeof loadSettings>>["engine"], controls: Awaited<ReturnType<typeof loadSettings>>["controls"]) {
   if (!(controls.master && controls.auto && controls.scanner && controls.signals)) return { status: "off" };
   const { data: locked } = await db.rpc("machine_lock", { p_name: "signal_scanner", p_seconds: 50 });
@@ -716,6 +841,7 @@ async function tick(secret: string) {
   }
   const calendar = await syncNewsCalendar(db, Date.now());
   result.news_calendar = calendar;
+  result.news_history = await syncNewsHistory(db, Date.now());
   if (phase !== "open") {
     const { data: latest } = await db.from("market_candles").select("t").eq("symbol", "XAUUSD").eq("tf", SIGNAL_TF).order("t", { ascending: false }).limit(1).maybeSingle();
     const status = phase === "break" ? "market_break" : "market_closed";

@@ -26,14 +26,18 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
   const i = entry.t.length - 1;
   const s = closedIndex(entry, setup)[i], x = closedIndex(entry, context)[i];
   const minimum = kind === "day_trade" ? { entry: 60, setup: 50, context: 20 } : { entry: 80, setup: 60, context: 40 };
-  if (i < minimum.entry || s < minimum.setup || x < minimum.context) return null;
+  if (i < minimum.entry || s < minimum.setup || x < minimum.context) return { checks: [] as Check[], setup: null as Setup | null, direction: "none" as const };
   const E = analyse(entry, atrPeriod), H = analyse(setup, atrPeriod), C = analyse(context, atrPeriod);
   const atr = E.atr[i], fast = E.ema20[i], slow = E.ema50[i], rsi = E.rsi[i], macd = E.macd[i];
   const hf = H.ema20[s], hs = H.ema50[s], cf = C.ema20[x], cs = C.ema50[x];
   const valid = [atr, fast, slow, rsi, macd, hf, hs, cf, cs].every(Number.isFinite) && atr > 0;
   const rMin = Number(params.rsi_min ?? 48), rMax = Number(params.rsi_max ?? 68);
+  // Publish the higher-timeframe bias independently from entry confirmation.
+  // Day Trade uses H1 + H4; Scalp uses M15 + H1. Entry EMA/momentum still gate a trade.
+  const biasDir = valid && hf > hs && cf > cs ? 1 : valid && hf < hs && cf < cs ? -1 : 0;
   const dir = valid && fast > slow && hf > hs && cf > cs && macd > 0 && rsi >= rMin && rsi <= rMax ? 1
     : valid && fast < slow && hf < hs && cf < cs && macd < 0 && rsi >= 100-rMax && rsi <= 100-rMin ? -1 : 0;
+  const direction = biasDir === 1 ? "buy" : biasDir === -1 ? "sell" : "none";
   const lookback = kind === "day_trade" ? 5 : 4;
   let touched = false;
   for (let k = Math.max(1, i-lookback+1); dir && k <= i; k++) {
@@ -69,8 +73,8 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
     {label:"Closed candle confirmation",ok:candle,detail:candle?"Directional candle closed":"Waiting for confirmation"},
     {label:"Stop and target validation",ok:riskValid && targetValid,detail:riskValid && targetValid?`Risk ${riskAtr.toFixed(2)} ATR · Target ${rr.toFixed(2)}R`:"Risk/structure does not support a valid target"},
   ];
-  if (!checks.every(v=>v.ok)) return { checks, setup: null as Setup | null };
-  return { checks, setup: { kind, tf: entry.tf as "M15"|"M5", direction: dir===1?"buy":"sell", entry: entryPrice, sl: stop,
+  if (!checks.every(v=>v.ok)) return { checks, setup: null as Setup | null, direction };
+  return { checks, direction, setup: { kind, tf: entry.tf as "M15"|"M5", direction: dir===1?"buy":"sell", entry: entryPrice, sl: stop,
     tp: entryPrice + dir*rr*risk, risk, rr, candle: new Date(entry.t[i]).toISOString(), checks } as Setup };
 }
 
@@ -201,13 +205,13 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const complete=checks.length===7 && checks.every(v=>v.ok);
   const currentBar=new Date(latest).toISOString();
   if(priorInfo.last_bar===currentBar) {
-    const info={status:complete?"ready_waiting_next_candle":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar};
+    const info={status:complete?"ready_waiting_next_candle":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar,direction:evaluated?.direction??"none"};
     await heartbeat(db,`btc_${kind}`,info.status==="ready_waiting_next_candle"?"ready":"scanning",info);
     return info;
   }
   let opened:unknown={status:"no_valid_setup"};
   if(evaluated?.setup) opened=await openTrade(db,secret,evaluated.setup);
-  const info={status:complete?"ready":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar,direction:evaluated?.setup?.direction??"none",trade:opened};
+  const info={status:complete?"ready":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar,direction:evaluated?.direction??"none",trade:opened};
   await heartbeat(db,`btc_${kind}`,complete?"ready":"scanning",info);
   return info;
 }

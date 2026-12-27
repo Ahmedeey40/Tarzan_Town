@@ -73,7 +73,7 @@ export default async function UserBacktestReport({ params }: { params: { id: str
         </div>
         {job.status === "running" && <div className="h-2 overflow-hidden rounded bg-white/10"><div className="h-full bg-amber-300" style={{ width: `${Math.max(0, Math.min(100, Number(job.progress)))}%` }} /></div>}
         {job.error && <p className="text-sm text-rose-300">{job.error}</p>}
-        {summary && (
+        {summary && job.strategy_keys.length === 1 ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
               [label("Trades", "Trades", "الصفقات"), String(summary.trades ?? 0)],
@@ -91,7 +91,9 @@ export default async function UserBacktestReport({ params }: { params: { id: str
               </div>
             ))}
           </div>
-        )}
+        ) : job.strategy_keys.length > 1 ? (
+          <p className="text-sm text-muted">{label("Strategies are evaluated independently. The headline summary is not a combined portfolio result; use the per-strategy table below to compare them without double-counting overlapping trades.", "Strategy kasta si gooni ah ayaa loo xisaabiyaa. Summary-ga guud ma aha portfolio la isku daray; jadwalka hoose ayaa muujinaya natiijada strategy kasta.", "تُحسب كل استراتيجية بشكل مستقل. الملخص ليس نتيجة محفظة مجمعة؛ استخدم جدول النتائج أدناه للمقارنة دون احتساب الصفقات المتداخلة مرتين.")}</p>
+        ) : null}
       </section>
 
       {streams.length > 0 && <section className="card space-y-3 p-6">

@@ -103,6 +103,7 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   if (!link) { await send(chat, "⛔ Admin Telegram link lama xaqiijin. Amarkan Admin oo keliya ayaa isticmaali kara."); return; }
   const { data: profile } = await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle();
   if (!profile || !["admin","super_admin"].includes(String(profile.role))) { await send(chat, "⛔ Amarkan waxaa heli kara Admin iyo Super Admin oo keliya."); return; }
+  await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
   const now=Date.now(), isBtc=symbol==="BTCUSD";
   const {data:setting}=await db.from("machine_settings").select("value").eq("key","controls").maybeSingle();
   const controls=(setting?.value??{}) as Record<string,boolean>;

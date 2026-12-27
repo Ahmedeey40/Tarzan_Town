@@ -124,7 +124,9 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
       lines.push("",`<b>${label} · ${ready}/${required}</b> ${beat?.status==="ready"?"✅ READY":beat?.status==="off"?"⏸ OFF":beat?.status==="paused"?"⏸ PAUSED":"⏳ SCANNING"}`);
       if(ready<required && checks.length) lines.push(...checks.filter(c=>!c.ok).slice(0,4).map(c=>`⏳ ${esc(c.label)}: ${esc(c.detail)}`));
       if(ready===6 && typeof state.six_of_seven_duration_seconds==="number") lines.push(`⏱ 6/7 duration: ${duration(state.six_of_seven_duration_seconds)}`);
-      else if(typeof state.last_six_of_seven_duration_seconds==="number") {
+      else if(state.last_six_of_seven_outcome==="completed" && typeof state.last_six_of_seven_duration_seconds==="number") {
+        lines.push(`✅ 6/7 → 7/7 in ${duration(state.last_six_of_seven_duration_seconds)}`);
+      } else if(typeof state.last_six_of_seven_duration_seconds==="number") {
         lines.push(`⏱ Last 6/7 duration: ${duration(state.last_six_of_seven_duration_seconds)}`);
         if(Array.isArray(state.last_six_of_seven_drop_reasons) && state.last_six_of_seven_drop_reasons.length) lines.push(`↩️ 6/7 reset reason: ${esc(state.last_six_of_seven_drop_reasons.join(" · "))}`);
       }

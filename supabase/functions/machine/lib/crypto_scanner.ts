@@ -9,7 +9,7 @@ import { TF_MS, type TF } from "../engine/types.ts";
 const DAY = 86_400_000;
 const BOT_PATH = "/functions/v1/telegram-bot";
 type SetupKind = "day_trade" | "scalp";
-type BtcSettings = { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean };
+type BtcSettings = { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean; allow_new_setups?: boolean };
 type Check = { label: string; ok: boolean; detail: string };
 type Setup = { kind: SetupKind; tf: "M15" | "M5"; direction: "buy" | "sell"; entry: number; sl: number; tp: number; risk: number; rr: number; candle: string; checks: Check[] };
 
@@ -79,6 +79,12 @@ async function monitorOpenTrade(db: DB, secret: string, kind: SetupKind, tf: "M5
     .eq("setup_type",kind).eq("status","OPEN").maybeSingle();
   if(error) throw new Error("load open BTC "+kind+" trade: "+error.message);
   if(!trade) return {status:"searching"};
+  const openEventKey=`btc-trade:${trade.id}:OPEN`;
+  const {data:openAlert}=await db.from("machine_alert_events").select("status").eq("event_key",openEventKey).maybeSingle();
+  if(openAlert?.status!=="sent") {
+    const openMessage=`🟢 <b>BTCUSD ${kind==="day_trade"?"DAY TRADE":"SCALP"} · OPEN</b>\\n\\n<b>${String(trade.direction).toUpperCase()}</b>\\nEntry: ${Number(trade.entry).toFixed(2)}\\nSL: ${Number(trade.sl).toFixed(2)}\\nTP: ${Number(trade.tp).toFixed(2)}\\nTarget: ${Number(trade.rr).toFixed(2)}R\\n\\nTrade is open. The machine will monitor it until TP or SL.`;
+    await notify(secret,openEventKey,"btc_trade_open",openMessage);
+  }
   const {data:bars,error:barError}=await db.from("market_candles").select("t,h,l,c")
     .eq("symbol","BTCUSD").eq("tf",tf).gt("t",trade.last_checked_at ?? trade.opened_at).order("t").limit(500);
   if(barError) throw new Error("load BTC trade monitoring candles: "+barError.message);
@@ -129,10 +135,14 @@ async function openTrade(db: DB, secret: string, setup: Setup) {
   return {status:"opened",trade_id:trade.id,alert};
 }
 
-async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: SetupKind, enabled: boolean) {
+async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: SetupKind, enabled: boolean, allowNew: boolean) {
   if(!enabled) {
-    await heartbeat(db,`btc_${kind}`,"off",{enabled:false});
-    return {status:"off",checks:[]};
+    await heartbeat(db,`btc_${kind}`,"off",{enabled:false,progress:0,required:7,checks:[]});
+    return {status:"off",checks:[],progress:0,required:7};
+  }
+  if(!allowNew) {
+    await heartbeat(db,`btc_${kind}`,"paused",{enabled:true,progress:0,required:7,checks:[],reason:"Global machine switches pause new BTC entries; open trades remain monitored."});
+    return {status:"paused",checks:[],progress:0,required:7};
   }
   const tf=kind==="day_trade"?"M15":"M5";
   const setupTf=kind==="day_trade"?"H1":"M15";
@@ -190,8 +200,8 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     ]);
     const dayEnabled=btc.day_trade_enabled===true, scalpEnabled=btc.scalp_enabled===true;
     const [day,scalp]=await Promise.all([
-      dayEnabled?scanSetup(db,secret,engine,"day_trade",true):Promise.resolve({status:"off",checks:[]}),
-      scalpEnabled?scanSetup(db,secret,engine,"scalp",true):Promise.resolve({status:"off",checks:[]}),
+      scanSetup(db,secret,engine,"day_trade",dayEnabled,btc.allow_new_setups!==false),
+      scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false),
     ]);
     await heartbeat(db,"crypto_signal_scanner","ok",{
       symbol:"BTCUSD",provider:"Coinbase Exchange BTC-USD",mode:"private_research",

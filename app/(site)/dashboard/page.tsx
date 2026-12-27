@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ImagePlus, MessageSquare, Star, UserRound } from "lucide-react";
+import { Activity, ImagePlus, MessageSquare, Star, UserRound } from "lucide-react";
 import { getViewer } from "@/lib/data";
 import { getT } from "@/lib/locale";
 import { ownRows } from "@/lib/own";
@@ -18,6 +18,7 @@ export default async function DashboardHome() {
     { href: "/dashboard/posts", icon: MessageSquare, label: t("dash.myPosts"), value: String(posts.length) },
     { href: "/dashboard/takes", icon: ImagePlus, label: t("dash.myTakes"), value: String(takes.length) },
     { href: "/dashboard/review", icon: Star, label: t("dash.myReview"), value: reviews[0] ? t(`common.${reviews[0].status}`) : "—" },
+    { href: "/dashboard/machine/backtests", icon: Activity, label: t("m.backtests"), value: "" },
   ];
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

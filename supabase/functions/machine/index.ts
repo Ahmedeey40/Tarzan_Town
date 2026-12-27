@@ -1,6 +1,7 @@
 // The XAUUSD Trading Machine engine, as a Supabase Edge Function.
 import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
+import { storeCryptoWindows } from "./lib/binance.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import { runSegment, newState } from "./engine/backtest.ts";
 import type { NewsEvent } from "./engine/types.ts";
@@ -34,22 +35,36 @@ function marketPhase(hours: { tz: string; open_day: number; open_time: string; c
 
 /** Keep storing closed live candles so the history grows past the archive. */
 async function marketData(db: DB, now: Date) {
-  if (!(await sourceEnabled(db, "biquote.io"))) return "off";
   const { data: locked } = await db.rpc("machine_lock", { p_name: "market_data", p_seconds: 50 });
   if (locked !== true) return "busy";
+  const status: Record<string, unknown> = {};
   try {
-    const stored: Record<string, number> = {};
-    for (const tf of dueTimeframes(now)) stored[tf] = (await storeWindow(db, "XAUUSD", tf)).received;
-    await markSource(db, "biquote.io", null);
-    let historyBackfill: Record<string, number> = {};
+    if (await sourceEnabled(db, "biquote.io")) {
+      const stored: Record<string, number> = {};
+      for (const tf of dueTimeframes(now)) stored[tf] = (await storeWindow(db, "XAUUSD", tf)).received;
+      await markSource(db, "biquote.io", null);
+      status.xauusd = { status: "ok", stored };
+      let historyBackfill: Record<string, number> = {};
+      try {
+        historyBackfill = await ensureScannerHistory(db, now);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await heartbeat(db, "history_backfill", "warning", { error: message, at: now.toISOString() });
+        await log(db, "history_backfill", "warning", message).catch(() => {});
+      }
+      status.xauusd_history = historyBackfill;
+    } else {
+      status.xauusd = { status: "source_off" };
+    }
     try {
-      historyBackfill = await ensureScannerHistory(db, now);
+      status.crypto = await storeCryptoWindows(db, now);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      await heartbeat(db, "history_backfill", "warning", { error: message, at: now.toISOString() });
-      await log(db, "history_backfill", "warning", message).catch(() => {});
+      status.crypto = { status: "error", error: message };
+      await heartbeat(db, "crypto_market_data", "error", { error: message, at: now.toISOString() });
+      await log(db, "crypto_market_data", "error", message).catch(() => {});
     }
-    await heartbeat(db, "market_data", "ok", { stored, history_backfill: historyBackfill, at: now.toISOString() });
+    await heartbeat(db, "market_data", "ok", { ...status, at: now.toISOString() });
     return "ok";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

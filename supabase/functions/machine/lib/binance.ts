@@ -1,0 +1,75 @@
+// Public Binance Spot candle ingestion. No API key or paid subscription is required.
+// Only closed candles are stored; the symbol universe is database-managed, never mocked in code.
+import type { DB } from "./db.ts";
+import { must } from "./db.ts";
+import type { TF } from "../engine/types.ts";
+
+const SOURCE = "binance_public";
+const BASE = "https://data-api.binance.vision/api/v3/klines";
+const INTERVAL: Record<TF,string> = { M1:"1m", M5:"5m", M15:"15m", M30:"30m", H1:"1h", H4:"4h", D1:"1d" };
+
+function dueCryptoFrames(now: Date): TF[] {
+  const minute = now.getUTCMinutes();
+  const out: TF[] = [];
+  if (minute % 5 === 0) out.push("M5");
+  if (minute % 15 === 0) out.push("M15", "M30");
+  if (minute === 0) out.push("H1", "H4", "D1");
+  return out;
+}
+
+interface Kline {
+  0: number; 1: string; 2: string; 3: string; 4: string; 5: string; 6: number;
+}
+
+export async function storeCryptoWindows(db: DB, now: Date): Promise<Record<string, unknown>> {
+  const instruments = await must(db.from("market_instruments")
+    .select("symbol").eq("asset_class", "crypto").eq("enabled", true).order("priority").limit(30), "load crypto instruments") as {symbol:string}[];
+  if (!instruments.length) {
+    await db.from("worker_heartbeats").upsert({ worker:"crypto_market_data", status:"off", last_seen:now.toISOString(), info:{reason:"No enabled crypto instruments in market_instruments."} });
+    return { status:"no_instruments", symbols:0, stored:0 };
+  }
+  const frames = dueCryptoFrames(now);
+  if (!frames.length) return { status:"not_due", symbols:instruments.length, stored:0 };
+  let stored = 0;
+  const failures: {symbol:string;tf:TF;error:string}[] = [];
+  for (const instrument of instruments) {
+    if (!/^[A-Z0-9]{5,24}$/.test(instrument.symbol)) {
+      failures.push({symbol:instrument.symbol,tf:frames[0],error:"Invalid exchange symbol"});
+      continue;
+    }
+    for (const tf of frames) {
+      try {
+        const url = new URL(BASE);
+        url.searchParams.set("symbol", instrument.symbol);
+        url.searchParams.set("interval", INTERVAL[tf]);
+        url.searchParams.set("limit", "500");
+        const response = await fetch(url, { headers:{accept:"application/json"}, signal:AbortSignal.timeout(12_000) });
+        if (!response.ok) throw new Error(`Binance HTTP ${response.status}`);
+        const payload: unknown = await response.json();
+        if (!Array.isArray(payload)) throw new Error("Invalid Binance kline payload");
+        const rows = (payload as Kline[]).filter((k) =>
+          Array.isArray(k) && Number.isFinite(Number(k[0])) && Number.isFinite(Number(k[6])) && Number(k[6]) < now.getTime() &&
+          [k[1],k[2],k[3],k[4],k[5]].every((v)=>Number.isFinite(Number(v))) &&
+          Number(k[2]) >= Number(k[3]) && Number(k[2]) >= Math.max(Number(k[1]),Number(k[4])) &&
+          Number(k[3]) <= Math.min(Number(k[1]),Number(k[4]))
+        ).map((k)=>({
+          symbol:instrument.symbol, tf, t:new Date(Number(k[0])).toISOString(),
+          o:Number(k[1]), h:Number(k[2]), l:Number(k[3]), c:Number(k[4]), v:Number(k[5]), sp:0, source:SOURCE,
+        }));
+        for(let offset=0;offset<rows.length;offset+=500) {
+          await must(db.from("market_candles").upsert(rows.slice(offset,offset+500),{onConflict:"symbol,tf,t",ignoreDuplicates:true}),"store Binance crypto candles");
+        }
+        stored += rows.length;
+      } catch(error) {
+        failures.push({symbol:instrument.symbol,tf,error:error instanceof Error?error.message:String(error)});
+      }
+    }
+  }
+  const status = failures.length ? (stored ? "partial" : "error") : "ok";
+  await db.from("worker_heartbeats").upsert({
+    worker:"crypto_market_data",status,last_seen:now.toISOString(),
+    info:{provider:"Binance Public Spot API",symbols:instruments.length,timeframes:frames,stored,failures:failures.slice(0,20),at:now.toISOString()},
+  });
+  if(failures.length) throw new Error(`Binance ingestion had ${failures.length} symbol/timeframe failures; ${stored} candles stored. First: ${failures[0].symbol} ${failures[0].tf}: ${failures[0].error}`);
+  return {status,provider:"Binance Public Spot API",symbols:instruments.length,timeframes:frames,stored};
+}

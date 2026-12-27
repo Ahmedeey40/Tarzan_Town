@@ -244,7 +244,7 @@ export function JobForm({ strategies, labels }: {
       <div>
         <span className="label">{labels.market}</span>
         <div className="flex flex-wrap gap-2">
-          {["XAUUSD", "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"].map((symbol) => (
+          {["XAUUSD", "BTCUSD"].map((symbol) => (
             <button key={symbol} type="button" aria-pressed={job.symbol === symbol} onClick={() => switchMarket(symbol)}
               className={`rounded-lg border px-3 py-1.5 text-sm ${job.symbol === symbol ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{symbol}</button>
           ))}

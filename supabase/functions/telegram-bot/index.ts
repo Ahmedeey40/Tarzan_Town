@@ -195,7 +195,7 @@ async function backtestConfirm(chat:number,symbol:BacktestSymbol,strategy:string
 }
 async function sendBacktestResult(chat:number,db:ReturnType<typeof createClient>,id:string,messageId?:number){
   const updateMessage=async(body:string,markup?:Record<string,unknown>)=>{
-    if(messageId===undefined){await updateMessage(body,markup);return;}
+    if(messageId===undefined){await send(chat,body,markup);return;}
     const result=await tg("editMessageText",{chat_id:chat,message_id:messageId,text:body,parse_mode:"HTML",disable_web_page_preview:true,...(markup?{reply_markup:markup}:{})});
     if(!result.ok)console.error("backtest editMessageText failed",result.description??"unknown");
   };

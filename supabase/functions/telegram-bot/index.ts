@@ -298,29 +298,63 @@ async function handleMachine(request: Request) {
   }
 
   const now = new Date().toISOString();
-  const [{ data: admins, error: adminError }, { data: subscriptions, error: subscriptionError }] = await Promise.all([
-    db.from("profiles").select("id").in("role", ["admin", "super_admin"]),
-    db.from("subscriptions").select("user_id,plan_id").eq("status", "active").lte("starts_at", now).gt("ends_at", now),
-  ]);
-  if (adminError || subscriptionError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
-  const planIds = [...new Set((subscriptions ?? []).map((row: { plan_id: string }) => row.plan_id).filter(Boolean))];
-  const { data: machinePlans, error: plansError } = planIds.length
-    ? await db.from("machine_plans").select("id").in("id", planIds)
-    : { data: [], error: null };
-  if (plansError) return json({ ok: false, code: "machine_plan_lookup_failed" }, 500);
-  const machinePlanIds = new Set((machinePlans ?? []).map((row: { id: string }) => row.id));
-  const machineSubscriberIds = (subscriptions ?? [])
-    .filter((row: { user_id: string; plan_id: string }) => machinePlanIds.has(row.plan_id))
-    .map((row: { user_id: string }) => row.user_id);
+  const admins: { id: string }[] = [];
+  const subscriptions: { user_id: string; plan_id: string }[] = [];
+  const pageSize = 1000;
+
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await db.from("profiles").select("id").in("role", ["admin", "super_admin"]).order("id").range(offset, offset + pageSize - 1);
+    if (error) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
+    admins.push(...((data ?? []) as { id: string }[]));
+    if ((data ?? []).length < pageSize) break;
+  }
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await db.from("subscriptions").select("user_id,plan_id")
+      .eq("status", "active").lte("starts_at", now).gt("ends_at", now)
+      .order("user_id").order("plan_id").range(offset, offset + pageSize - 1);
+    if (error) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
+    subscriptions.push(...((data ?? []) as { user_id: string; plan_id: string }[]));
+    if ((data ?? []).length < pageSize) break;
+  }
+
+  const planIds = [...new Set(subscriptions.map((row) => row.plan_id).filter(Boolean))];
+  const machinePlanIds = new Set<string>();
+  for (let offset = 0; offset < planIds.length; offset += 500) {
+    const { data, error } = await db.from("machine_plans").select("id").in("id", planIds.slice(offset, offset + 500));
+    if (error) return json({ ok: false, code: "machine_plan_lookup_failed" }, 500);
+    for (const row of (data ?? []) as { id: string }[]) machinePlanIds.add(row.id);
+  }
+  const machineSubscriberIds = subscriptions
+    .filter((row) => machinePlanIds.has(row.plan_id))
+    .map((row) => row.user_id);
   // Admins receive operational signals; customers receive them only with an active XAUUSD machine plan.
   const eligible = new Set<string>([
-    ...((admins ?? []) as { id: string }[]).map((row) => row.id),
+    ...admins.map((row) => row.id),
     ...machineSubscriberIds,
   ]);
-  if (!eligible.size) return json({ ok: true, sent: 0, skipped: "no_eligible_recipients" });
+  if (!eligible.size) return json({ ok: true, sent: 0, skipped: 0, eligible: 0, linked: 0, unlinked: 0, reason: "no_eligible_recipients" });
 
-  const { data: links, error: linksError } = await db.from("telegram_links").select("user_id,chat_id").in("user_id", [...eligible]);
-  if (linksError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
+  const eligibleIds = [...eligible];
+  const linksByUser = new Map<string, { user_id: string; chat_id: number }>();
+  for (let offset = 0; offset < eligibleIds.length; offset += 500) {
+    const { data, error } = await db.from("telegram_links").select("user_id,chat_id")
+      .in("user_id", eligibleIds.slice(offset, offset + 500)).order("user_id").limit(500);
+    if (error) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
+    for (const link of (data ?? []) as { user_id: string; chat_id: number }[]) {
+      if (!linksByUser.has(link.user_id)) linksByUser.set(link.user_id, link);
+    }
+  }
+  const links = [...linksByUser.values()];
+  const previousByUser = new Map<string, { id: string; status: string }>();
+  const linkedIds = links.map((link) => link.user_id);
+  for (let offset = 0; offset < linkedIds.length; offset += 500) {
+    const { data, error } = await db.from("telegram_deliveries").select("id,user_id,status")
+      .eq("signal_id", signal.id).in("user_id", linkedIds.slice(offset, offset + 500));
+    if (error) return json({ ok: false, code: "delivery_lookup_failed" }, 500);
+    for (const delivery of (data ?? []) as { id: string; user_id: string; status: string }[]) {
+      if (!previousByUser.has(delivery.user_id) || delivery.status === "sent") previousByUser.set(delivery.user_id, delivery);
+    }
+  }
 
   const details = (analysis?.details ?? {}) as {
     strategy?: string; strategies?: string[]; timeframe?: string; rr?: number;
@@ -341,24 +375,30 @@ async function handleMachine(request: Request) {
   ].join("\n");
 
   let sent = 0, failed = 0, skipped = 0;
-  for (const link of (links ?? []) as { user_id: string; chat_id: number }[]) {
-    const dedupeKey = `signal:${signal.id}:${link.user_id}`;
-    const { data: previousDelivery } = await db.from("telegram_deliveries").select("id,status").eq("dedupe_key", dedupeKey).maybeSingle();
-    if (previousDelivery?.status === "sent") { skipped++; continue; }
-    const result = await send(Number(link.chat_id), message);
-    const status = result.ok ? "sent" : "failed";
-    const delivery = {
-      signal_id: signal.id, user_id: link.user_id, chat_id: link.chat_id,
-      status, error: result.ok ? null : (result.description ?? "Telegram delivery failed").slice(0, 500),
-      dedupe_key: dedupeKey,
-    };
-    const saved = previousDelivery
-      ? await db.from("telegram_deliveries").update({ status: delivery.status, error: delivery.error }).eq("id", previousDelivery.id)
-      : await db.from("telegram_deliveries").insert(delivery);
-    if (saved.error) console.error("delivery log", saved.error.message);
-    if (result.ok) sent++; else failed++;
+  const pending = links.filter((link) => previousByUser.get(link.user_id)?.status !== "sent");
+  skipped = links.length - pending.length;
+  const concurrency = 12;
+  for (let offset = 0; offset < pending.length; offset += concurrency) {
+    const batch = pending.slice(offset, offset + concurrency);
+    const outcomes = await Promise.all(batch.map(async (link) => {
+      const result = await send(Number(link.chat_id), message);
+      const previousDelivery = previousByUser.get(link.user_id);
+      const delivery = {
+        signal_id: signal.id, user_id: link.user_id, chat_id: link.chat_id,
+        status: result.ok ? "sent" : "failed",
+        error: result.ok ? null : (result.description ?? "Telegram delivery failed").slice(0, 500),
+        dedupe_key: `signal:${signal.id}:${link.user_id}`,
+      };
+      const saved = previousDelivery
+        ? await db.from("telegram_deliveries").update({ status: delivery.status, error: delivery.error, chat_id: delivery.chat_id }).eq("id", previousDelivery.id)
+        : await db.from("telegram_deliveries").insert(delivery);
+      if (saved.error) console.error("delivery log", saved.error.message);
+      return result.ok;
+    }));
+    sent += outcomes.filter(Boolean).length;
+    failed += outcomes.filter((ok) => !ok).length;
   }
-  return json({ ok: true, sent, failed, skipped, eligible: eligible.size });
+  return json({ ok: true, sent, failed, skipped, eligible: eligible.size, linked: links.length, unlinked: eligible.size - links.length });
 }
 
 Deno.serve((request) => {

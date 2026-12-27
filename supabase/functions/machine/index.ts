@@ -193,13 +193,13 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
       upcoming_events: inWindow.length,
       upcoming_usd: upcomingUsd,
       synced_at: new Date(now).toISOString(),
-      provider: "Forex Factory",
+      provider,
     });
     return { status: "fresh", imported: rows.length, upcomingUsd };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await db.from("market_data_sources").update({ last_error: message.slice(0, 300) }).eq("id", source.id);
-    await heartbeat(db, "news_calendar", "warning", { error: message, attempted_at: new Date(now).toISOString(), provider: "Forex Factory" });
+    await heartbeat(db, "news_calendar", "warning", { error: message, attempted_at: new Date(now).toISOString(), provider: "Forex Factory + BiQuote fallback" });
     return { status: "stale", error: message };
   } finally {
     await db.rpc("machine_unlock", { p_name: "news_calendar" });

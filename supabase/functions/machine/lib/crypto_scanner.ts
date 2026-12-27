@@ -111,11 +111,11 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
   ]);
   const bars = { M15: entry.t.length, H1: setup.t.length, H4: context.t.length };
   if (entry.t.length < 80 || setup.t.length < 55 || context.t.length < 25) {
-    await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "insufficient_history", bars, last_bar: latest.t, session: "New York" });
+    await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "insufficient_history", bars, last_bar: latest.t, session: sessionState.label });
     return { status: "insufficient_history", bars, scanned: 1, candidates: 0 };
   }
   if (new Date(entry.t[entry.t.length - 1]).toISOString() !== new Date(lastOpen).toISOString()) {
-    await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "latest_candle_mismatch", bars, last_bar: latest.t, session: "New York" });
+    await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "latest_candle_mismatch", bars, last_bar: latest.t, session: sessionState.label });
     return { status: "data_mismatch", bars, scanned: 1, candidates: 0 };
   }
 
@@ -157,8 +157,8 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
   const status = candidateCount && alertData.sent ? "test_signal_sent" : candidateCount ? "candidate_saved_alert_not_sent" : "no_setup";
   await heartbeat(db, "crypto_signal_scanner", status, {
     mode: "private_admin_test", provider: "Coinbase Exchange BTC-USD", symbol: "BTCUSD",
-    session: "New York", session_timezone: session.tz, session_hours: "24/7 · every closed M15 candle",
-    local_time: sessionState.local_time, last_bar: latest.t, bars, scanned: 1, candidates: candidateCount,
+    session: sessionState.label, session_mode: "24/7", active_sessions: sessionState.active, session_hours: "24/7 · every closed M15 candle",
+    last_bar: latest.t, bars, scanned: 1, candidates: candidateCount,
     alert, customer_delivery: false, member_telegram_delivery: false, admin_test_telegram: true, execution: false,
     at: new Date(now).toISOString(),
   });

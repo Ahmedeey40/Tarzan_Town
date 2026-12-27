@@ -1,0 +1,152 @@
+import Link from "next/link";
+import { getViewer } from "@/lib/data";
+import { getT } from "@/lib/locale";
+import { supabaseServer } from "@/lib/supabase/server";
+import { TIMEFRAMES } from "@/lib/machine/settings";
+import { createUserBacktestJob } from "@/app/actions/machine";
+import { formatDate } from "@/lib/format";
+
+export const dynamic = "force-dynamic";
+
+type Job = {
+  id: string; name: string; status: string; progress: number; error: string | null;
+  symbol: string; strategy_keys: string[]; timeframes: string[]; date_from: string; date_to: string; created_at: string;
+};
+type Summary = {
+  trades?: number; win_rate?: number; profit_factor?: number | null; total_r?: number;
+  expectancy_r?: number; max_drawdown_r?: number;
+};
+type Metrics = { headline?: string; summary?: Summary };
+
+const number = (value: unknown, digits = 2) => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(digits) : "—";
+};
+
+export default async function UserBacktests({ searchParams }: { searchParams: { queued?: string; error?: string } }) {
+  const { locale } = getT();
+  const { user } = await getViewer();
+  if (!user) return null;
+  const db = supabaseServer();
+  if (!db) return null;
+
+  const [{ data: strategies }, { data: jobs }] = await Promise.all([
+    db.from("strategies").select("key,name").eq("enabled", true).eq("implemented", true).neq("key", "crypto_trend").order("sort"),
+    db.from("backtest_jobs").select("id,name,status,progress,error,symbol,strategy_keys,timeframes,date_from,date_to,created_at")
+      .eq("created_by", user.id).eq("symbol", "XAUUSD").order("created_at", { ascending: false }).limit(30),
+  ]);
+  const list = (jobs ?? []) as Job[];
+  const { data: results } = list.length
+    ? await db.from("backtest_results").select("job_id,metrics").in("job_id", list.map((job) => job.id))
+    : { data: [] as { job_id: string; metrics: unknown }[] };
+  const metrics = new Map((results ?? []).map((row) => [row.job_id, row.metrics as Metrics]));
+  const today = new Date().toISOString().slice(0, 10);
+  const so = locale === "so";
+  const ar = locale === "ar";
+  const label = (en: string, som: string, arabic: string) => so ? som : ar ? arabic : en;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-white">{label("XAUUSD Backtesting", "Backtest-ka XAUUSD", "اختبار XAUUSD")}</h1>
+          <p className="mt-2 max-w-2xl text-sm text-muted">{label(
+            "Run research backtests on every enabled and implemented XAUUSD strategy. No machine subscription is required. Live signal delivery remains limited to active machine subscribers.",
+            "Ku samee backtest dhammaan strategies-ka XAUUSD ee ON ah oo la hirgeliyey. Subscription looma baahna. Signal live ah waxaa hela macaamiisha rukunkoodu firfircoon yahay oo keliya.",
+            "شغّل الاختبارات على استراتيجيات XAUUSD المفعّلة والمنفذة. لا يلزم اشتراك للاختبار؛ الإشارات المباشرة للمشتركين النشطين فقط."
+          )}</p>
+        </div>
+        <Link href="/dashboard/machine" className="btn-ghost btn-sm">{label("← Machine dashboard", "← Dashboard-ka mashiinka", "← لوحة الآلة")}</Link>
+      </div>
+
+      {searchParams.queued === "1" && <p className="notice-ok">{label("Backtest queued. The worker will download any missing supported history, then run the test.", "Backtest waa la safay. Worker-ku wuxuu soo dejin doonaa xogta maqan ee la heli karo kadibna tijaabada ayuu bilaabayaa.", "تمت إضافة الاختبار إلى قائمة الانتظار. سيجلب العامل البيانات التاريخية المتاحة ثم يبدأ الاختبار.")}</p>}
+      {searchParams.error && <p className="notice-info">{label(
+        searchParams.error === "strategy" ? "One or more selected strategies are no longer enabled." : searchParams.error === "queue" ? "The job could not be queued. Check the active job limit or try again." : "Check the selected strategies, timeframes and date range.",
+        searchParams.error === "strategy" ? "Mid ka mid ah strategies-ka la doortay hadda ma ON aha." : searchParams.error === "queue" ? "Backtest-ka lama safayn. Hubi tirada shaqooyinka socda ama mar kale isku day." : "Hubi strategies-ka, timeframes-ka iyo taariikhaha.",
+        "تحقق من الاستراتيجيات والأطر الزمنية ونطاق التاريخ."
+      )}</p>}
+
+      <section className="card space-y-5 p-6">
+        <div>
+          <h2 className="font-display text-lg font-bold text-white">{label("New backtest", "Backtest cusub", "اختبار جديد")}</h2>
+          <p className="mt-1 text-xs text-muted">{label("Choose at least one setup strategy. Technical is a confirmation filter and cannot create trades by itself.", "Dooro ugu yaraan hal strategy oo setup sameeya. Technical waa filter xaqiijin ah, kaligiis trade ma abuuro.", "اختر استراتيجية إعداد واحدة على الأقل. Technical عامل تأكيد ولا ينشئ صفقات بمفرده.")}</p>
+        </div>
+        <form action={createUserBacktestJob} className="space-y-5">
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-slate-200">{label("Backtest name", "Magaca Backtest-ka", "اسم الاختبار")}</span>
+            <input name="name" required minLength={2} maxLength={120} defaultValue={`XAUUSD research ${today}`} className="input w-full" />
+          </label>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-slate-200">{label("Enabled strategies", "Strategies-ka ON ah", "الاستراتيجيات المفعّلة")}</legend>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {(strategies ?? []).map((strategy) => (
+                <label key={strategy.key} className="flex items-center gap-2 rounded-lg border border-line p-3 text-sm text-slate-200">
+                  <input type="checkbox" name="strategy_keys" value={strategy.key} defaultChecked className="accent-amber-400" />
+                  <span>{strategy.name}{strategy.key === "technical" ? " · " + label("filter", "filter", "مرشح") : ""}</span>
+                </label>
+              ))}
+            </div>
+            {(!strategies || strategies.length === 0) && <p className="text-xs text-muted">{label("No enabled strategies are currently available.", "Hadda ma jiraan strategies ON ah oo la heli karo.", "لا توجد استراتيجيات مفعّلة حالياً.")}</p>}
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-slate-200">{label("Entry timeframes", "Timeframes-ka gelitaanka", "الأطر الزمنية للدخول")}</legend>
+            <div className="flex flex-wrap gap-2">
+              {TIMEFRAMES.map((tf) => (
+                <label key={tf} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm text-slate-200">
+                  <input type="checkbox" name="timeframes" value={tf} defaultChecked={tf === "M5"} className="accent-amber-400" />
+                  {tf}
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-muted">{label("BBR + FVG requires M5. The engine supports M1, M5, M15, M30, H1, H4 and D1.", "BBR + FVG wuxuu u baahan yahay M5. Engine-ku wuxuu taageeraa M1, M5, M15, M30, H1, H4 iyo D1.", "تتطلب BBR + FVG إطار M5. يدعم المحرك الأطر من M1 إلى D1.")}</p>
+          </fieldset>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-sm font-medium text-slate-200">{label("From", "Laga bilaabo", "من")}</span>
+              <input type="date" name="date_from" required defaultValue="2025-01-01" min="2017-01-19" className="input w-full" />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-sm font-medium text-slate-200">{label("To", "Ilaa", "إلى")}</span>
+              <input type="date" name="date_to" required defaultValue="2025-12-31" className="input w-full" />
+            </label>
+          </div>
+          <button type="submit" className="btn-primary btn-sm">{label("Start backtest", "Bilow Backtest", "ابدأ الاختبار")}</button>
+        </form>
+      </section>
+
+      <section className="card space-y-4 p-6">
+        <h2 className="font-display text-lg font-bold text-white">{label("Your backtests", "Backtest-yadaada", "اختباراتك")}</h2>
+        {list.length === 0 ? <p className="text-sm text-muted">{label("No backtests yet. Create one above.", "Weli backtest ma samayn. Mid cusub ka bilow kore.", "لا توجد اختبارات بعد. أنشئ اختباراً أعلاه.")}</p> : (
+          <ul className="divide-y divide-line">
+            {list.map((job) => {
+              const summary = metrics.get(job.id)?.summary;
+              const tone = job.status === "done" ? "text-emerald-300" : job.status === "failed" ? "text-rose-300" : job.status === "running" ? "text-amber-300" : "text-slate-300";
+              return (
+                <li key={job.id} className="space-y-2 py-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-white">{job.name}</strong>
+                    <span className={`text-xs font-semibold uppercase ${tone}`}>{job.status}</span>
+                    <span className="text-xs text-muted">{Math.round(Number(job.progress))}%</span>
+                  </div>
+                  <p className="text-xs text-muted">{job.strategy_keys.join(", ")} · {job.timeframes.join(", ")} · {job.date_from} → {job.date_to} · {formatDate(job.created_at, locale)}</p>
+                  {job.status === "running" && <div className="h-1.5 max-w-sm overflow-hidden rounded bg-white/10"><div className="h-full bg-amber-300" style={{ width: `${Math.max(0, Math.min(100, Number(job.progress)))}%` }} /></div>}
+                  {job.error && <p className="text-sm text-rose-300">{job.error}</p>}
+                  {summary && <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
+                    <span>{label("Trades", "Trades", "الصفقات")}: {summary.trades ?? 0}</span>
+                    <span>{label("Win rate", "Guusha", "نسبة الفوز")}: {number(summary.win_rate, 1)}%</span>
+                    <span>PF: {summary.profit_factor == null ? "∞" : number(summary.profit_factor)}</span>
+                    <span>{label("Net", "Natiijo", "الصافي")}: {number(summary.total_r)}R</span>
+                    <span>{label("Max DD", "Drawdown", "أقصى تراجع")}: {number(summary.max_drawdown_r)}R</span>
+                  </p>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -111,6 +111,7 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   const {data:beats}=await db.from("worker_heartbeats").select("worker,status,last_seen,info").in("worker",workers);
   const beat=(name:string)=>(beats??[]).find((b:any)=>b.worker===name) as any;
   const scanner=beat(isBtc?"crypto_signal_scanner":"signal_scanner"), market=beat(isBtc?"crypto_market_data":"market_data");
+  const xauMarketClosed=!isBtc && ["market_closed","market_break"].includes(String(scanner?.status??""));
   const frames=isBtc?["M15","H1","H4"]:["M5","H1","H4"];
   const candles=await Promise.all(frames.map(async tf=>{
     const {data}=await db.from("market_candles").select("t").eq("symbol",symbol).eq("tf",tf).order("t",{ascending:false}).limit(1).maybeSingle();
@@ -127,7 +128,7 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
     `📡 Data worker: ${esc(market?.status??"no heartbeat")} · ${age(market)}`,
     `🔎 Scanner: ${esc(scanner?.status??"no heartbeat")} · ${age(scanner)}`,
     "", "<b>MARKET DATA</b>",
-    ...candles.map(c=>`${c.fresh?"🟢":"🔴"} ${c.tf}: ${c.t?esc(new Date(c.t).toISOString()):"missing"} · ${c.fresh?"fresh/closed":"stale or missing"}`)
+    ...candles.map(c=>`${c.fresh?"🟢":xauMarketClosed&&c.t?"🟡":"🔴"} ${c.tf}: ${c.t?esc(new Date(c.t).toISOString()):"missing"} · ${c.fresh?"fresh/closed":xauMarketClosed&&c.t?"market closed; last stored candle":"stale or missing"}`)
   ];
   if(isBtc){
     const [{count},{data:instrument}]=await Promise.all([
@@ -143,9 +144,10 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
       "Customer signals: OFF · Member Telegram: OFF · Execution: OFF",
       "<i>Private research only. This report does not create signals.</i>");
   } else {
-    const [{data:strategy},{data:newsBeat},{count:signalCount}]=await Promise.all([
+    const [{data:strategy},{data:newsBeat},{data:newsSettings},{count:signalCount}]=await Promise.all([
       db.from("strategies").select("enabled,implemented,current_version").eq("key","bbr_fvg").maybeSingle(),
       db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","news_calendar").maybeSingle(),
+      db.from("machine_settings").select("value").eq("key","news").maybeSingle(),
       db.from("trading_signals").select("id",{count:"exact",head:true}).eq("symbol","XAUUSD")
     ]);
     const blockedSession=["Europe/London","America/New_York"].some(zone=>{
@@ -153,14 +155,15 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
       const m=Number(p.find(v=>v.type==="hour")?.value??0)*60+Number(p.find(v=>v.type==="minute")?.value??0);
       return m>=480&&m<1020;
     });
-    const newsReady=(newsBeat?.status==="ok"&&now-Date.parse(newsBeat.last_seen)<900000);
+    const newsMode=String((newsSettings?.value as Record<string,unknown>|null)?.mode??"protection");
+    const newsReady=newsMode==="adaptive"||(newsBeat?.status==="ok"&&now-Date.parse(newsBeat.last_seen)<900000);
     lines.push("","<b>BBR + FVG · M5 SETUP</b>",
       `${strategy?.enabled&&strategy.implemented?"🟢":"🔴"} Strategy enabled/implemented: ${strategy?.enabled&&strategy.implemented?"YES":"NO"}`,
       `${blockedSession?"⏳":"🟢"} London/New York time filter: ${blockedSession?"blocked during session":"outside blocked hours"}`,
-      `${candles.every(c=>c.fresh)?"🟢":"🔴"} M5/H1/H4 candles: ${candles.every(c=>c.fresh)?"fresh":"missing/stale"}`,
+      `${candles.every(c=>c.fresh)?"🟢":xauMarketClosed&&candles.every(c=>c.t)?"🟡":"🔴"} M5/H1/H4 candles: ${candles.every(c=>c.fresh)?"fresh":xauMarketClosed&&candles.every(c=>c.t)?"market closed; latest history retained":"missing/stale"}`,
       `${newsReady?"🟢":"⏳"} News calendar: ${newsReady?"recently updated":"not confirmed fresh"}`,
       `🔎 Latest scan result: ${esc(String(info.result??scanner?.status??"unknown"))}`,
-      `🧩 BBR/FVG pattern: ${info.setup_candle?"detected":"not detected on latest scan"}`,
+      `🧩 BBR/FVG pattern: ${xauMarketClosed?"not evaluated; market closed":info.setup_candle?"detected":"not detected on latest completed scan"}`,
       `📈 XAUUSD signal records: ${signalCount??0}`,
       "<i>Read-only status. No trade or signal is created by this command.</i>");
   }

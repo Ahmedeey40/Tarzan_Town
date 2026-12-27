@@ -88,7 +88,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (dropped.length) notes.push(`Timeframes not supported for entries: ${dropped.join(", ")}.`);
   const symbol = job.symbol || SYMBOL;
   const isCrypto = symbol !== SYMBOL;
-  if (isCrypto && (!['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT'].includes(symbol) || job.strategy_keys.length !== 1 || job.strategy_keys[0] !== 'crypto_trend' || job.timeframes.some((tf) => tf !== 'M5' && tf !== 'M15'))) notes.push('Crypto research backtests require crypto_trend and M5/M15 entry timeframes.');
+  if (isCrypto && (!['BTCUSD'].includes(symbol) || job.strategy_keys.length !== 1 || job.strategy_keys[0] !== 'crypto_trend' || job.timeframes.some((tf) => tf !== 'M5' && tf !== 'M15'))) notes.push('Crypto research backtests require crypto_trend and M5/M15 entry timeframes.');
   const asked = Date.parse(`${job.date_from}T00:00:00Z`);
   const from = isCrypto ? asked : Math.max(asked, DATA_START + 60 * DAY);
   if (!isCrypto && from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
@@ -105,7 +105,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
     settings.trade.min_spread = 0;
     settings.trade.slippage = typeof p.slippage === 'number' ? p.slippage : 0;
     settings.trade.commission = typeof p.commission === 'number' ? p.commission : 0;
-    notes.push('Crypto is 24/7. Binance OHLCV has no bid/ask spread; spread is zero and slippage/commission are excluded unless configured.');
+    notes.push('Crypto is 24/7. Coinbase BTC-USD OHLCV has no bid/ask spread; spread is zero and slippage/commission are excluded unless configured.');
   }
   if (p.risk || p.trade || p.breakeven === false) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
   const jobStrategyParams = p.strategy_params && typeof p.strategy_params === "object" ? p.strategy_params as Record<string, Params> : {};

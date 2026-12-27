@@ -220,9 +220,6 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     await heartbeat(db,"crypto_signal_scanner","off",{reason:"BTCUSD Coinbase research instrument is disabled or missing."});
     return {status:"instrument_off"};
   }
-  const {data:locked}=await db.rpc("machine_lock",{p_name:"btc_trade_lifecycle",p_seconds:50});
-  if(locked!==true) return {status:"busy"};
-  try {
     // Monitor first, on every cron tick, even when the current entry candle has not changed.
     const [dayMonitor,scalpMonitor]=await Promise.all([
       monitorOpenTrade(db,secret,"day_trade","M15"),
@@ -242,9 +239,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
       customer_delivery:false,member_telegram_delivery:false,execution:false,at:new Date(now).toISOString(),
     });
     return {status:"ok",day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried};
-  } finally {
-    await db.rpc("machine_unlock",{p_name:"btc_trade_lifecycle"});
-  }
+
 }
 
 /** Serialize scanner and lifecycle state transitions across cron ticks. */

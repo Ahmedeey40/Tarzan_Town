@@ -116,7 +116,7 @@ async function openTrade(db: DB, secret: string, setup: Setup) {
     symbol:"BTCUSD",setup_type:setup.kind,timeframe:setup.tf,direction:setup.direction,
     entry:setup.entry,sl:setup.sl,tp:setup.tp,rr:setup.rr,risk:setup.risk,
     opened_at:new Date(Date.parse(setup.candle)+(setup.tf==="M5"?TF_MS.M5:TF_MS.M15)).toISOString(),
-    last_checked_at:new Date(Date.parse(setup.candle)+(setup.tf==="M5"?TF_MS.M5:TF_MS.M15)).toISOString(),
+    last_checked_at:setup.candle,
     signal_candle:setup.candle,status:"OPEN",source:"coinbase_exchange",
     details:{scope:"private_research_only",execution:false,customer_delivery:false,checks:setup.checks},
   }).select("id").single();
@@ -206,5 +206,8 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
 
 /** Serialize scanner and lifecycle state transitions across cron ticks. */
 export async function scanCryptoResearch(db: DB, now: number, engine: EngineSettings, btc: BtcSettings, secret: string) {
-  return await scanCryptoResearchUnlocked(db,now,engine,btc,secret);
+  const {data:locked}=await db.rpc("machine_lock",{p_name:"btc_trade_lifecycle",p_seconds:50});
+  if(locked!==true) return {status:"busy"};
+  try { return await scanCryptoResearchUnlocked(db,now,engine,btc,secret); }
+  finally { await db.rpc("machine_unlock",{p_name:"btc_trade_lifecycle"}); }
 }

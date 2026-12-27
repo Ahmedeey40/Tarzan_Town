@@ -100,7 +100,7 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
                 </label>
               ))}
             </div>
-            <p className="text-xs text-muted">{label("BBR + FVG requires M5. Supported: M1, M5, M15, M30, H1, H4 and D1.", "BBR + FVG wuxuu u baahan yahay M5. Waxaa la taageeraa M1, M5, M15, M30, H1, H4 iyo D1.", "تتطلب BBR + FVG إطار M5. المدعوم: M1 وM5 وM15 وM30 وH1 وH4 وD1.")}</p>
+            <p className="text-xs text-muted">{label("BBR + FVG must run on M5 only. Uncheck BBR + FVG to test other entry timeframes.", "BBR + FVG wuxuu ku shaqeeyaa M5 oo keliya. Ka saar BBR + FVG haddii aad rabto timeframe kale.", "تعمل BBR + FVG على M5 فقط. أزل تحديدها لاختبار إطار زمني آخر.")}</p>
           </fieldset>
 
           <div className="grid gap-4 sm:grid-cols-2">

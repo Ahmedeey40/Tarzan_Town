@@ -224,7 +224,8 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
 }
 
 async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSettings, btc: BtcSettings, secret: string) {
-  if(btc.visibility!=="private") throw new Error("BTC public delivery is blocked; only private Coinbase research is permitted.");
+  // Visibility is an Admin-selected audience mode; it must not stop private market research.
+  // Actual public delivery is separately gated by verified data redistribution rights.
   const {data:instrument,error}=await db.from("market_instruments").select("symbol,venue,enabled").eq("symbol","BTCUSD").maybeSingle();
   if(error) throw new Error("load BTCUSD instrument: "+error.message);
   if(!instrument?.enabled || instrument.venue!=="coinbase_exchange") {
@@ -247,7 +248,13 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     await heartbeat(db,"crypto_signal_scanner","ok",{
       symbol:"BTCUSD",provider:"Coinbase Exchange BTC-USD",mode:"private_research",
       day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried,
-      customer_delivery:false,admin_telegram_delivery:"admin_only_via_machine_alerts",member_telegram_delivery:false,execution:false,at:new Date(now).toISOString(),
+      visibility:btc.visibility,
+      customer_delivery_enabled:btc.customer_delivery_enabled===true,
+      admin_telegram_enabled:btc.admin_telegram_enabled===true,
+      member_telegram_enabled:btc.member_telegram_enabled===true,
+      execution_enabled:btc.execution_enabled===true,
+      distribution_status:"configured_switches_only",
+      at:new Date(now).toISOString(),
     });
     return {status:"ok",day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried};
 

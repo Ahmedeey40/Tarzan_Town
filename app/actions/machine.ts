@@ -110,8 +110,8 @@ const userBacktestSchema = z.object({
   name: z.string().trim().min(2).max(120),
   strategy_keys: z.array(z.string().regex(/^[a-z_]{2,40}$/)).min(1).max(20),
   timeframes: z.array(z.enum(TIMEFRAMES)).min(1).max(7),
-  date_from: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
-  date_to: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 }).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] })
   .refine((job) => !job.strategy_keys.includes("bbr_fvg") || job.timeframes.includes("M5"), { path: ["timeframes"] })
   .refine((job) => !job.strategy_keys.includes("crypto_trend"), { path: ["strategy_keys"] })

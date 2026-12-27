@@ -4,6 +4,7 @@ import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquo
 import { storeCryptoWindows } from "./lib/coinbase.ts";
 import { runCryptoBackfill } from "./lib/crypto_backfill.ts";
 import { scanCryptoResearch } from "./lib/crypto_scanner.ts";
+import { setupDiagnostics as bbrSetupDiagnostics } from "./engine/strategies/bbr_fvg.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import { runSegment, newState } from "./engine/backtest.ts";
 import type { NewsEvent } from "./engine/types.ts";
@@ -292,6 +293,7 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       await heartbeat(db, "signal_scanner", "warning", { reason: "latest_candle_mismatch", last_bar: latest.t });
       return { status: "data_mismatch" };
     }
+    const setupChecks = bbrSetupDiagnostics(entry);
 
     if (engine.news.mode !== "adaptive" && !calendarReady) {
       await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_unavailable", last_bar: latest.t });
@@ -395,7 +397,7 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
     await heartbeat(db, "signal_scanner", "ok", {
       result, signal_ids: createdSignals, setup_candle: newSetup ? latest.t : null,
       last_bar: latest.t, setups_seen: run.state.counts["bbr_fvg:setups"] ?? 0,
-      setup_alert: setupAlert, telegram,
+      setup_alert: setupAlert, setup_checks: setupChecks, telegram,
     });
     return { status: result, signal_ids: createdSignals, setup_alert: setupAlert, telegram, last_bar: latest.t };
   } finally {

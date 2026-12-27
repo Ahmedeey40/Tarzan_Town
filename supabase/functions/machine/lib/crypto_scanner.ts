@@ -1,5 +1,4 @@
-// BTCUSD private-research Day Trade + Scalp engine.
-// No customer signals, no public delivery, no order execution. Coinbase data stays private.
+// BTCUSD BiQuote Day Trade + Scalp engine. Public signals are gated by active machine subscriptions; no execution.
 import { analyse, closedIndex } from "../engine/analysis.ts";
 import { candles as loadCandles, heartbeat, log, strategyParams, type DB } from "./db.ts";
 import type { EngineSettings } from "../engine/types.ts";
@@ -9,7 +8,7 @@ import { TF_MS, type TF } from "../engine/types.ts";
 const DAY = 86_400_000;
 const BOT_PATH = "/functions/v1/telegram-bot";
 type SetupKind = "day_trade" | "scalp";
-type BtcSettings = { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean; allow_new_setups?: boolean };
+type BtcSettings = { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean; allow_new_setups?: boolean; customer_delivery_enabled?: boolean; member_telegram_enabled?: boolean; execution_enabled?: boolean };
 type Check = { label: string; ok: boolean; detail: string };
 export function resolveBtcTradeExit(direction: "buy" | "sell", sl: number, tp: number, bar: { h: number; l: number }): "SL_HIT" | "TP_HIT" | null {
   const hitStop = direction === "buy" ? bar.l <= sl : bar.h >= sl;
@@ -102,7 +101,7 @@ async function monitorOpenTrade(db: DB, secret: string, kind: SetupKind, tf: "M5
     await notify(secret,openEventKey,"btc_trade_open",openMessage);
   }
   const {data:bars,error:barError}=await db.from("market_candles").select("t,h,l,c")
-    .eq("symbol","BTCUSD").eq("tf",tf).gt("t",trade.last_checked_at ?? trade.opened_at).order("t").limit(500);
+    .eq("symbol","BTCUSD").eq("tf",tf).eq("source","biquote").gt("t",trade.last_checked_at ?? trade.opened_at).order("t").limit(500);
   if(barError) throw new Error("load BTC trade monitoring candles: "+barError.message);
   let outcome: "TP_HIT"|"SL_HIT"|null=null, exitPrice=0, exitAt="";
   for(const bar of bars??[]) {
@@ -119,6 +118,13 @@ async function monitorOpenTrade(db: DB, secret: string, kind: SetupKind, tf: "M5
     status:outcome,exit_price:exitPrice,closed_at:exitAt,result_r:r,last_checked_at:exitAt,
   }).eq("id",trade.id).eq("status","OPEN").select("id");
   if(updateError) throw new Error("close BTC research trade: "+updateError.message);
+  const signalId = String(((trade.details ?? {}) as Record<string, unknown>).signal_id ?? "");
+  if (signalId) {
+    const { error: signalCloseError } = await db.from("trading_signals").update({
+      status: outcome === "TP_HIT" ? "tp1" : "stopped", closed_at: exitAt,
+    }).eq("id", signalId).eq("status", "active");
+    if (signalCloseError) throw new Error("close BTC subscriber signal: " + signalCloseError.message);
+  }
   if(closed?.length) {
     const message=outcome==="TP_HIT"
       ? `🎉 <b>BTCUSD ${kind==="day_trade"?"DAY TRADE":"SCALP"} · TARGET HIT</b>\n\n${trade.direction.toUpperCase()} · +${r.toFixed(2)}R\nEntry: $${Number(trade.entry).toFixed(2)}\nExit: $${exitPrice.toFixed(2)}\n\nNice result. The setup is closed and the scanner is looking for the next valid opportunity.`
@@ -151,29 +157,70 @@ async function retryClosedTradeAlerts(db: DB, secret: string, now: number) {
   return retried;
 }
 
-async function openTrade(db: DB, secret: string, setup: Setup) {
+async function openTrade(db: DB, secret: string, setup: Setup, publish: boolean) {
   const {data:existing,error}=await db.from("btc_research_trades").select("id").eq("setup_type",setup.kind).eq("status","OPEN").maybeSingle();
   if(error) throw new Error("check existing BTC trade: "+error.message);
   if(existing) return {status:"already_open"};
+
+  const openedAt = new Date(Date.parse(setup.candle)+(setup.tf==="M5"?TF_MS.M5:TF_MS.M15)).toISOString();
+  let signalId: string | null = null;
+  if (publish) {
+    const dedupeKey = `BTCUSD:${setup.kind}:${setup.tf}:entry:${setup.candle}`;
+    const { data: priorSignal, error: priorSignalError } = await db.from("trading_signals")
+      .select("id").eq("dedupe_key", dedupeKey).maybeSingle();
+    if (priorSignalError) throw new Error("check duplicate BTC subscriber signal: " + priorSignalError.message);
+    signalId = priorSignal?.id ?? null;
+    if (!signalId) {
+      const insertedSignal = await db.from("trading_signals").insert({
+        symbol: "BTCUSD", direction: setup.direction, entry: setup.entry, sl: setup.sl,
+        tp1: setup.tp, tp2: null, tp3: null, status: "active", created_at: openedAt, dedupe_key: dedupeKey,
+      }).select("id").single();
+      if (insertedSignal.error) {
+        if (insertedSignal.error.code === "23505") {
+          const { data: duplicate } = await db.from("trading_signals").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
+          signalId = duplicate?.id ?? null;
+        } else {
+          throw new Error("save BTC subscriber signal: " + insertedSignal.error.message);
+        }
+      } else {
+        signalId = insertedSignal.data?.id ?? null;
+      }
+    }
+    if (!signalId) throw new Error("BTC subscriber signal insert returned no id");
+    const { error: analysisError } = await db.from("signal_analysis").upsert({
+      signal_id: signalId,
+      details: {
+        strategy: setup.kind === "day_trade" ? "btc_day_trade" : "btc_scalp",
+        timeframe: setup.tf, rr: setup.rr, direction: setup.direction,
+        provider: "BiQuote", source: "biquote", checks: setup.checks,
+        feed_notice: "BiQuote indicative pricing; not an exchange execution quote.",
+        execution: false,
+      },
+    }, { onConflict: "signal_id" });
+    if (analysisError) throw new Error("save BTC signal analysis: " + analysisError.message);
+  }
+
   const {data:trade,error:insertError}=await db.from("btc_research_trades").insert({
     symbol:"BTCUSD",setup_type:setup.kind,timeframe:setup.tf,direction:setup.direction,
     entry:setup.entry,sl:setup.sl,tp:setup.tp,rr:setup.rr,risk:setup.risk,
-    opened_at:new Date(Date.parse(setup.candle)+(setup.tf==="M5"?TF_MS.M5:TF_MS.M15)).toISOString(),
-    last_checked_at:setup.candle,
-    signal_candle:setup.candle,status:"OPEN",source:"coinbase_exchange",
-    details:{scope:"private_research_only",execution:false,customer_delivery:false,checks:setup.checks},
+    opened_at:openedAt,last_checked_at:setup.candle,signal_candle:setup.candle,
+    status:"OPEN",source:"biquote",
+    details:{scope:publish?"public_subscription_gated":"private_research",signal_id:signalId,
+      provider:"BiQuote",execution:false,customer_delivery:publish,checks:setup.checks},
   }).select("id").single();
   if(insertError) {
     if(insertError.code==="23505") return {status:"already_open"};
-    throw new Error("save BTC research trade: "+insertError.message);
+    if(signalId) await db.from("trading_signals").update({status:"invalidated",closed_at:new Date().toISOString()}).eq("id",signalId).eq("status","active");
+    throw new Error("save BTC lifecycle trade: "+insertError.message);
   }
   const passedChecks=setup.checks.map((check)=>`• ${check.label}: ${check.detail}`).join("\n");
-  const message=`🟢 <b>BTCUSD ${setup.kind==="day_trade"?"DAY TRADE":"SCALP"} · 7/7 SETUP CONFIRMED</b>\n\n<b>${setup.direction.toUpperCase()}</b>\nEntry: ${setup.entry.toFixed(2)}\nSL: ${setup.sl.toFixed(2)}\nTP: ${setup.tp.toFixed(2)}\nTarget: ${setup.rr.toFixed(2)}R\n\n<b>Why entry was approved</b>\nMulti-timeframe trend aligned; momentum confirmed; EMA20 pullback and closed-candle confirmation passed.\n\n<b>Validation</b>\n${passedChecks}\n\nPrivate research only. No customer delivery or execution.`;
+  const audience = publish ? "Public subscriber signal (active subscription required)." : "Private research only.";
+  const message=`🟢 <b>BTCUSD ${setup.kind==="day_trade"?"DAY TRADE":"SCALP"} · 7/7 SETUP CONFIRMED</b>\n\n<b>${setup.direction.toUpperCase()}</b>\nEntry: ${setup.entry.toFixed(2)}\nSL: ${setup.sl.toFixed(2)}\nTP: ${setup.tp.toFixed(2)}\nTarget: ${setup.rr.toFixed(2)}R\n\n<b>Validation</b>\n${passedChecks}\n\n${audience} No trade execution.`;
   const alert=await notify(secret,`btc-trade:${trade.id}:OPEN`,"btc_trade_open",message);
-  return {status:"opened",trade_id:trade.id,alert};
+  return {status:"opened",trade_id:trade.id,signal_id:signalId,alert};
 }
 
-async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: SetupKind, enabled: boolean, allowNew: boolean, params: Record<string, unknown>) {
+async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: SetupKind, enabled: boolean, allowNew: boolean, params: Record<string, unknown>, publish: boolean) {
   if(!enabled) {
     await heartbeat(db,`btc_${kind}`,"off",{enabled:false,progress:0,required:7,checks:[]});
     return {status:"off",checks:[],progress:0,required:7};
@@ -202,7 +249,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
     db.from("market_instruments").select("venue,enabled").eq("symbol","BTCUSD").maybeSingle(),
     db.from("worker_heartbeats").select("info").eq("worker",`btc_${kind}`).maybeSingle(),
   ]);
-  if(!instrument?.enabled || instrument.venue!=="coinbase_exchange") throw new Error("BTCUSD Coinbase instrument is disabled or invalid.");
+  if(!instrument?.enabled || instrument.venue!=="biquote") throw new Error("BTCUSD BiQuote instrument is disabled or invalid.");
   const priorInfo=(prior?.info??{}) as Record<string,unknown>;
   const evaluated=aligned(entry,setup,context,params,engine.risk.atr_period,kind);
   const checks=evaluated?.checks??[];
@@ -249,18 +296,18 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   }
   if(complete && !sameState) await log(db,`btc_${kind}`,"info","BTC setup passed all 7 checks (7/7)",{symbol:"BTCUSD",timeframe:tf,direction,entry:evaluated?.setup?.entry,sl:evaluated?.setup?.sl,tp:evaluated?.setup?.tp,rr:evaluated?.setup?.rr,checks}).catch(()=>{});
   let opened:unknown={status:"no_valid_setup"};
-  if(evaluated?.setup) opened=await openTrade(db,secret,evaluated.setup);
+  if(evaluated?.setup) opened=await openTrade(db,secret,evaluated.setup,publish);
   const info={...baseInfo,status:complete?"ready":"building",trade:opened};
   await heartbeat(db,`btc_${kind}`,complete?"ready":"scanning",info);
   return info;
 }
 
 async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSettings, btc: BtcSettings, secret: string) {
-  if(btc.visibility!=="private") throw new Error("BTC public delivery is blocked; only private Coinbase research is permitted.");
+  const publish = btc.visibility === "public" && btc.customer_delivery_enabled === true;
   const {data:instrument,error}=await db.from("market_instruments").select("symbol,venue,enabled").eq("symbol","BTCUSD").maybeSingle();
   if(error) throw new Error("load BTCUSD instrument: "+error.message);
-  if(!instrument?.enabled || instrument.venue!=="coinbase_exchange") {
-    await heartbeat(db,"crypto_signal_scanner","off",{reason:"BTCUSD Coinbase research instrument is disabled or missing."});
+  if(!instrument?.enabled || instrument.venue!=="biquote") {
+    await heartbeat(db,"crypto_signal_scanner","off",{reason:"BTCUSD BiQuote instrument is disabled or missing."});
     return {status:"instrument_off"};
   }
     // Monitor first, on every cron tick, even when the current entry candle has not changed.
@@ -273,13 +320,13 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     const strategyState=await strategyParams(db);
     const params=strategyState.params.crypto_trend ?? {};
     const [day,scalp]=await Promise.all([
-      scanSetup(db,secret,engine,"day_trade",dayEnabled,btc.allow_new_setups!==false,params),
-      scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false,params),
+      scanSetup(db,secret,engine,"day_trade",dayEnabled,btc.allow_new_setups!==false,params,publish),
+      scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false,params,publish),
     ]);
     await heartbeat(db,"crypto_signal_scanner","ok",{
-      symbol:"BTCUSD",provider:"Coinbase Exchange BTC-USD",mode:"private_research",
+      symbol:"BTCUSD",provider:"BiQuote",source:"biquote",mode:btc.visibility==="public"?"public_subscription_gated":"private_research",
       day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried,
-      customer_delivery:false,admin_telegram_delivery:"admin_only_via_machine_alerts",member_telegram_delivery:false,execution:false,at:new Date(now).toISOString(),
+      customer_delivery:publish,admin_telegram_delivery:"admin_only_via_machine_alerts",member_telegram_delivery:false,execution:false,at:new Date(now).toISOString(),
     });
     return {status:"ok",day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried};
 

@@ -120,8 +120,14 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
       const checks=Array.isArray(state.checks)?state.checks as {label:string;ok:boolean;detail:string}[]:[];
       const ready=Number(state.progress??checks.filter(c=>c.ok).length);
       const required=Number(state.required??7);
+      const duration=(seconds:number)=>`${Math.floor(Math.max(0,seconds)/60)}m ${Math.floor(Math.max(0,seconds)%60)}s`;
       lines.push("",`<b>${label} · ${ready}/${required}</b> ${beat?.status==="ready"?"✅ READY":beat?.status==="off"?"⏸ OFF":beat?.status==="paused"?"⏸ PAUSED":"⏳ SCANNING"}`);
-      if(ready<required && checks.length) lines.push(...checks.filter(c=>!c.ok).slice(0,4).map(c=>`⏳ ${esc(c.label)}`));
+      if(ready<required && checks.length) lines.push(...checks.filter(c=>!c.ok).slice(0,4).map(c=>`⏳ ${esc(c.label)}: ${esc(c.detail)}`));
+      if(ready===6 && typeof state.six_of_seven_duration_seconds==="number") lines.push(`⏱ 6/7 duration: ${duration(state.six_of_seven_duration_seconds)}`);
+      else if(typeof state.last_six_of_seven_duration_seconds==="number") {
+        lines.push(`⏱ Last 6/7 duration: ${duration(state.last_six_of_seven_duration_seconds)}`);
+        if(Array.isArray(state.last_six_of_seven_drop_reasons) && state.last_six_of_seven_drop_reasons.length) lines.push(`↩️ 6/7 reset reason: ${esc(state.last_six_of_seven_drop_reasons.join(" · "))}`);
+      }
       if(state.trade && typeof state.trade==="object" && (state.trade as any).status==="opened") lines.push("🟢 Entry sent to private research monitoring.");
     };
     renderProgress("☀️ DAY TRADE",dayBeat);

@@ -105,7 +105,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
     settings.trade.min_spread = 0;
     settings.trade.slippage = typeof p.slippage === 'number' ? p.slippage : 0;
     settings.trade.commission = typeof p.commission === 'number' ? p.commission : 0;
-    notes.push('Crypto is 24/7. Coinbase BTC-USD OHLCV has no bid/ask spread; spread is zero and slippage/commission are excluded unless configured.');
+    notes.push('Crypto is 24/7. BiQuote BTCUSD indicative OHLC has no bid/ask spread; spread is zero and slippage/commission are excluded unless configured.');
   }
   if (p.risk || p.trade || p.breakeven === false) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
   const jobStrategyParams = p.strategy_params && typeof p.strategy_params === "object" ? p.strategy_params as Record<string, Params> : {};
@@ -346,8 +346,8 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       engine_version: ENGINE_VERSION,
       symbol: job.symbol || SYMBOL,
       market: (job.symbol || SYMBOL) === SYMBOL ? "XAUUSD" : "Crypto Spot 24/7",
-      data_source: (job.symbol || SYMBOL) === SYMBOL ? "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io (MetaTrader 5)" : "Coinbase Exchange BTC-USD OHLCV (UTC)",
-      cost_model: (job.symbol || SYMBOL) === SYMBOL ? "broker spread/slippage/commission settings" : "spread zero; slippage/commission excluded unless configured",
+      data_source: (job.symbol || SYMBOL) === SYMBOL ? "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io (MetaTrader 5)" : "BiQuote BTCUSD indicative OHLC (UTC)",
+      cost_model: (job.symbol || SYMBOL) === SYMBOL ? "broker spread/slippage/commission settings" : "BiQuote OHLC has no bid/ask spread; spread/slippage/commission excluded unless configured",
       period: { from: new Date(state.from!).toISOString().slice(0, 10), to: new Date(state.to! - DAY).toISOString().slice(0, 10) },
       timeframes: state.tfs,
       costs: state.costs,

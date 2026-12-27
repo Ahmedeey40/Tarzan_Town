@@ -253,7 +253,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
             lines.push(tf + " archive boundary within 1 day of period end; partial-day coverage check skipped");
             continue;
           }
-          const share = await coverage(db, tf, Math.max(from, tfArchiveEnd), state.to!);
+          const share = await coverage(db, SYMBOL, tf, Math.max(from, tfArchiveEnd), state.to!);
           lines.push(tf + " " + Math.round(share * 100) + "%");
           if (share < 0.7) gaps.push(tf + " " + Math.round(share * 100) + "%");
         }

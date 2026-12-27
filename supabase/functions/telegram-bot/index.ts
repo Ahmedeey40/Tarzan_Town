@@ -295,8 +295,16 @@ async function handleMachine(request: Request) {
     const { data: activeSignals, error: activeError } = await db.from("trading_signals").select("id")
       .in("id", signalIds).eq("symbol", "XAUUSD").eq("status", "active");
     if (activeError) return json({ ok: false, code: "retry_signal_lookup_failed" }, 500);
+    const activeIds = new Set((activeSignals ?? []).map((row: { id: string }) => row.id));
+    const inactiveIds = signalIds.filter((id) => !activeIds.has(id));
+    if (inactiveIds.length) {
+      await db.from("telegram_deliveries").update({
+        attempt_count: 6, last_attempt_at: new Date().toISOString(),
+        error: "Signal is no longer active; automatic retry stopped.",
+      }).eq("status", "failed").in("signal_id", inactiveIds);
+    }
     const signalId = (activeSignals ?? [])[0]?.id;
-    if (!signalId) return json({ ok: true, retried: 0, failed_pending: signalIds.length });
+    if (!signalId) return json({ ok: true, retried: 0, stopped: inactiveIds.length, failed_pending: 0 });
     const retryRequest = new Request(request.url, {
       method: "POST", headers: request.headers,
       body: JSON.stringify({ action: "signal", signal_id: signalId }),

@@ -1,4 +1,4 @@
-import { parseKlineRows } from "../lib/binance.ts";
+import { dueCryptoFrames, parseKlineRows } from "../lib/binance.ts";
 import { assert } from "./assert.ts";
 
 Deno.test("Binance parser stores only valid, fully closed UTC candles", () => {
@@ -33,4 +33,18 @@ Deno.test("Binance public API connectivity returns real BTCUSDT candles", async 
   const rows = parseKlineRows(payload, "BTCUSDT", "M5", Date.now());
   assert(rows.length > 0, "Binance returned no fully closed BTCUSDT M5 candles");
   assert(rows.every((row) => row.symbol === "BTCUSDT" && row.source === "binance_public"), "provider metadata mismatch");
+});
+
+
+Deno.test("Crypto candle scheduler respects exact UTC timeframe boundaries", () => {
+  const at00 = dueCryptoFrames(new Date("2026-12-27T00:00:00.000Z"));
+  assert(at00.join(",") === "M5,M15,M30,H1,H4,D1", "midnight UTC must schedule all due frames");
+  const at15 = dueCryptoFrames(new Date("2026-12-27T01:15:00.000Z"));
+  assert(at15.join(",") === "M5,M15", "quarter-hour must not fetch M30/H1/H4/D1");
+  const at30 = dueCryptoFrames(new Date("2026-12-27T02:30:00.000Z"));
+  assert(at30.join(",") === "M5,M15,M30", "half-hour must schedule M30");
+  const atHour = dueCryptoFrames(new Date("2026-12-27T03:00:00.000Z"));
+  assert(atHour.join(",") === "M5,M15,M30,H1", "hour boundary must schedule H1 but not H4");
+  const atFourHours = dueCryptoFrames(new Date("2026-12-27T04:00:00.000Z"));
+  assert(atFourHours.includes("H4") && !atFourHours.includes("D1"), "four-hour boundary must schedule H4 only");
 });

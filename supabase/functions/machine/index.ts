@@ -607,7 +607,8 @@ async function tick(secret: string) {
   // It never creates customer trading_signals, never delivers to members, and never executes orders.
   // Existing BTC research trades must keep monitoring even if global switches pause new entries.
   // The per-setup switches only stop new setups; an already OPEN trade is still tracked to TP/SL.
-  const btcCanOpen = controls.master && controls.auto && controls.scanner && controls.signals;
+  // BTC private-research entries use the machine controls, not the XAUUSD/customer signal-delivery switch.
+  const btcCanOpen = controls.master && controls.auto && controls.scanner;
   const btcRuntimeSettings = { ...btc, allow_new_setups: btcCanOpen };
   try {
     result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine, btcRuntimeSettings, secret);

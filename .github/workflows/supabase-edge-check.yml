@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - "feature/admin-telegram-backtesting"
+      - "btc-setup-diagnostics-clean-20261227"
     paths:
       - "supabase/functions/machine/**"
       - "supabase/functions/telegram-bot/**"

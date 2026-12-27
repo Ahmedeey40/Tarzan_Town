@@ -26,7 +26,7 @@ export interface Summary {
   longest_losing_streak: number;
   avg_hold_minutes: number;
   /** Sum of the price moves won or lost, in USD per ounce (1 lot of 100 oz = x100). */
-  total_usd: number;
+  total_usd: number | null;
   avg_win_r: number;
   avg_loss_r: number;
   longest_winning_streak: number;
@@ -53,12 +53,14 @@ export function summarize(trades: TradeLike[]): Summary {
   let hold = 0;
   let held = 0;
   let usd = 0;
+  let hasPriceRisk = true;
   let winStreak = 0;
   let bestStreak = 0;
   const hits = { tp1: 0, tp2: 0, tp3: 0, sl: 0 };
   for (const trade of trades) {
     const r = trade.r_multiple;
-    usd += r * (trade.risk ?? 0);
+    if (trade.risk === undefined) hasPriceRisk = false;
+    else usd += r * trade.risk;
     if (["tp1", "tp2", "tp3"].includes(trade.outcome)) hits.tp1++;
     if (["tp2", "tp3"].includes(trade.outcome)) hits.tp2++;
     if (trade.outcome === "tp3") hits.tp3++;
@@ -96,7 +98,7 @@ export function summarize(trades: TradeLike[]): Summary {
     wins, losses, breakeven: even,
     longest_losing_streak: worst,
     avg_hold_minutes: held ? Math.round(hold / held) : 0,
-    total_usd: round(usd),
+    total_usd: hasPriceRisk ? round(usd) : null,
     avg_win_r: wins ? round(gross / wins, 3) : 0,
     avg_loss_r: losses ? round(-pain / losses, 3) : 0,
     longest_winning_streak: bestStreak,

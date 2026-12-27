@@ -157,7 +157,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     state = start(job, live.settings, live.params);
     state.versions = Object.fromEntries(job.strategy_keys.filter((key) => key in live.versions).map((key) => [key, live.versions[key]]));
     const symbol = job.symbol || SYMBOL;
-    const validCryptoJob = symbol === SYMBOL || symbol === "BTCUSD" && job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"));
+    const validCryptoJob = symbol === SYMBOL || (symbol === "BTCUSD" && job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"));
     if (!validCryptoJob) {
       await save(db, job, { status: "failed", error: "Crypto backtests require BTCUSD, crypto_trend and M5/M15 only.", state });
       return false;

@@ -8,7 +8,7 @@ import { TF_MS, type TF } from "../engine/types.ts";
 const BASE = "https://data-api.binance.vision/api/v3/klines";
 const SOURCE = "binance_public";
 const FRAMES: TF[] = ["M5", "M15", "H1", "H4"];
-const HISTORY_DAYS = 60;
+const HISTORY_DAYS = 120;
 const REQUESTS_PER_TICK = 4;
 const LIMIT = 1000;
 const INTERVAL: Record<TF, string> = { M1:"1m", M5:"5m", M15:"15m", M30:"30m", H1:"1h", H4:"4h", D1:"1d" };

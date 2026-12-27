@@ -82,7 +82,7 @@ export async function saveStrategyVersion(id: string, paramsText: string, notes:
 
 const jobSchema = z.object({
   name: z.string().trim().min(2).max(120),
-  symbol: z.enum(["XAUUSD", "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"]).default("XAUUSD"),
+  symbol: z.enum(["XAUUSD", "BTCUSD"]).default("XAUUSD"),
   strategy_keys: z.array(z.string().regex(/^[a-z_]{2,40}$/)).min(1).max(20),
   timeframes: z.array(z.enum(TIMEFRAMES)).min(1).max(9),
   date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

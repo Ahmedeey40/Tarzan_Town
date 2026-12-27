@@ -56,7 +56,7 @@ async function sendAdminTestSignal(secret: string, eventKey: string, direction: 
   return await response.json().catch(() => ({ ok: false, status: response.status }));
 }
 
-function cryptoSetupChecks(entry: Awaited<ReturnType<typeof loadCandles>>, setup: Awaited<ReturnType<typeof loadCandles>>, context: Awaited<ReturnType<typeof loadCandles>>, params: Record<string, number>) {
+function cryptoSetupChecks(entry: Awaited<ReturnType<typeof loadCandles>>, setup: Awaited<ReturnType<typeof loadCandles>>, context: Awaited<ReturnType<typeof loadCandles>>, params: Record<string, number | string | boolean>) {
   const i = entry.t.length - 1, s = closedIndex(entry, setup)[i], x = closedIndex(entry, context)[i];
   if (i < 60 || s < 50 || x < 20) return { checks: [{ label: "M15/H1/H4 history", ok: false, detail: "Below strategy minimum" }], blockers: ["insufficient_history"], direction: "none" };
   const E = analyse(entry), H = analyse(setup), C = analyse(context);

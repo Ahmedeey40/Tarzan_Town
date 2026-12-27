@@ -68,7 +68,7 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
         ? knownSwings(E.highs, i - 1, 20).filter(v => v.price > current).map(v => v.price).sort((a,b)=>a-b)[0]
         : knownSwings(E.lows, i - 1, 20).filter(v => v.price < current).map(v => v.price).sort((a,b)=>b-a)[0];
       const structureR = opposing === undefined ? NaN : dir * (opposing - current) / risk;
-      rr = Math.min(3, Number.isFinite(structureR) ? structureR * 0.9 : 3);
+      rr = Number.isFinite(structureR) ? Math.min(3, structureR * 0.9) : NaN;
       const targetValid = riskValid && rr >= 1.5;
       target = current + dir * rr * risk;
       targetDetail = targetValid ? "PASS · " + rr.toFixed(2) + "R target within 1.5R–3R"

@@ -59,7 +59,14 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
   }
   const structureR = Number.isFinite(nearest) ? dir * (nearest-entryPrice) / risk : Infinity;
   const rr = Math.min(desiredR, structureR * .9);
-  const targetValid = rr >= (kind === "day_trade" ? 1.5 : 1.0);
+  const targetMinR = kind === "day_trade" ? 1.5 : 1.0;
+  const targetValid = rr >= targetMinR;
+  const riskDetail = riskValid
+    ? `PASS · risk ${riskAtr.toFixed(2)} ATR is within ${Number(params.min_stop_atr ?? .35).toFixed(2)}–${Number(params.max_stop_atr ?? 2.5).toFixed(2)} ATR`
+    : `FAIL · ${dir === 0 ? "direction is not confirmed" : !(risk > 0) ? "stop is on the wrong side of entry" : `risk ${Number.isFinite(riskAtr) ? riskAtr.toFixed(2) : "n/a"} ATR is outside ${Number(params.min_stop_atr ?? .35).toFixed(2)}–${Number(params.max_stop_atr ?? 2.5).toFixed(2)} ATR`}`;
+  const targetDetail = targetValid
+    ? `PASS · ${rr.toFixed(2)}R available (minimum ${targetMinR.toFixed(2)}R; nearest opposing structure ${Number.isFinite(nearest) ? nearest.toFixed(2) : "none"})`
+    : `FAIL · ${Number.isFinite(structureR) ? structureR.toFixed(2) + "R structure room" : "no valid structure room"}; after 10% buffer ${Number.isFinite(rr) ? rr.toFixed(2) + "R" : "n/a"}, minimum ${targetMinR.toFixed(2)}R`;
   const checks: Check[] = [
     {label:"Historical candles ready",ok:true,detail:`${entry.tf}/${setup.tf}/${context.tf} data ready`},
     {label:"Indicators valid",ok:valid,detail:valid?"ATR, EMA, RSI and MACD ready":"Indicator values missing"},
@@ -67,7 +74,7 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
     {label:"Momentum confirmation",ok:dir!==0,detail:valid?`RSI ${rsi.toFixed(1)} · MACD ${macd.toFixed(3)}`:"Not available"},
     {label:"EMA20 pullback",ok:touched,detail:touched?"Pullback confirmed":"Waiting for pullback"},
     {label:"Closed candle confirmation",ok:candle,detail:candle?"Directional candle closed":"Waiting for confirmation"},
-    {label:"Stop and target validation",ok:riskValid && targetValid,detail:riskValid && targetValid?`Risk ${riskAtr.toFixed(2)} ATR · Target ${rr.toFixed(2)}R`:"Risk/structure does not support a valid target"},
+    {label:"Stop Loss / Target validation",ok:riskValid && targetValid,detail:`SL ${riskDetail} · TP ${targetDetail}`},
   ];
   if (!checks.every(v=>v.ok)) return { checks, setup: null as Setup | null };
   return { checks, setup: { kind, tf: entry.tf as "M15"|"M5", direction: dir===1?"buy":"sell", entry: entryPrice, sl: stop,
@@ -160,7 +167,8 @@ async function openTrade(db: DB, secret: string, setup: Setup) {
     if(insertError.code==="23505") return {status:"already_open"};
     throw new Error("save BTC research trade: "+insertError.message);
   }
-  const message=`🟢 <b>BTCUSD ${setup.kind==="day_trade"?"DAY TRADE":"SCALP"} · OPEN</b>\n\n<b>${setup.direction.toUpperCase()}</b>\nEntry: $${setup.entry.toFixed(2)}\nSL: $${setup.sl.toFixed(2)}\nTP: $${setup.tp.toFixed(2)}\nTarget: ${setup.rr.toFixed(2)}R\n\nTrade is open. The machine will monitor it until TP or SL.`;
+  const passedChecks=setup.checks.map((check)=>`• ${check.label}: ${check.detail}`).join("\n");
+  const message=`🟢 <b>BTCUSD ${setup.kind==="day_trade"?"DAY TRADE":"SCALP"} · 7/7 SETUP CONFIRMED</b>\n\n<b>${setup.direction.toUpperCase()}</b>\nEntry: ${setup.entry.toFixed(2)}\nSL: ${setup.sl.toFixed(2)}\nTP: ${setup.tp.toFixed(2)}\nTarget: ${setup.rr.toFixed(2)}R\n\n<b>Why entry was approved</b>\nMulti-timeframe trend aligned; momentum confirmed; EMA20 pullback and closed-candle confirmation passed.\n\n<b>Validation</b>\n${passedChecks}\n\nPrivate research only. No customer delivery or execution.`;
   const alert=await notify(secret,`btc-trade:${trade.id}:OPEN`,"btc_trade_open",message);
   return {status:"opened",trade_id:trade.id,alert};
 }
@@ -198,16 +206,45 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const priorInfo=(prior?.info??{}) as Record<string,unknown>;
   const evaluated=aligned(entry,setup,context,params,engine.risk.atr_period,kind);
   const checks=evaluated?.checks??[];
+  const progress=checks.filter(v=>v.ok).length;
   const complete=checks.length===7 && checks.every(v=>v.ok);
   const currentBar=new Date(latest).toISOString();
+  const trendDetail=checks.find(v=>v.label==="Multi-timeframe trend")?.detail??"";
+  const direction=evaluated?.setup?.direction??(trendDetail.startsWith("BUY")?"buy":trendDetail.startsWith("SELL")?"sell":"none");
+  const signature=JSON.stringify({direction,checks:checks.map(v=>[v.label,v.ok])});
+  const priorProgress=Number(priorInfo.progress??-1);
+  const priorSignature=String(priorInfo.diagnostic_signature??"");
+  const sameState=priorProgress===progress && priorSignature===signature;
+  const nowIso=new Date(now).toISOString();
+  const sixSince=progress===6 ? (sameState && typeof priorInfo.six_of_seven_since==="string" ? priorInfo.six_of_seven_since : nowIso) : null;
+  const progressSince=sameState && typeof priorInfo.progress_since==="string" ? priorInfo.progress_since : nowIso;
+  const previousSixSince=typeof priorInfo.six_of_seven_since==="string" ? priorInfo.six_of_seven_since : null;
+  const previousWasSix=priorProgress===6 && previousSixSince!==null;
+  const leavingSix=previousWasSix && (progress!==6 || priorSignature!==signature);
+  const previousSixDuration=leavingSix ? Math.max(0,Math.floor((now-Date.parse(previousSixSince!))/1000)) : null;
+  if(leavingSix) {
+    const previousChecks=Array.isArray(priorInfo.checks)?priorInfo.checks as Check[]:[];
+    await log(db,`btc_${kind}`,"warning",progress===6?"6/7 setup changed: blocker or direction changed":"6/7 setup dropped before entry",{
+      symbol:"BTCUSD",timeframe:tf,previous_progress:priorProgress,new_progress:progress,
+      six_of_seven_since:previousSixSince,duration_seconds:previousSixDuration,
+      previous_direction:priorInfo.direction??"none",direction,
+      previous_failures:previousChecks.filter(v=>!v.ok).map(v=>({check:v.label,reason:v.detail})),
+      new_failures:checks.filter(v=>!v.ok).map(v=>({check:v.label,reason:v.detail})),
+      previous_bar:priorInfo.last_bar??null,current_bar:currentBar,
+    }).catch(()=>{});
+  }
+  const baseInfo={progress,required:7,checks,last_bar:currentBar,direction,diagnostic_signature:signature,progress_since:progressSince,
+    six_of_seven_since:sixSince,six_of_seven_duration_seconds:sixSince?Math.max(0,Math.floor((now-Date.parse(sixSince))/1000)):0,
+    last_six_of_seven_duration_seconds:previousSixDuration??priorInfo.last_six_of_seven_duration_seconds??null};
   if(priorInfo.last_bar===currentBar) {
-    const info={status:complete?"ready_waiting_next_candle":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar};
-    await heartbeat(db,`btc_${kind}`,info.status==="ready_waiting_next_candle"?"ready":"scanning",info);
+    const info={...baseInfo,status:complete?"ready_waiting_next_candle":"building"};
+    await heartbeat(db,`btc_${kind}`,complete?"ready":"scanning",info);
     return info;
   }
+  if(complete && !sameState) await log(db,`btc_${kind}`,"info","BTC setup passed all 7 checks (7/7)",{symbol:"BTCUSD",timeframe:tf,direction,entry:evaluated?.setup?.entry,sl:evaluated?.setup?.sl,tp:evaluated?.setup?.tp,rr:evaluated?.setup?.rr,checks}).catch(()=>{});
   let opened:unknown={status:"no_valid_setup"};
   if(evaluated?.setup) opened=await openTrade(db,secret,evaluated.setup);
-  const info={status:complete?"ready":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar,direction:evaluated?.setup?.direction??"none",trade:opened};
+  const info={...baseInfo,status:complete?"ready":"building",trade:opened};
   await heartbeat(db,`btc_${kind}`,complete?"ready":"scanning",info);
   return info;
 }

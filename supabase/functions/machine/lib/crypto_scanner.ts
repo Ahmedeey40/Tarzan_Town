@@ -7,7 +7,7 @@ import { TF_MS } from "../engine/types.ts";
 const ENTRY_FRAMES: TF[] = ["M5", "M15"];
 const DAY = 86_400_000;
 
-export async function scanCryptoResearch(db: DB, now: number, engine: EngineSettings) {
+async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSettings) {
   const { data: instruments, error } = await db.from("market_instruments")
     .select("symbol").eq("asset_class", "crypto").eq("enabled", true).order("priority").limit(30);
   if (error) throw new Error("load crypto scanner universe: " + error.message);
@@ -81,9 +81,9 @@ export async function scanCryptoResearch(db: DB, now: number, engine: EngineSett
             spread_slippage_commission: "not_included",
             candle_close_at: new Date(closeAt).toISOString(),
           },
-        }, { onConflict: "dedupe_key", ignoreDuplicates: true });
+        }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id");
         if (saved.error) throw new Error("save research candidate: " + saved.error.message);
-        if ((saved.count ?? 0) > 0 || !saved.error) candidates++;
+        if (saved.data?.length) candidates++;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         errors.push(`${symbol} ${tf}: ${message}`);
@@ -100,4 +100,15 @@ export async function scanCryptoResearch(db: DB, now: number, engine: EngineSett
   });
   if (errors.length) await log(db, "crypto_signal_scanner", "warning", "Crypto research scanner completed with errors", { errors: errors.slice(0, 20) });
   return { status, mode: "research_only", symbols: batch, scanned, candidates, skipped, errors: errors.slice(0, 10) };
+}
+
+/** Prevent overlapping cron ticks from scanning and writing the same instruments concurrently. */
+export async function scanCryptoResearch(db: DB, now: number, engine: EngineSettings) {
+  const { data: locked } = await db.rpc("machine_lock", { p_name: "crypto_signal_scanner", p_seconds: 45 });
+  if (locked !== true) return { status: "busy", mode: "research_only", scanned: 0, candidates: 0 };
+  try {
+    return await scanCryptoResearchUnlocked(db, now, engine);
+  } finally {
+    await db.rpc("machine_unlock", { p_name: "crypto_signal_scanner" });
+  }
 }

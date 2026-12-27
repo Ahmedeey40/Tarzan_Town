@@ -70,7 +70,7 @@ async function storeBtcWindows(db: DB, now: Date) {
   await heartbeat(db, "crypto_market_data", status, {
     provider: "BiQuote BTCUSD", source: "biquote", symbols: ["BTCUSD"],
     timeframes: frames, stored, failures, scope: "public_subscription_gated_signals",
-    end_user_delivery: true, execution: false, at: now.toISOString(),
+    subscriber_signals_enabled: true, raw_market_data_delivery: false, execution: false, at: now.toISOString(),
   });
   if (failures.length) throw new Error("BiQuote BTCUSD ingestion: " + failures.join("; "));
   return { status, provider: "BiQuote BTCUSD", symbols: 1, timeframes: frames, stored };

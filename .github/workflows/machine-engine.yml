@@ -3,7 +3,7 @@ on:
   push:
     branches: ["feature/24-7-multimarket-free", "btc-new-york-admin-test"]
   pull_request:
-    branches: ["live-xauusd-signals"]
+    branches: ["live-xauusd-signals", "feature/24-7-multimarket-free"]
     paths:
       - "supabase/functions/machine/**"
       - ".github/workflows/machine-engine.yml"

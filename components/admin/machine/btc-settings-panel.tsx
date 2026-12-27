@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { saveMachineSetting, type Result } from "@/app/admin/machine/actions";
-import { Toggle } from "./inputs";
+import { Toggle } from "../inputs";
 
 export function BtcSettingsPanel({ initial }: { initial: { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean } }) {
   const [value, setValue] = useState(initial);

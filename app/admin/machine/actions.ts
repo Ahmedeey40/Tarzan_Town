@@ -82,6 +82,7 @@ export async function saveStrategyVersion(id: string, paramsText: string, notes:
 
 const jobSchema = z.object({
   name: z.string().trim().min(2).max(120),
+  symbol: z.enum(["XAUUSD", "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"]).default("XAUUSD"),
   strategy_keys: z.array(z.string().regex(/^[a-z_]{2,40}$/)).min(1).max(20),
   timeframes: z.array(z.enum(TIMEFRAMES)).min(1).max(9),
   date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -95,7 +96,11 @@ const jobSchema = z.object({
     trade: SETTING_SCHEMAS.trade.optional(),
     strategy_params: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   }).optional(),
-}).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] }).refine((job) => !job.strategy_keys.includes("bbr_fvg") || job.timeframes.includes("M5"), { path: ["timeframes"] });
+})
+  .refine((job) => job.date_to >= job.date_from, { path: ["date_to"] })
+  .refine((job) => !job.strategy_keys.includes("bbr_fvg") || job.timeframes.includes("M5"), { path: ["timeframes"] })
+  .refine((job) => job.symbol === "XAUUSD" ? !job.strategy_keys.includes("crypto_trend") : job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"), { path: ["symbol"] })
+  .refine((job) => job.symbol === "XAUUSD" || Date.parse(job.date_from + "T00:00:00Z") >= Date.now() - 45 * 86_400_000, { path: ["date_from"] });
 
 export async function createBacktestJob(input: unknown): Promise<Result> {
   const { t } = getT();

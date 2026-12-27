@@ -81,7 +81,7 @@ async function tg<T = unknown>(method: string, body: Record<string, unknown> = {
     return { ok: false, description: "network" };
   }
 }
-const send = (chatId: number, body: string) => tg("sendMessage", { chat_id: chatId, text: body, parse_mode: "HTML", disable_web_page_preview: true });
+const send = (chatId: number, body: string, replyMarkup?: Record<string, unknown>) => tg("sendMessage", { chat_id: chatId, text: body, parse_mode: "HTML", disable_web_page_preview: true, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) });
 
 async function sha256(value: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -94,16 +94,91 @@ function sameText(a: string, b: string) {
   return diff === 0;
 }
 
-type Update = { message?: { text?: string; chat?: { id: number; type?: string }; from?: { id: number; username?: string; language_code?: string; is_bot?: boolean } } };
+type Update = { message?: { text?: string; chat?: { id: number; type?: string }; from?: { id: number; username?: string; language_code?: string; is_bot?: boolean } }; callback_query?: { id: string; data?: string; from?: { id: number; is_bot?: boolean }; message?: { chat?: { id: number; type?: string } } } };
+
+async function adminMachineReport(chat: number, telegramUserId: number, symbol: "BTCUSD" | "XAUUSD") {
+  if (!SERVICE_ROLE_KEY) { await send(chat, "⚠️ Machine status service unavailable."); return; }
+  const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: link } = await db.from("telegram_links").select("user_id").eq("telegram_user_id", telegramUserId).eq("chat_id", chat).maybeSingle();
+  if (!link) { await send(chat, "⛔ Admin Telegram link lama xaqiijin. Amarkan Admin oo keliya ayaa isticmaali kara."); return; }
+  const { data: profile } = await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle();
+  if (!profile || !["admin","super_admin"].includes(String(profile.role))) { await send(chat, "⛔ Amarkan waxaa heli kara Admin iyo Super Admin oo keliya."); return; }
+  await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
+  const now=Date.now(), isBtc=symbol==="BTCUSD";
+  const {data:scanner}=await db.from("worker_heartbeats").select("status,last_seen,info").eq("worker",isBtc?"crypto_signal_scanner":"signal_scanner").maybeSingle();
+  const info=(scanner?.info??{}) as Record<string,any>;
+  const refreshKeyboard = { inline_keyboard: [[{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }]] };
+  const lines: string[] = [isBtc ? "🪙 <b>BTCUSD · SETUP</b>" : "🥇 <b>XAUUSD · SETUP</b>"];
+  if (isBtc) {
+    const [{data:dayBeat},{data:scalpBeat},{data:openTrades}] = await Promise.all([
+      db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","btc_day_trade").maybeSingle(),
+      db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","btc_scalp").maybeSingle(),
+      db.from("btc_research_trades").select("setup_type,direction,entry,sl,tp,rr,opened_at").eq("status","OPEN").order("opened_at"),
+    ]);
+    const renderProgress=(label:string,beat:any)=>{
+      const state=(beat?.info??{}) as Record<string,any>;
+      const checks=Array.isArray(state.checks)?state.checks as {label:string;ok:boolean;detail:string}[]:[];
+      const ready=Number(state.progress??checks.filter(c=>c.ok).length);
+      const required=Number(state.required??7);
+      lines.push("",`<b>${label} · ${ready}/${required}</b> ${beat?.status==="ready"?"✅ READY":beat?.status==="off"?"⏸ OFF":beat?.status==="paused"?"⏸ PAUSED":"⏳ SCANNING"}`);
+      const direction=state.direction==="buy"?"BUY BIAS":state.direction==="sell"?"SELL BIAS":"UNCONFIRMED";
+      lines.push(`Direction: <b>${direction}</b>`);
+      const evidence=Array.isArray(state.evidence)?state.evidence as {timeframe:string;direction:string}[]:[];
+      if(evidence.length) lines.push(...evidence.map(item=>`${esc(item.timeframe)}: ${String(item.direction).toUpperCase()}`));
+      if(ready<required && checks.length) lines.push(...checks.filter(c=>!c.ok).map(c=>`⏳ ${esc(c.label)}`));
+      if(state.trade && typeof state.trade==="object" && (state.trade as any).status==="opened") lines.push("🟢 Entry sent to private research monitoring.");
+    };
+    renderProgress("☀️ DAY TRADE",dayBeat);
+    renderProgress("⚡ SCALP",scalpBeat);
+    for(const trade of openTrades??[]){
+      lines.push("",`🟢 <b>${trade.setup_type==="day_trade"?"DAY TRADE":"SCALP"} · OPEN</b>`,
+        `${String(trade.direction).toUpperCase()} · Entry ${Number(trade.entry).toFixed(2)}`,
+        `SL ${Number(trade.sl).toFixed(2)} · TP ${Number(trade.tp).toFixed(2)} · ${Number(trade.rr).toFixed(2)}R`);
+    }
+    if(!openTrades?.length) lines.push("","No BTC research trade is currently open.");
+  } else {
+    const raw = Array.isArray(info.setup_checks) ? info.setup_checks as {dir:number;trend:boolean;breaker:boolean;fvg:boolean;wickRejection:boolean;rangeBreak:boolean;waitingBreakout?:boolean;waitingRetest?:boolean}[] : [];
+    const candidates = raw.map(stage => {
+      const checks = [
+        {label:"Trend",ok:stage.trend},{label:"Breaker block",ok:stage.breaker},{label:"FVG confluence",ok:stage.fvg},
+        {label:"Wick rejection",ok:stage.wickRejection},{label:"Range breakout",ok:stage.rangeBreak},
+      ];
+      return {side:stage.dir===1?"BUY":"SELL",checks,ready:checks.filter(c=>c.ok).length};
+    }).sort((a,b)=>b.ready-a.ready);
+    if (scanner?.status === "market_closed") {
+      lines.push("<b>⏸ MARKET CLOSED</b>", "Setup progress will resume when the market reopens.");
+    } else {
+      const best = candidates[0];
+      const checks = best?.checks ?? [
+        {label:"Trend",ok:false},{label:"Breaker block",ok:false},{label:"FVG confluence",ok:false},
+        {label:"Wick rejection",ok:false},{label:"Range breakout",ok:false},
+      ];
+      const ready = best?.ready ?? 0;
+      lines.push(`<b>${best?.side ?? "SETUP"} · ${ready}/5</b> ${ready===5 ? "✅ READY" : "⏳ IN PROGRESS"}`);
+      if (ready < 5) lines.push("", "<b>Remaining</b>", ...checks.filter(c=>!c.ok).map(c=>`⏳ ${esc(c.label)}`));
+    }
+  }
+  await send(chat,lines.join("\n"),refreshKeyboard);
+}
 
 async function handleTelegram(request: Request) {
   if (!SECRET || !sameText(request.headers.get("x-telegram-bot-api-secret-token") ?? "", SECRET)) return json({ ok: false }, 401);
   const update = (await request.json().catch(() => null)) as Update | null;
+  const callback = update?.callback_query;
+  if (callback) {
+    if (!callback.from || callback.from.is_bot || !callback.message?.chat || callback.message.chat.type !== "private") return json({ ok: true });
+    const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(callback.data ?? "");
+    if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Refresh action is not available." }); return json({ ok: true }); }
+    await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });
+    await adminMachineReport(callback.message.chat.id, callback.from.id, match[1] as "BTCUSD" | "XAUUSD");
+    return json({ ok: true });
+  }
   const message = update?.message;
   if (!message?.from || message.from.is_bot || !message.chat || message.chat.type !== "private") return json({ ok: true });
   const l = lang(message.from.language_code);
   const chat = message.chat.id;
   const words = (message.text ?? "").trim();
+  if (words.startsWith("/")) await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
   const db = createClient(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 
   const start = /^\/start(?:@\w+)?(?:\s+(\S+))?$/.exec(words);
@@ -120,6 +195,10 @@ async function handleTelegram(request: Request) {
     else if (!status.linked) await send(chat, text("notLinked", l));
     else if (status.active && status.ends_at) await send(chat, `${text("active", l)} <b>${esc(new Date(status.ends_at).toUTCString().slice(5, 22))} UTC</b>`);
     else await send(chat, text("inactive", l));
+  } else if (/^\/btc(?:@\w+)?$/i.test(words)) {
+    await adminMachineReport(chat, message.from.id, "BTCUSD");
+  } else if (/^\/xauusd(?:@\w+)?$/i.test(words)) {
+    await adminMachineReport(chat, message.from.id, "XAUUSD");
   } else {
     await send(chat, text("help", l));
   }
@@ -151,7 +230,7 @@ async function handleAdmin(request: Request) {
     if (saved.error) return json({ ok: false, code: "database" });
     const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message"], drop_pending_updates: true });
     if (!hook.ok) return json({ ok: false, code: "telegram", detail: hook.description ?? null });
-    await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }] });
+    await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
     const setting = await db.from("settings").upsert({ key: "telegram_bot", value: { username: me.result.username }, updated_at: new Date().toISOString() });
     if (setting.error) return json({ ok: false, code: "database" });
     return json({ ok: true, username: me.result.username });
@@ -180,9 +259,17 @@ async function handleMachine(request: Request) {
   if (body.action === "machine_alert") {
     if (!/^[A-Za-z0-9:._+-]{1,240}$/.test(body.event_key ?? "") || !/^[A-Za-z0-9_+:-]{1,160}$/.test(body.state_key ?? "") || typeof body.message !== "string" || body.message.length < 5 || body.message.length > 3500) return json({ ok: false, code: "bad_request" }, 400);
     if (controls.telegram_machine_alerts !== true) return json({ ok: true, skipped: "machine_alerts_off", sent: 0 });
+    let alertMessage = body.message;
+    if (body.state_key === "btc_test_signal") {
+      const direction = /BTCUSD\s+(BUY|SELL)/i.exec(body.message)?.[1]?.toUpperCase() ?? "BTCUSD";
+      const entry = /<b>Entry:<\/b>\s*([^\n]+)/i.exec(body.message)?.[1]?.trim();
+      const sl = /<b>SL:<\/b>\s*([^\n]+)/i.exec(body.message)?.[1]?.trim();
+      const tp = /<b>TP:<\/b>\s*([^\n]+)/i.exec(body.message)?.[1]?.trim();
+      if (entry && sl && tp) alertMessage = [`<b>🧪 BTCUSD ${direction} · 5/5</b>`, `<b>Entry:</b> ${esc(entry.replace(/^\$/, ""))}`, `<b>SL:</b> ${esc(sl.replace(/^\$/, ""))}`, `<b>TP:</b> ${esc(tp.replace(/^\$/, ""))}`].join("\n");
+    }
     const { data: prior } = await db.from("machine_alert_events").select("status").eq("event_key", body.event_key).maybeSingle();
     if (prior?.status === "sent") return json({ ok: true, skipped: "duplicate", sent: 0 });
-    const saved = await db.from("machine_alert_events").upsert({ event_key: body.event_key, state_key: body.state_key, message: body.message, status: "pending" }, { onConflict: "event_key" });
+    const saved = await db.from("machine_alert_events").upsert({ event_key: body.event_key, state_key: body.state_key, message: alertMessage, status: "pending" }, { onConflict: "event_key" });
     if (saved.error) return json({ ok: false, code: "event_save_failed" }, 500);
     const { data: admins, error: adminError } = await db.from("profiles").select("id").in("role", ["admin", "super_admin"]);
     if (adminError) return json({ ok: false, code: "admin_lookup_failed" }, 500);
@@ -192,7 +279,7 @@ async function handleMachine(request: Request) {
     if (linkError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
     if (!links?.length) return json({ ok: false, code: "no_admin_telegram" }, 503);
     let sent = 0, failed = 0;
-    for (const link of links as {user_id:string;chat_id:number}[]) { const delivery = await send(Number(link.chat_id), body.message); if (delivery.ok) sent++; else failed++; }
+    for (const link of links as {user_id:string;chat_id:number}[]) { const delivery = await send(Number(link.chat_id), alertMessage); if (delivery.ok) sent++; else failed++; }
     const status = sent > 0 && failed === 0 ? "sent" : "failed";
     const { error: updateError } = await db.from("machine_alert_events").update({ status, sent_count: sent, failed_count: failed, sent_at: status === "sent" ? new Date().toISOString() : null, error: failed ? "One or more admin Telegram deliveries failed" : null }).eq("event_key", body.event_key);
     if (updateError) return json({ ok: false, code: "event_update_failed" }, 500);
@@ -231,18 +318,10 @@ async function handleMachine(request: Request) {
   const details = (analysis?.details ?? {}) as { strategy?: string; timeframe?: string; rr?: number; reasons?: string[]; session?: string; order_type?: string };
   const fmt = (value: number | string | null) => value === null ? "—" : Number(value).toFixed(2);
   const message = [
-    `<b>🟡 XAUUSD ${String(signal.direction).toUpperCase()} LIMIT SIGNAL</b>`,
-    "",
+    `<b>🟡 XAUUSD ${String(signal.direction).toUpperCase()} · 5/5</b>`,
     `<b>Entry:</b> ${fmt(signal.entry)}`,
-    `<b>Stop Loss:</b> ${fmt(signal.sl)}`,
-    `<b>Take Profit:</b> ${fmt(signal.tp1)}`,
-    `<b>Risk / Reward:</b> 1:${Number(details.rr ?? 3).toFixed(2)}`,
-    "",
-    `<b>Strategy:</b> BBR + FVG (${esc(details.timeframe ?? "M5")})`,
-    `<b>Session:</b> ${esc(details.session ?? "off")}`,
-    ...(Array.isArray(details.reasons) && details.reasons.length ? ["", "<b>Setup checks:</b>", ...details.reasons.map((reason) => `• ${esc(String(reason))}`)] : []),
-    "",
-    "<i>Signal alert only — no trade is executed by the machine. Manage risk independently.</i>",
+    `<b>SL:</b> ${fmt(signal.sl)}`,
+    `<b>TP:</b> ${fmt(signal.tp1)}`,
   ].join("\n");
 
   let sent = 0, failed = 0, skipped = 0;

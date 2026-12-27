@@ -3,6 +3,8 @@ import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, str
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
 import { storeCryptoWindows } from "./lib/coinbase.ts";
 import { runCryptoBackfill } from "./lib/crypto_backfill.ts";
+import { scanCryptoResearch } from "./lib/crypto_scanner.ts";
+import { setupDiagnostics as bbrSetupDiagnostics } from "./engine/strategies/bbr_fvg.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import { runSegment, newState } from "./engine/backtest.ts";
 import type { NewsEvent } from "./engine/types.ts";
@@ -291,6 +293,7 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       await heartbeat(db, "signal_scanner", "warning", { reason: "latest_candle_mismatch", last_bar: latest.t });
       return { status: "data_mismatch" };
     }
+    const setupChecks = bbrSetupDiagnostics(entry);
 
     if (engine.news.mode !== "adaptive" && !calendarReady) {
       await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_unavailable", last_bar: latest.t });
@@ -394,12 +397,77 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
     await heartbeat(db, "signal_scanner", "ok", {
       result, signal_ids: createdSignals, setup_candle: newSetup ? latest.t : null,
       last_bar: latest.t, setups_seen: run.state.counts["bbr_fvg:setups"] ?? 0,
-      setup_alert: setupAlert, telegram,
+      setup_alert: setupAlert, setup_checks: setupChecks, telegram,
     });
     return { status: result, signal_ids: createdSignals, setup_alert: setupAlert, telegram, last_bar: latest.t };
   } finally {
     await db.rpc("machine_unlock", { p_name: "signal_scanner" });
   }
+}
+
+/**
+ * Send idempotent start/end notifications for each configured trading session.
+ * Sessions are informational for BTC research and never gate the 24/7 BTC scanner.
+ * Only Admin/Super Admin Telegram links receive these machine alerts.
+ */
+async function notifySessionTransitions(db: DB, secret: string, controls: Awaited<ReturnType<typeof loadSettings>>["controls"], now: Date) {
+  if (!controls.telegram_machine_alerts || !controls.master) return { status: "off" };
+  const { data: setting, error } = await db.from("machine_settings").select("value").eq("key", "sessions").maybeSingle();
+  if (error) throw new Error("load trading sessions: " + error.message);
+  const value = (setting?.value ?? {}) as { list?: Array<{ key?: string; name?: string; tz?: string; start?: string; end?: string }> };
+  const sessions = Array.isArray(value.list) ? value.list : [];
+  const partsFor = (date: Date, tz: string) => new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date).reduce((acc, part) => ({ ...acc, [part.type]: part.value }), {} as Record<string, string>);
+  let sent = 0, due = 0;
+  for (const session of sessions) {
+    if (!session.key || !session.name || !session.tz || !session.start || !session.end) continue;
+    const local = partsFor(now, session.tz);
+    // FX sessions are weekday sessions; never announce a weekend as an active market session.
+    if (local.weekday === "Sat" || local.weekday === "Sun") continue;
+    const localDate = local.year + "-" + local.month + "-" + local.day;
+    const minuteOfDay = Number(local.hour) * 60 + Number(local.minute);
+    for (const phase of ["start", "end"] as const) {
+      const scheduled = phase === "start" ? session.start : session.end;
+      const [hour, minute] = scheduled.split(":").map(Number);
+      if (!Number.isFinite(hour) || !Number.isFinite(minute)) continue;
+      const delta = minuteOfDay - (hour * 60 + minute);
+      // Cron runs every minute. A short grace window catches a delayed tick without sending stale alerts.
+      if (delta < 0 || delta > 3) continue;
+      const eventKey = `session:${session.key}:${localDate}:${phase}`;
+      const { data: prior, error: priorError } = await db.from("machine_alert_events")
+        .select("status").eq("event_key", eventKey).maybeSingle();
+      if (priorError) throw new Error("load session alert state: " + priorError.message);
+      if (prior?.status === "sent") continue;
+      due++;
+      const eventAt = new Date(now.getTime() - delta * 60_000);
+      const mogadishu = partsFor(eventAt, "Africa/Mogadishu");
+      const mogadishuTime = mogadishu.hour + ":" + mogadishu.minute;
+      const started = phase === "start";
+      const message = [
+        started ? "🟢 <b>" + session.name.toUpperCase() + " SESSION STARTED</b>" : "🔴 <b>" + session.name.toUpperCase() + " SESSION ENDED</b>",
+        "",
+        "Session time: <b>" + scheduled + " " + session.tz + "</b>",
+        "Mogadishu time: <b>" + mogadishuTime + "</b>",
+        started ? "The session is now open." : "The session is now closed.",
+      ].join("\n");
+      const response = await fetch((Deno.env.get("SUPABASE_URL") ?? "") + "/functions/v1/telegram-bot", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-machine-secret": secret },
+        body: JSON.stringify({ action: "machine_alert", event_key: eventKey, state_key: "session_" + phase, message }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const result = await response.json().catch(() => ({ ok: false, status: response.status }));
+      if (!response.ok || result?.ok !== true) {
+        await log(db, "session_alerts", "warning", "Session Telegram notification failed", { event_key: eventKey, response: result }).catch(() => {});
+      } else {
+        sent += Number(result.sent ?? 0);
+      }
+    }
+  }
+  await heartbeat(db, "session_alerts", "ok", { sent, due, checked_at: now.toISOString() });
+  return { status: "ok", sent, due };
 }
 
 /** Send one Telegram warning per machine-state transition; retries failed deliveries without cron spam. */
@@ -531,16 +599,28 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
 async function tick(secret: string) {
   const db = serviceDb();
   const started = Date.now();
-  const { engine, controls } = await loadSettings(db);
+  const { engine, controls, btc } = await loadSettings(db);
   const phase = marketPhase(engine.market_hours, new Date(started));
   const result: Record<string, unknown> = { version: ENGINE_VERSION, market: phase };
   result.market_data = await marketData(db, new Date(started));
-  // Crypto is backtest-only. Candidate scanning, customer signals, Telegram and execution stay OFF.
-  await heartbeat(db, "crypto_signal_scanner", "off", {
-    reason: "Crypto is configured for private BTCUSD backtesting only; scanner and all delivery are disabled.",
-    at: new Date().toISOString(), symbols: ["BTCUSD"], customer_delivery: false, telegram_delivery: false, execution: false,
-  });
-  result.crypto_signal_scanner = { status: "off", reason: "backtest_only" };
+  // BTCUSD is a private 24/7 research scanner. London/New York/Asia labels are informational; TEST SIGNALs go to admins only.
+  // It never creates customer trading_signals, never delivers to members, and never executes orders.
+  // Existing BTC research trades must keep monitoring even if global switches pause new entries.
+  // The per-setup switches only stop new setups; an already OPEN trade is still tracked to TP/SL.
+  // BTC private-research entries use the machine controls, not the XAUUSD/customer signal-delivery switch.
+  const btcCanOpen = controls.master && controls.auto && controls.scanner;
+  const btcRuntimeSettings = { ...btc, allow_new_setups: btcCanOpen };
+  try {
+    result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine, btcRuntimeSettings, secret);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await log(db, "crypto_signal_scanner", "error", message).catch(() => {});
+    await heartbeat(db, "crypto_signal_scanner", "error", {
+      error: message, at: new Date().toISOString(), symbol: "BTCUSD",
+      customer_delivery: false, member_telegram_delivery: false, execution: false,
+    }).catch(() => {});
+    result.crypto_signal_scanner = { status: "error", error: message };
+  }
   const calendar = await syncNewsCalendar(db, Date.now());
   result.news_calendar = calendar;
   if (phase !== "open") {
@@ -559,6 +639,7 @@ async function tick(secret: string) {
     }
   }
   await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner, phase).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
+  result.session_alerts = await notifySessionTransitions(db, secret, controls, new Date()).catch(async (error) => { const message = error instanceof Error ? error.message : String(error); await log(db, "session_alerts", "error", message).catch(() => {}); return { status: "error", error: message }; });
   await ensureDailyBacktest(db, engine.market_hours).catch(async (error) => { await log(db, "daily_backtest", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   if (!controls.backtesting) {
     result.backtester = "off";

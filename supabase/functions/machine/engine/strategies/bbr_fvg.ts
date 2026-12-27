@@ -9,10 +9,11 @@ import type { Candles, Dir, Params } from "../types.ts";
 import { num, type Strategy } from "./common.ts";
 
 export interface Signal { dir: Dir; entry: number; sl: number }
+export interface SetupDiagnostics { dir: Dir; trend: boolean; breaker: boolean; fvg: boolean; wickRejection: boolean; rangeBreak: boolean; waitingBreakout: boolean; waitingRetest: boolean }
 interface Zone { hi: number; lo: number; at: number; ob: number; used: boolean }
 
 /** Signals by candle index, for one direction. */
-function scan(c: Candles, d: Dir, out: Map<number, Signal[]>) {
+function scan(c: Candles, d: Dir, out: Map<number, Signal[]>, diagnostics?: Map<number, SetupDiagnostics[]>) {
   const o = c.o.map((v) => v * d), cl = c.c.map((v) => v * d);
   const h = d === 1 ? c.h : c.l.map((v) => -v), l = d === 1 ? c.l : c.h.map((v) => -v);
   let atr = 0, bsh = NaN, bsl = NaN, bias = 0, msh = NaN;
@@ -82,6 +83,16 @@ function scan(c: Candles, d: Dir, out: Map<number, Signal[]>) {
         }
       }
     }
+    if (diagnostics) {
+      const breaker = brs.some((b) => i - b.at >= 0 && i - b.at <= 100);
+      const fvg = brs.some((b) => i - b.at >= 0 && i - b.at <= 100 && fvs.some((f) =>
+        i - f.at <= 100 && f.at >= b.ob && f.at < i && Math.max(f.lo - b.hi, b.lo - f.hi, 0) <= atr
+      ));
+      const rangeBreak = (out.get(i) ?? []).some((signal) => signal.dir === d);
+      const row = diagnostics.get(i) ?? [];
+      row.push({ dir: d, trend: bias === 1, breaker, fvg, wickRejection: Math.min(o[i], cl[i]) - l[i] >= 0.5 * (h[i] - l[i]), rangeBreak, waitingBreakout: state === 1, waitingRetest: state === 2 });
+      diagnostics.set(i, row);
+    }
   }
 }
 
@@ -103,6 +114,15 @@ export function signals(c: Candles): Map<number, Signal[]> {
     cache.set(c, out);
   }
   return out;
+}
+
+/** Latest closed-candle BBR/FVG stages, computed by the same state machine as the strategy. */
+export function setupDiagnostics(c: Candles): SetupDiagnostics[] {
+  const out = new Map<number, Signal[]>();
+  const states = new Map<number, SetupDiagnostics[]>();
+  scan(c, 1, out, states);
+  scan(c, -1, out, states);
+  return states.get(c.t.length - 1) ?? [];
 }
 
 export const bbrFvg: Strategy = {

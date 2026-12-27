@@ -18,6 +18,7 @@ const num = (min: number, max: number) => z.preprocess((value) => (value === "" 
 const optionalNum = (min: number, max: number) => z.preprocess((value) => (value === "" || value === undefined ? null : value), z.coerce.number().min(min).max(max).nullable());
 
 export const SETTING_SCHEMAS = {
+  btc: z.object({ visibility: z.enum(["private", "public"]), day_trade_enabled: z.boolean(), scalp_enabled: z.boolean() }),
   controls: z.object({
     master: z.boolean(), auto: z.boolean(), scanner: z.boolean(), signals: z.boolean(), telegram: z.boolean(), telegram_machine_alerts: z.boolean(), backtesting: z.boolean(), daily_backtest: z.boolean(),
   }),
@@ -64,6 +65,7 @@ export type SettingKey = keyof typeof SETTING_SCHEMAS;
 export const isSettingKey = (key: string): key is SettingKey => key in SETTING_SCHEMAS;
 
 export type MachineSettings = {
+  btc: z.infer<(typeof SETTING_SCHEMAS)["btc"]>;
   controls: z.infer<(typeof SETTING_SCHEMAS)["controls"]>;
   consensus: z.infer<(typeof SETTING_SCHEMAS)["consensus"]>;
   risk: z.infer<(typeof SETTING_SCHEMAS)["risk"]>;
@@ -77,6 +79,7 @@ export type MachineSettings = {
 
 /** Used only if a row is missing; the same values the migration inserts. */
 export const DEFAULT_SETTINGS: MachineSettings = {
+  btc: { visibility: "private", day_trade_enabled: true, scalp_enabled: true },
   controls: { master: false, auto: false, scanner: false, signals: false, telegram: false, telegram_machine_alerts: false, backtesting: false, daily_backtest: true },
   consensus: { mode: "strict", min_agree: 3 },
   risk: { min_rr: 2, max_signals_per_day: 3, atr_period: 14, sl_atr_min: 0.5, sl_atr_max: 3, max_spread_points: null, late_entry_atr: 0.5, stale_data_seconds: 120 },

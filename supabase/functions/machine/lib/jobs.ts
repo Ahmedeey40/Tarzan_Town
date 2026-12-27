@@ -167,8 +167,39 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   }
   let cpu = 0;
 
-  // 1. Download the history the job needs: the archive (AlgoSpecial) where it exists, then the live windows (biquote).
-  if (state.phase === "data") {
+  // 1. Crypto waits for its independently managed Binance backfill; XAUUSD retains its existing providers.
+  if (state.phase === "data" && (job.symbol || SYMBOL) !== SYMBOL) {
+    const symbol = job.symbol;
+    const required = frames(state);
+    const { data: progressRows, error: progressError } = await db.from("crypto_backfill_progress")
+      .select("tf,status").eq("symbol", symbol).in("tf", required.map((item) => item.tf));
+    if (progressError) throw new Error("load crypto backfill progress: " + progressError.message);
+    const complete = new Set((progressRows ?? []).filter((row: { status: string }) => row.status === "complete").map((row: { tf: string }) => row.tf));
+    state.chunksTotal = required.length;
+    state.chunksDone = required.filter((item) => complete.has(item.tf)).length;
+    if (state.chunksDone < state.chunksTotal) {
+      await save(db, job, { state, progress: Math.min(19, Math.round((state.chunksDone / Math.max(state.chunksTotal, 1)) * 19)) });
+      return true;
+    }
+    const lines: string[] = [];
+    const gaps: string[] = [];
+    for (const { tf, from } of required) {
+      const share = await coverage(db, symbol, tf, from, state.to!);
+      lines.push(tf + " " + Math.round(share * 100) + "%");
+      if (share < 0.7) gaps.push(tf + " " + Math.round(share * 100) + "%");
+    }
+    state.notes!.push("Binance Public Spot 24/7 historical coverage: " + lines.join(", ") + ".");
+    if (gaps.length) {
+      const message = "Crypto backtest stopped: candle coverage is too low (" + gaps.join(", ") + "; minimum 70%). Finish or extend historical backfill before testing this period.";
+      await save(db, job, { status: "failed", error: message, state, progress: 20 });
+      await log(db, "backtester", "warning", message, { job: job.id, symbol });
+      return false;
+    }
+    state.phase = "run";
+    await save(db, job, { state, progress: 20 });
+  }
+
+  if (state.phase === "data" && (job.symbol || SYMBOL) === SYMBOL) {
     if (!state.archiveEnd) {
       state.archiveEnd = {};
       for (const { tf } of frames(state)) state.archiveEnd[tf] = await historyEnd(SYMBOL, tf);
@@ -235,17 +266,19 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   }
 
   // 2. Replay segment after segment.
-  const { data: newsRows } = await db.from("news_events").select("name, country, impact, scheduled_at").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString());
-  const news: NewsEvent[] = (newsRows ?? []).map((n: { name: string; country: string; impact: "low" | "medium" | "high"; scheduled_at: string }) => ({ name: n.name, country: n.country, impact: n.impact, at: Date.parse(n.scheduled_at) }));
+  const newsRows = (job.symbol || SYMBOL) === SYMBOL
+    ? await db.from("news_events").select("name, country, impact, scheduled_at").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString())
+    : { data: [] };
+  const news: NewsEvent[] = (newsRows.data ?? []).map((n: { name: string; country: string; impact: "low" | "medium" | "high"; scheduled_at: string }) => ({ name: n.name, country: n.country, impact: n.impact, at: Date.parse(n.scheduled_at) }));
   while (state.phase === "run" && Date.now() < budget.deadline - 5000 && cpu < budget.cpuMs) {
     const tf = state.tfs![state.tfIndex!];
     const set = frameSet(tf);
     const segFrom = state.cursor!;
     const segTo = Math.min(segFrom + SEGMENT_DAYS[tf] * DAY, state.to!);
     const [entry, setup, context] = await Promise.all([
-      candles(db, SYMBOL, set.entry, segFrom - warmupMs(set.entry, "entry"), segTo),
-      candles(db, SYMBOL, set.setup, segFrom - warmupMs(set.setup, "setup"), segTo),
-      candles(db, SYMBOL, set.context, segFrom - warmupMs(set.context, "context"), segTo),
+      candles(db, job.symbol || SYMBOL, set.entry, segFrom - warmupMs(set.entry, "entry"), segTo),
+      candles(db, job.symbol || SYMBOL, set.setup, segFrom - warmupMs(set.setup, "setup"), segTo),
+      candles(db, job.symbol || SYMBOL, set.context, segFrom - warmupMs(set.context, "context"), segTo),
     ]);
     const final = segTo >= state.to!;
     const started = performance.now();
@@ -256,7 +289,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     cpu += performance.now() - started;
     if (out.trades.length) {
       for (let k = 0; k < out.trades.length; k += 500) {
-        await must(db.from("backtest_trades").insert(out.trades.slice(k, k + 500).map((t) => toTrade(job.id, t))), "store trades");
+        await must(db.from("backtest_trades").insert(out.trades.slice(k, k + 500).map((t) => toTrade(job.id, t, job.symbol || SYMBOL))), "store trades");
       }
       state.trades = (state.trades ?? 0) + out.trades.length;
     }

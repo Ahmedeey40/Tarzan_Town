@@ -157,9 +157,9 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     state = start(job, live.settings, live.params);
     state.versions = Object.fromEntries(job.strategy_keys.filter((key) => key in live.versions).map((key) => [key, live.versions[key]]));
     const symbol = job.symbol || SYMBOL;
-    const validCryptoJob = symbol === SYMBOL || (["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"].includes(symbol) && job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"));
+    const validCryptoJob = symbol === SYMBOL || symbol === "BTCUSD" && job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"));
     if (!validCryptoJob) {
-      await save(db, job, { status: "failed", error: "Crypto backtests require BTC/ETH/SOL/BNB, crypto_trend and M5/M15 only.", state });
+      await save(db, job, { status: "failed", error: "Crypto backtests require BTCUSD, crypto_trend and M5/M15 only.", state });
       return false;
     }
     if (!state.tfs!.length || !job.strategy_keys.some((key) => BUILT.has(key))) {
@@ -194,7 +194,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       lines.push(tf + " " + Math.round(share * 100) + "%");
       if (share < 0.7) gaps.push(tf + " " + Math.round(share * 100) + "%");
     }
-    state.notes!.push("Binance Public Spot 24/7 historical coverage: " + lines.join(", ") + ".");
+    state.notes!.push("Coinbase Exchange BTC-USD 24/7 historical coverage: " + lines.join(", ") + ".");
     if (gaps.length) {
       const message = "Crypto backtest stopped: candle coverage is too low (" + gaps.join(", ") + "; minimum 70%). Finish or extend historical backfill before testing this period.";
       await save(db, job, { status: "failed", error: message, state, progress: 20 });
@@ -333,7 +333,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       engine_version: ENGINE_VERSION,
       symbol: job.symbol || SYMBOL,
       market: (job.symbol || SYMBOL) === SYMBOL ? "XAUUSD" : "Crypto Spot 24/7",
-      data_source: (job.symbol || SYMBOL) === SYMBOL ? "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io (MetaTrader 5)" : "Binance Public Spot API OHLCV (UTC)",
+      data_source: (job.symbol || SYMBOL) === SYMBOL ? "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io (MetaTrader 5)" : "Coinbase Exchange BTC-USD OHLCV (UTC)",
       cost_model: (job.symbol || SYMBOL) === SYMBOL ? "broker spread/slippage/commission settings" : "spread zero; slippage/commission excluded unless configured",
       period: { from: new Date(state.from!).toISOString().slice(0, 10), to: new Date(state.to! - DAY).toISOString().slice(0, 10) },
       timeframes: state.tfs,

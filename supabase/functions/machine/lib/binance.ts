@@ -41,20 +41,30 @@ export async function storeCryptoWindows(db: DB, now: Date): Promise<Record<stri
   }
   const frames = dueCryptoFrames(now);
   if (!frames.length) return { status:"not_due", symbols:instruments.length, stored:0 };
+  const {data: beat} = await db.from("worker_heartbeats").select("info").eq("worker","crypto_market_data").maybeSingle();
+  const previous = (beat?.info ?? {}) as Record<string,unknown>;
+  const cursor = Number.isInteger(previous.cursor) && Number(previous.cursor) >= 0 ? Number(previous.cursor) % instruments.length : 0;
+  // Rotate a small batch each cron tick so a larger admin-managed universe never exceeds the Edge Function budget.
+  const batch = Array.from({length:Math.min(4,instruments.length)},(_,i)=>instruments[(cursor+i)%instruments.length]);
+  const nextCursor = (cursor + batch.length) % instruments.length;
+  const tasks = batch.flatMap((instrument)=>frames.map((tf)=>({instrument,tf})));
   let stored = 0;
+  let next = 0;
   const failures: {symbol:string;tf:TF;error:string}[] = [];
-  for (const instrument of instruments) {
-    if (!/^[A-Z0-9]{5,24}$/.test(instrument.symbol)) {
-      failures.push({symbol:instrument.symbol,tf:frames[0],error:"Invalid exchange symbol"});
-      continue;
-    }
-    for (const tf of frames) {
+  const worker = async () => {
+    while (next < tasks.length) {
+      const task = tasks[next++];
+      const {instrument,tf} = task;
+      if (!/^[A-Z0-9]{5,24}$/.test(instrument.symbol)) {
+        failures.push({symbol:instrument.symbol,tf,error:"Invalid exchange symbol"});
+        continue;
+      }
       try {
         const url = new URL(BASE);
         url.searchParams.set("symbol", instrument.symbol);
         url.searchParams.set("interval", INTERVAL[tf]);
         url.searchParams.set("limit", "500");
-        const response = await fetch(url, { headers:{accept:"application/json"}, signal:AbortSignal.timeout(12_000) });
+        const response = await fetch(url, { headers:{accept:"application/json"}, signal:AbortSignal.timeout(8_000) });
         if (!response.ok) throw new Error(`Binance HTTP ${response.status}`);
         const payload: unknown = await response.json();
         const rows = parseKlineRows(payload, instrument.symbol, tf, now.getTime());
@@ -66,12 +76,13 @@ export async function storeCryptoWindows(db: DB, now: Date): Promise<Record<stri
         failures.push({symbol:instrument.symbol,tf,error:error instanceof Error?error.message:String(error)});
       }
     }
-  }
+  };
+  await Promise.all(Array.from({length:Math.min(6,tasks.length)},()=>worker()));
   const status = failures.length ? (stored ? "partial" : "error") : "ok";
   await db.from("worker_heartbeats").upsert({
     worker:"crypto_market_data",status,last_seen:now.toISOString(),
-    info:{provider:"Binance Public Spot API",symbols:instruments.length,timeframes:frames,stored,failures:failures.slice(0,20),at:now.toISOString()},
+    info:{provider:"Binance Public Spot API",symbols:instruments.length,batch:batch.map(x=>x.symbol),cursor:nextCursor,timeframes:frames,stored,failures:failures.slice(0,20),at:now.toISOString()},
   });
   if(failures.length) throw new Error(`Binance ingestion had ${failures.length} symbol/timeframe failures; ${stored} candles stored. First: ${failures[0].symbol} ${failures[0].tf}: ${failures[0].error}`);
-  return {status,provider:"Binance Public Spot API",symbols:instruments.length,timeframes:frames,stored};
+  return {status,provider:"Binance Public Spot API",symbols:instruments.length,batch:batch.map(x=>x.symbol),cursor:nextCursor,timeframes:frames,stored};
 }

@@ -222,7 +222,9 @@ export function JobForm({ strategies, labels }: {
   const toggle = (name: "strategy_keys" | "timeframes", value: string) =>
     setJob((current) => {
       const next = current[name].includes(value) ? current[name].filter((item) => item !== value) : [...current[name], value];
-      if (name === "strategy_keys" && next.length === 1 && next[0] === "bbr_fvg") return { ...current, strategy_keys: next, timeframes: ["M5"] };
+      if (name === "strategy_keys" && next.includes("bbr_fvg") && !current.strategy_keys.includes("bbr_fvg")) {
+        return { ...current, strategy_keys: next, timeframes: current.timeframes.includes("M5") ? current.timeframes : ["M5", ...current.timeframes] };
+      }
       if (name === "strategy_keys" && current.strategy_keys.includes("bbr_fvg") && !next.includes("bbr_fvg") && current.strategy_keys.length === 1) return { ...current, strategy_keys: next, timeframes: ["H4"] };
       return { ...current, [name]: next };
     });

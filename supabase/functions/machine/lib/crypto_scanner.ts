@@ -114,6 +114,29 @@ async function monitorOpenTrade(db: DB, secret: string, kind: SetupKind, tf: "M5
   return {status:outcome,trade_id:trade.id,result_r:r};
 }
 
+async function retryClosedTradeAlerts(db: DB, secret: string, now: number) {
+  const since=new Date(now-2*DAY).toISOString();
+  const {data:closed,error}=await db.from("btc_research_trades").select("id,setup_type,direction,entry,exit_price,rr,result_r,status,closed_at")
+    .in("status",["TP_HIT","SL_HIT"]).gte("closed_at",since).order("closed_at",{ascending:false}).limit(30);
+  if(error) throw new Error("load BTC closed trades for Telegram retry: "+error.message);
+  let retried=0;
+  for(const trade of closed??[]) {
+    const outcome=trade.status as "TP_HIT"|"SL_HIT";
+    const eventKey="btc-trade:"+trade.id+":"+outcome;
+    const {data:prior}=await db.from("machine_alert_events").select("status").eq("event_key",eventKey).maybeSingle();
+    if(prior?.status==="sent") continue;
+    const kind=trade.setup_type==="day_trade"?"DAY TRADE":"SCALP";
+    const r=Number(trade.result_r??(outcome==="TP_HIT"?trade.rr:-1));
+    const won=outcome==="TP_HIT";
+    const message=won
+      ? ["🎉 <b>BTCUSD "+kind+" · TARGET HIT</b>","",String(trade.direction).toUpperCase()+" · +"+r.toFixed(2)+"R","Entry: $"+Number(trade.entry).toFixed(2),"Exit: $"+Number(trade.exit_price).toFixed(2),"","Nice result. The setup is closed and the scanner is looking for the next valid opportunity."].join("\\n")
+      : ["💪 <b>BTCUSD "+kind+" · STOP LOSS HIT</b>","",String(trade.direction).toUpperCase()+" · -1.00R","Entry: $"+Number(trade.entry).toFixed(2),"Exit: $"+Number(trade.exit_price).toFixed(2),"","One trade does not define the process. The setup is closed; the scanner will wait for the next valid opportunity."].join("\\n");
+    await notify(secret,eventKey,"btc_trade_closed",message);
+    retried++;
+  }
+  return retried;
+}
+
 async function openTrade(db: DB, secret: string, setup: Setup) {
   const {data:existing,error}=await db.from("btc_research_trades").select("id").eq("setup_type",setup.kind).eq("status","OPEN").maybeSingle();
   if(error) throw new Error("check existing BTC trade: "+error.message);
@@ -198,6 +221,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
       monitorOpenTrade(db,secret,"day_trade","M15"),
       monitorOpenTrade(db,secret,"scalp","M5"),
     ]);
+    const closeAlertsRetried=await retryClosedTradeAlerts(db,secret,now);
     const dayEnabled=btc.day_trade_enabled===true, scalpEnabled=btc.scalp_enabled===true;
     const strategyState=await strategyParams(db);
     const params=strategyState.params.crypto_trend ?? {};
@@ -207,10 +231,10 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     ]);
     await heartbeat(db,"crypto_signal_scanner","ok",{
       symbol:"BTCUSD",provider:"Coinbase Exchange BTC-USD",mode:"private_research",
-      day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},
+      day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried,
       customer_delivery:false,member_telegram_delivery:false,execution:false,at:new Date(now).toISOString(),
     });
-    return {status:"ok",day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor}};
+    return {status:"ok",day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried};
   } finally {
     await db.rpc("machine_unlock",{p_name:"btc_trade_lifecycle"});
   }

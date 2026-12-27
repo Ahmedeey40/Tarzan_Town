@@ -81,7 +81,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
   const [{ data: latest }, { data: previous }] = await Promise.all([
     db.from("market_candles").select("t").eq("symbol", "BTCUSD").eq("tf", "M15")
       .order("t", { ascending: false }).limit(1).maybeSingle(),
-    db.from("worker_heartbeats").select("info").eq("worker", "crypto_signal_scanner").maybeSingle(),
+    db.from("worker_heartbeats").select("status,info").eq("worker", "crypto_signal_scanner").maybeSingle(),
   ]);
   if (!latest?.t) {
     await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "no_m15_data", session: "New York" });
@@ -95,7 +95,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     return { status: "stale", last_bar: latest.t, scanned: 0, candidates: 0 };
   }
   const previousInfo = (previous?.info ?? {}) as Record<string, unknown>;
-  if (previousInfo.last_bar === latest.t) {
+  if (previousInfo.last_bar === latest.t && previous?.status !== "candidate_saved_alert_not_sent") {
     await heartbeat(db, "crypto_signal_scanner", "idle", {
       mode: "private_admin_test", provider: "Coinbase Exchange BTC-USD", symbol: "BTCUSD",
       session: "New York", last_bar: latest.t, scanned: 0, candidates: 0,
@@ -123,7 +123,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
   }
 
   const run = runSegment({
-    entry, setup, context, from: entry.t[0], to: lastOpen + 1,
+    entry, setup, context, from: lastOpen, to: lastOpen + 1,
     strategies: ["crypto_trend"], params: strategyState.params, settings, news: [],
     // Coinbase candles do not provide bid/ask spread; this test output is not an executable fill.
     costs: { spread: null, minSpread: 0, slippage: 0, commission: 0 },

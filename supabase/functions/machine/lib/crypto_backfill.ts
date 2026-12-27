@@ -1,17 +1,16 @@
-// Bounded, resumable historical Crypto OHLCV backfill from Binance public Spot klines.
-// Research/testing only. This worker never creates customer signals or executes trades.
+// Resumable 120-day Coinbase BTC-USD history import for private backtesting research only.
+// This worker never creates customer signals, redistributes data, or executes trades.
 import type { DB } from "./db.ts";
 import { heartbeat, log, must } from "./db.ts";
-import { parseKlineRows } from "./binance.ts";
+import { aggregateH4, parseCoinbaseCandles } from "./coinbase.ts";
 import { TF_MS, type TF } from "../engine/types.ts";
 
-const BASE = "https://data-api.binance.vision/api/v3/klines";
-const SOURCE = "binance_public";
-const FRAMES: TF[] = ["M5", "M15", "H1", "H4"];
+const BASE = "https://api.exchange.coinbase.com/products/BTC-USD/candles";
+const FRAMES: TF[] = ["M5", "M15", "H1"];
 const HISTORY_DAYS = 120;
 const REQUESTS_PER_TICK = 4;
-const LIMIT = 1000;
-const INTERVAL: Record<TF, string> = { M1:"1m", M5:"5m", M15:"15m", M30:"30m", H1:"1h", H4:"4h", D1:"1d" };
+const LIMIT = 300;
+const GRANULARITY: Record<string, number> = { M5: 300, M15: 900, H1: 3600 };
 
 export function backfillWindow(nowMs: number, tf: TF, days = HISTORY_DAYS) {
   const duration = TF_MS[tf];
@@ -20,118 +19,90 @@ export function backfillWindow(nowMs: number, tf: TF, days = HISTORY_DAYS) {
   return { start, targetEnd };
 }
 
-export function nextBackfillCursor(lastOpenMs: number, tf: TF) {
-  return lastOpenMs + TF_MS[tf];
-}
+type ProgressRow = { symbol: string; tf: TF; next_start_ms: number; target_end_ms: number; status: string; candles_stored: number };
 
-type ProgressRow = {
-  symbol: string; tf: TF; next_start_ms: number; target_end_ms: number;
-  status: string; candles_stored: number;
-};
-
-async function ensureTasks(db: DB, nowMs: number, symbols: string[]) {
-  for (const symbol of symbols) {
-    for (const tf of FRAMES) {
-      const window = backfillWindow(nowMs, tf);
-      const { error } = await db.from("crypto_backfill_progress").upsert({
-        symbol, tf, start_ms: window.start, next_start_ms: window.start,
-        target_end_ms: window.targetEnd, status: "pending", candles_stored: 0,
-        last_error: null,
-      }, { onConflict: "symbol,tf", ignoreDuplicates: true });
-      if (error) throw new Error("initialize crypto backfill " + symbol + " " + tf + ": " + error.message);
-    }
+async function ensureTasks(db: DB, nowMs: number) {
+  for (const tf of FRAMES) {
+    const window = backfillWindow(nowMs, tf);
+    const { error } = await db.from("crypto_backfill_progress").upsert({ symbol: "BTCUSD", tf,
+      start_ms: window.start, next_start_ms: window.start, target_end_ms: window.targetEnd,
+      status: "pending", candles_stored: 0, last_error: null }, { onConflict: "symbol,tf", ignoreDuplicates: true });
+    if (error) throw new Error("initialize BTCUSD backfill " + tf + ": " + error.message);
   }
 }
 
-async function fetchChunk(symbol: string, tf: TF, from: number, to: number, nowMs: number) {
+async function fetchChunk(tf: TF, from: number, to: number, nowMs: number) {
+  const duration = TF_MS[tf];
+  const chunkEnd = Math.min(to, from + duration * LIMIT);
   const url = new URL(BASE);
-  url.searchParams.set("symbol", symbol);
-  url.searchParams.set("interval", INTERVAL[tf]);
-  url.searchParams.set("startTime", String(from));
-  url.searchParams.set("endTime", String(to - 1));
-  url.searchParams.set("limit", String(LIMIT));
-  const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(8_000) });
-  if (!response.ok) throw new Error("Binance HTTP " + response.status);
-  const payload: unknown = await response.json();
-  if (!Array.isArray(payload)) throw new Error("Invalid Binance historical klines response");
-  const rows = parseKlineRows(payload, symbol, tf, nowMs);
-  return rows;
+  url.searchParams.set("granularity", String(GRANULARITY[tf]));
+  url.searchParams.set("start", new Date(from).toISOString());
+  url.searchParams.set("end", new Date(chunkEnd).toISOString());
+  const response = await fetch(url, { headers: { accept: "application/json", "user-agent": "TarzanTown-Private-Research/1.0" }, signal: AbortSignal.timeout(8_000) });
+  if (!response.ok) throw new Error("Coinbase HTTP " + response.status);
+  const rows = parseCoinbaseCandles(await response.json(), tf, nowMs, from, chunkEnd);
+  return { rows, next: chunkEnd };
 }
 
 export async function runCryptoBackfill(db: DB, now: Date) {
   const nowMs = now.getTime();
-  const { data: instruments, error: instrumentError } = await db.from("market_instruments")
-    .select("symbol").eq("asset_class", "crypto").eq("enabled", true).order("priority").limit(30);
-  if (instrumentError) throw new Error("load crypto backfill instruments: " + instrumentError.message);
-  const symbols = (instruments ?? []).map((row: { symbol: string }) => row.symbol)
-    .filter((symbol: string) => /^[A-Z0-9]{5,24}$/.test(symbol));
-  if (!symbols.length) {
-    await heartbeat(db, "crypto_historical_backfill", "off", { reason: "No enabled crypto instruments." });
-    return { status: "no_instruments", requests: 0, completed: 0 };
+  const { data: instrument, error: instrumentError } = await db.from("market_instruments").select("symbol")
+    .eq("symbol", "BTCUSD").eq("asset_class", "crypto").eq("enabled", true).maybeSingle();
+  if (instrumentError) throw new Error("load BTCUSD backfill instrument: " + instrumentError.message);
+  if (!instrument) {
+    await heartbeat(db, "crypto_historical_backfill", "off", { reason: "BTCUSD is disabled; other crypto symbols are intentionally excluded." });
+    return { status: "off", requests: 0, completed: 0 };
   }
-
   const { data: locked } = await db.rpc("machine_lock", { p_name: "crypto_historical_backfill", p_seconds: 40 });
   if (locked !== true) return { status: "busy", requests: 0, completed: 0 };
-
   try {
-    await ensureTasks(db, nowMs, symbols);
+    await ensureTasks(db, nowMs);
     const { data: pending, error } = await db.from("crypto_backfill_progress").select("*")
-      .in("symbol", symbols).in("tf", FRAMES).neq("status", "complete")
+      .eq("symbol", "BTCUSD").in("tf", FRAMES).neq("status", "complete")
       .order("updated_at", { ascending: true }).limit(REQUESTS_PER_TICK);
-    if (error) throw new Error("load crypto backfill queue: " + error.message);
-
-    let requests = 0;
-    let stored = 0;
-    let completed = 0;
+    if (error) throw new Error("load BTCUSD backfill queue: " + error.message);
+    let requests = 0, stored = 0;
     const failures: string[] = [];
     for (const row of (pending ?? []) as ProgressRow[]) {
       if (requests >= REQUESTS_PER_TICK) break;
       if (row.next_start_ms >= row.target_end_ms) {
         await db.from("crypto_backfill_progress").update({ status: "complete", last_error: null }).eq("symbol", row.symbol).eq("tf", row.tf);
-        completed++;
         continue;
       }
       requests++;
       try {
-        const candles = await fetchChunk(row.symbol, row.tf, row.next_start_ms, row.target_end_ms, nowMs);
-        if (candles.length) {
-          const { error: saveError } = await db.from("market_candles").upsert(candles, {
-            onConflict: "symbol,tf,t", ignoreDuplicates: true,
-          });
-          if (saveError) throw new Error("save candles: " + saveError.message);
+        const { rows, next } = await fetchChunk(row.tf, row.next_start_ms, row.target_end_ms, nowMs);
+        if (rows.length) await must(db.from("market_candles").upsert(rows, { onConflict: "symbol,tf,t", ignoreDuplicates: true }), "save Coinbase " + row.tf + " candles");
+        if (row.tf === "H1" && rows.length) {
+          const h4 = aggregateH4(rows);
+          if (h4.length) await must(db.from("market_candles").upsert(h4, { onConflict: "symbol,tf,t", ignoreDuplicates: true }), "save derived BTCUSD H4 candles");
         }
-        const next = candles.length ? nextBackfillCursor(Date.parse(candles[candles.length - 1].t), row.tf) : row.target_end_ms;
-        const finished = next >= row.target_end_ms || candles.length < LIMIT;
+        const finished = next >= row.target_end_ms;
         const { error: updateError } = await db.from("crypto_backfill_progress").update({
-          next_start_ms: Math.min(next, row.target_end_ms),
-          candles_stored: row.candles_stored + candles.length,
-          status: finished ? "complete" : "pending",
-          last_error: null,
-          updated_at: now.toISOString(),
+          next_start_ms: next, candles_stored: row.candles_stored + rows.length,
+          status: finished ? "complete" : "pending", last_error: null, updated_at: now.toISOString(),
         }).eq("symbol", row.symbol).eq("tf", row.tf);
-        if (updateError) throw new Error("update progress: " + updateError.message);
-        stored += candles.length;
-        if (finished) completed++;
+        if (updateError) throw new Error("update BTCUSD progress: " + updateError.message);
+        stored += rows.length;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        failures.push(row.symbol + " " + row.tf + ": " + message);
+        failures.push(row.tf + ": " + message);
         await db.from("crypto_backfill_progress").update({ status: "error", last_error: message.slice(0, 500), updated_at: now.toISOString() })
           .eq("symbol", row.symbol).eq("tf", row.tf);
       }
     }
-
-    const { data: totals } = await db.from("crypto_backfill_progress").select("status,candles_stored").in("symbol", symbols).in("tf", FRAMES);
+    const { data: totals } = await db.from("crypto_backfill_progress").select("status,candles_stored")
+      .eq("symbol", "BTCUSD").in("tf", FRAMES);
     const total = totals?.length ?? 0;
     const done = (totals ?? []).filter((row: { status: string }) => row.status === "complete").length;
     const count = (totals ?? []).reduce((sum: number, row: { candles_stored: number }) => sum + Number(row.candles_stored ?? 0), 0);
-    const status = failures.length ? (stored ? "partial" : "error") : done === total ? "complete" : "running";
-    const info = { provider: "Binance Public Spot API", scope: "private_non_commercial_research_only", history_days: HISTORY_DAYS,
-      requests, stored_this_tick: stored, candles_stored_total: count, tasks_complete: done, tasks_total: total,
-      percent: total ? Math.round(done / total * 100) : 0, failures: failures.slice(0, 10), at: now.toISOString() };
+    const status = failures.length ? (stored ? "partial" : "error") : done === FRAMES.length ? "complete" : "running";
+    const info = { provider: "Coinbase Exchange BTC-USD", scope: "private_research_only", history_days: HISTORY_DAYS,
+      requests, stored_this_tick: stored, candles_stored_total: count, tasks_complete: done, tasks_total: FRAMES.length,
+      percent: total ? Math.round(done / FRAMES.length * 100) : 0, failures: failures.slice(0, 10), at: now.toISOString(),
+      other_crypto_symbols: "disabled" };
     await heartbeat(db, "crypto_historical_backfill", status, info);
-    if (failures.length) await log(db, "crypto_historical_backfill", "warning", "Historical backfill had request failures", { failures: failures.slice(0, 10) });
-    return { status, requests, stored, completed: done, total, candles_stored: count, percent: info.percent, failures: failures.slice(0, 5) };
-  } finally {
-    await db.rpc("machine_unlock", { p_name: "crypto_historical_backfill" });
-  }
+    if (failures.length) await log(db, "crypto_historical_backfill", "warning", "BTCUSD historical backfill had request failures", { failures: failures.slice(0, 10) });
+    return { status, requests, stored, completed: done, total: FRAMES.length, candles_stored: count, percent: info.percent, failures: failures.slice(0, 5) };
+  } finally { await db.rpc("machine_unlock", { p_name: "crypto_historical_backfill" }); }
 }

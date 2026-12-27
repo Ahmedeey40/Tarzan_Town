@@ -1,152 +1,222 @@
-import Link from "next/link";
-import { getViewer } from "@/lib/data";
+"use server";
+import { createHash } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { adminDb } from "@/lib/admin/guard";
 import { getT } from "@/lib/locale";
-import { supabaseServer } from "@/lib/supabase/server";
-import { TIMEFRAMES } from "@/lib/machine/settings";
-import { createUserBacktestJob } from "@/app/actions/machine";
-import { formatDate } from "@/lib/format";
+import { DEFAULT_SETTINGS, SETTING_SCHEMAS, TIMEFRAMES, isSettingKey } from "@/lib/machine/settings";
+import { callBot } from "@/lib/bot";
+import { nowpaymentsConfigured, npIpnSecret, npStatus } from "@/lib/nowpayments";
 
-export const dynamic = "force-dynamic";
+export type Result = { ok: boolean; message: string };
+const UUID = /^[0-9a-f-]{36}$/i;
 
-type Job = {
-  id: string; name: string; status: string; progress: number; error: string | null;
-  symbol: string; strategy_keys: string[]; timeframes: string[]; date_from: string; date_to: string; created_at: string;
+const done = (path: string, message: string): Result => {
+  revalidatePath(path);
+  revalidatePath("/admin/machine");
+  return { ok: true, message };
 };
-type Summary = {
-  trades?: number; win_rate?: number; profit_factor?: number | null; total_r?: number;
-  expectancy_r?: number; max_drawdown_r?: number;
-};
-type Metrics = { headline?: string; summary?: Summary };
-
-const number = (value: unknown, digits = 2) => {
-  const n = Number(value);
-  return Number.isFinite(n) ? n.toFixed(digits) : "—";
+const fail = (message: string, error?: { message?: string } | null): Result => {
+  if (error) console.error("MACHINE ADMIN:", error.message);
+  return { ok: false, message };
 };
 
-export default async function UserBacktests({ searchParams }: { searchParams: { queued?: string; error?: string } }) {
-  const { locale } = getT();
-  const { user } = await getViewer();
-  if (!user) return null;
-  const db = supabaseServer();
-  if (!db) return null;
+export async function saveMachineSetting(key: string, value: unknown): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin || !isSettingKey(key)) return fail(t("common.error"));
+  if (key === "btc" && (value as { visibility?: string })?.visibility === "public") return fail("Public BTC delivery is locked until a separately licensed market-data provider is configured and verified. Coinbase BTC-USD remains private research only.");
+  const parsed = SETTING_SCHEMAS[key].safeParse(value);
+  if (!parsed.success) return fail(`${t("common.error")} (${parsed.error.issues[0]?.path.join(".") || key})`);
+  const { error } = await admin.db.from("machine_settings").upsert({ key, value: parsed.data });
+  if (error) return fail(t("common.error"), error);
+  return done("/admin/machine/controls", t("common.saved"));
+}
 
-  const [{ data: strategies }, { data: jobs }] = await Promise.all([
-    db.from("strategies").select("key,name,enabled").eq("implemented", true).neq("key", "crypto_trend").order("sort"),
-    db.from("backtest_jobs").select("id,name,status,progress,error,symbol,strategy_keys,timeframes,date_from,date_to,created_at")
-      .eq("created_by", user.id).eq("symbol", "XAUUSD").order("created_at", { ascending: false }).limit(30),
-  ]);
-  const list = (jobs ?? []) as Job[];
-  const { data: results } = list.length
-    ? await db.from("backtest_results").select("job_id,metrics").in("job_id", list.map((job) => job.id))
-    : { data: [] as { job_id: string; metrics: unknown }[] };
-  const metrics = new Map((results ?? []).map((row) => [row.job_id, row.metrics as Metrics]));
-  const today = new Date().toISOString().slice(0, 10);
-  const so = locale === "so";
-  const ar = locale === "ar";
-  const label = (en: string, som: string, arabic: string) => so ? som : ar ? arabic : en;
+export async function emergencyStop(): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin) return fail(t("common.error"));
+  const { error } = await admin.db.from("machine_settings").upsert({ key: "controls", value: { ...DEFAULT_SETTINGS.controls, master: false, auto: false, scanner: false, signals: false, telegram: false, telegram_machine_alerts: false, backtesting: false, daily_backtest: false } });
+  if (error) return fail(t("common.error"), error);
+  return done("/admin/machine/controls", t("common.saved"));
+}
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">{label("XAUUSD Backtesting", "Backtest-ka XAUUSD", "اختبار XAUUSD")}</h1>
-          <p className="mt-2 max-w-2xl text-sm text-muted">{label(
-            "Run research backtests on every implemented XAUUSD strategy, even when it is OFF for live signals. No machine subscription is required. Live signal delivery remains limited to active machine subscribers.",
-            "Ku samee backtest dhammaan strategies-ka XAUUSD ee la hirgeliyey, xitaa haddii live-ka OFF yihiin. Subscription looma baahna. Signal live ah waxaa hela macaamiisha rukunkoodu firfircoon yahay oo keliya.",
-            "اختبر جميع استراتيجيات XAUUSD المنفذة حتى إن كانت متوقفة للإشارات المباشرة. لا يلزم اشتراك للاختبار؛ الإشارات المباشرة للمشتركين النشطين فقط."
-          )}</p>
-        </div>
-        <Link href="/dashboard" className="btn-ghost btn-sm">{label("← Dashboard", "← Dashboard", "← لوحة التحكم")}</Link>
-      </div>
+export async function setStrategyEnabled(id: string, enabled: boolean): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin || !UUID.test(id)) return fail(t("common.error"));
+  const { data: strategy, error: lookupError } = await admin.db.from("strategies")
+    .select("key, implemented").eq("id", id).maybeSingle();
+  if (lookupError || !strategy) return fail(t("common.error"), lookupError);
+  if (enabled && strategy.implemented !== true) {
+    return fail("This strategy is not implemented yet and cannot be enabled.");
+  }
+  const { error } = await admin.db.from("strategies").update({ enabled }).eq("id", id);
+  if (error) return fail(t("common.error"), error);
+  return done("/admin/machine/strategies", t("common.saved"));
+}
 
-      {searchParams.queued === "1" && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{label("Backtest queued. The worker will download any missing supported history, then run the test.", "Backtest waa la safay. Worker-ku wuxuu soo dejin doonaa xogta maqan ee la heli karo kadibna tijaabada ayuu bilaabayaa.", "تمت إضافة الاختبار إلى قائمة الانتظار. سيجلب العامل البيانات التاريخية المتاحة ثم يبدأ الاختبار.")}</p>}
-      {searchParams.error && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{label(
-        searchParams.error === "strategy" ? "One or more selected strategies are not implemented for XAUUSD backtesting." : searchParams.error === "queue" ? "The job could not be queued. Check the active job limit or try again." : "Check the selected strategies, timeframes and date range.",
-        searchParams.error === "strategy" ? "Mid ka mid ah strategies-ka la doortay lama hirgelin si backtest loogu sameeyo." : searchParams.error === "queue" ? "Backtest-ka lama safayn. Hubi tirada shaqooyinka socda ama mar kale isku day." : "Hubi strategies-ka, timeframes-ka iyo taariikhaha.",
-        "تحقق من الاستراتيجيات والأطر الزمنية ونطاق التاريخ."
-      )}</p>}
+export async function saveStrategyVersion(id: string, paramsText: string, notes: string): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin || !UUID.test(id)) return fail(t("common.error"));
+  let params: unknown;
+  try {
+    params = JSON.parse(paramsText || "{}");
+  } catch {
+    return fail(t("m.badJson"));
+  }
+  if (!params || typeof params !== "object" || Array.isArray(params) || JSON.stringify(params).length > 20000) return fail(t("m.badJson"));
+  const { data: strategy } = await admin.db.from("strategies").select("key, current_version").eq("id", id).maybeSingle();
+  if (!strategy) return fail(t("common.error"));
+  if (strategy.key === "bbr_fvg") {
+    const value = params as Record<string, unknown>;
+    const rr = value.rr;
+    const expiry = value.expiry_bars;
+    if (Object.keys(value).some((key) => !["rr", "expiry_bars"].includes(key)) || typeof rr !== "number" || !Number.isFinite(rr) || rr < 1 || rr > 10 || typeof expiry !== "number" || !Number.isInteger(expiry) || expiry < 1 || expiry > 50) {
+      return fail("BBR + FVG settings must use RR 1–10 and expiry 1–50 M5 bars.");
+    }
+  }
+  const { data: last } = await admin.db.from("strategy_versions").select("version").eq("strategy_id", id).order("version", { ascending: false }).limit(1).maybeSingle();
+  const version = (last?.version ?? 0) + 1;
+  const { error } = await admin.db.from("strategy_versions").insert({ strategy_id: id, version, params, notes: notes.trim().slice(0, 1000) || null, created_by: admin.user.id });
+  if (error) return fail(t("common.error"), error);
+  const { error: updateError } = await admin.db.from("strategies").update({ current_version: version }).eq("id", id);
+  if (updateError) return fail(t("common.error"), updateError);
+  return done("/admin/machine/strategies", t("common.saved"));
+}
 
-      <section className="card space-y-5 p-6">
-        <div>
-          <h2 className="font-display text-lg font-bold text-white">{label("New backtest", "Backtest cusub", "اختبار جديد")}</h2>
-          <p className="mt-1 text-xs text-muted">{label("Choose at least one setup strategy. Technical and News are filters; select at least one setup strategy to create trades.", "Dooro ugu yaraan hal strategy oo setup sameeya. Technical iyo News waa filters; dooro setup strategy si trades loo abuuro.", "اختر استراتيجية إعداد واحدة على الأقل. Technical وNews عوامل تصفية؛ اختر استراتيجية إعداد لإنشاء الصفقات.")}</p>
-        </div>
-        <form action={createUserBacktestJob} className="space-y-5">
-          <label className="block space-y-1">
-            <span className="text-sm font-medium text-slate-200">{label("Backtest name", "Magaca Backtest-ka", "اسم الاختبار")}</span>
-            <input name="name" required minLength={2} maxLength={120} defaultValue={`XAUUSD research ${today}`} className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm text-white" />
-          </label>
+const jobSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  symbol: z.enum(["XAUUSD", "BTCUSD"]).default("XAUUSD"),
+  strategy_keys: z.array(z.string().regex(/^[a-z_]{2,40}$/)).min(1).max(20),
+  timeframes: z.array(z.enum(TIMEFRAMES)).min(1).max(9),
+  date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  data_source_id: z.string().regex(UUID).or(z.literal("")).optional(),
+  params: z.object({
+    spread: z.preprocess((v) => (v === "" || v === null || v === undefined ? undefined : v), z.coerce.number().min(0).max(50).optional()),
+    slippage: z.preprocess((v) => (v === "" || v === null || v === undefined ? undefined : v), z.coerce.number().min(0).max(50).optional()),
+    breakeven: z.boolean().optional(),
+    risk: SETTING_SCHEMAS.risk.optional(),
+    trade: SETTING_SCHEMAS.trade.optional(),
+    strategy_params: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  }).optional(),
+})
+  .refine((job) => job.date_to >= job.date_from, { path: ["date_to"] })
+  .refine((job) => !job.strategy_keys.includes("bbr_fvg") || job.timeframes.includes("M5"), { path: ["timeframes"] })
+  .refine((job) => job.symbol === "XAUUSD" ? !job.strategy_keys.includes("crypto_trend") : job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"), { path: ["symbol"] })
+  .refine((job) => job.symbol === "XAUUSD" || Date.parse(job.date_from + "T00:00:00Z") >= Date.now() - 45 * 86_400_000, { path: ["date_from"] });
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-slate-200">{label("Implemented strategies", "Strategies-ka la hirgeliyey", "الاستراتيجيات المنفذة")}</legend>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {(strategies ?? []).map((strategy) => (
-                <label key={strategy.key} className="flex items-center gap-2 rounded-lg border border-line p-3 text-sm text-slate-200">
-                  <input type="checkbox" name="strategy_keys" value={strategy.key} defaultChecked className="accent-amber-400" />
-                  <span>{strategy.name}{strategy.enabled ? " · " + label("LIVE ON", "LIVE ON", "مباشر يعمل") : " · " + label("BACKTEST ONLY · LIVE OFF", "BACKTEST KELIYA · LIVE OFF", "اختبار فقط · مباشر متوقف")}{["technical", "news"].includes(strategy.key) ? " · " + label("filter", "filter", "مرشح") : ""}</span>
-                </label>
-              ))}
-            </div>
-            {(!strategies || strategies.length === 0) && <p className="text-xs text-muted">{label("No implemented XAUUSD strategies are currently available.", "Hadda ma jiraan strategies XAUUSD oo la hirgeliyey oo la heli karo.", "لا توجد استراتيجيات مفعّلة حالياً.")}</p>}
-          </fieldset>
+export async function createBacktestJob(input: unknown): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin) return fail(t("common.error"));
+  const parsed = jobSchema.safeParse(input);
+  if (!parsed.success) return fail(parsed.error.issues.some((issue) => ["strategy_keys", "timeframes"].includes(String(issue.path[0]))) ? t("m.pickOne") : t("common.error"));
+  const { data: known } = await admin.db.from("strategies").select("key");
+  const keys = new Set((known ?? []).map((row) => row.key));
+  if (parsed.data.strategy_keys.some((key) => !keys.has(key))) return fail(t("common.error"));
+  const { error } = await admin.db.from("backtest_jobs").insert({ ...parsed.data, params: parsed.data.params ?? {}, data_source_id: parsed.data.data_source_id || null, created_by: admin.user.id });
+  if (error) return fail(error.message.includes("10 backtest jobs") ? error.message : t("common.error"), error);
+  return done("/admin/machine/backtests", t("common.saved"));
+}
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-slate-200">{label("Entry timeframes", "Timeframes-ka gelitaanka", "الأطر الزمنية للدخول")}</legend>
-            <div className="flex flex-wrap gap-2">
-              {TIMEFRAMES.map((tf) => (
-                <label key={tf} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm text-slate-200">
-                  <input type="checkbox" name="timeframes" value={tf} defaultChecked={tf === "M5"} className="accent-amber-400" />
-                  {tf}
-                </label>
-              ))}
-            </div>
-            <p className="text-xs text-muted">{label("BBR + FVG must run on M5 only. Uncheck BBR + FVG to test other entry timeframes.", "BBR + FVG wuxuu ku shaqeeyaa M5 oo keliya. Ka saar BBR + FVG haddii aad rabto timeframe kale.", "تعمل BBR + FVG على M5 فقط. أزل تحديدها لاختبار إطار زمني آخر.")}</p>
-          </fieldset>
+const MOVES: Record<string, { from: string[]; to: string }> = {
+  pause: { from: ["queued", "running"], to: "paused" },
+  resume: { from: ["paused"], to: "queued" },
+  cancel: { from: ["queued", "running", "paused"], to: "cancelled" },
+};
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="text-sm font-medium text-slate-200">{label("From", "Laga bilaabo", "من")}</span>
-              <input type="date" name="date_from" required defaultValue="2025-01-01" min="2017-01-19" className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm text-white" />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-sm font-medium text-slate-200">{label("To", "Ilaa", "إلى")}</span>
-              <input type="date" name="date_to" required max={today} defaultValue="2025-12-31" className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-sm text-white" />
-            </label>
-          </div>
-          <button type="submit" className="btn-primary btn-sm">{label("Start backtest", "Bilow Backtest", "ابدأ الاختبار")}</button>
-        </form>
-      </section>
+export async function moveBacktestJob(id: string, action: string): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  const move = MOVES[action];
+  if (!admin || !move || !UUID.test(id)) return fail(t("common.error"));
+  const { data, error } = await admin.db.from("backtest_jobs").update({ status: move.to }).eq("id", id).in("status", move.from).select("id");
+  if (error) return fail(error.message.includes("10 backtest jobs") ? error.message : t("common.error"), error);
+  if (!data?.length) return fail(t("common.error"));
+  return done("/admin/machine/backtests", t("common.saved"));
+}
 
-      <section className="card space-y-4 p-6">
-        <h2 className="font-display text-lg font-bold text-white">{label("Your backtests", "Backtest-yadaada", "اختباراتك")}</h2>
-        {list.length === 0 ? <p className="text-sm text-muted">{label("No backtests yet. Create one above.", "Weli backtest ma samayn. Mid cusub ka bilow kore.", "لا توجد اختبارات بعد. أنشئ اختباراً أعلاه.")}</p> : (
-          <ul className="divide-y divide-line">
-            {list.map((job) => {
-              const summary = metrics.get(job.id)?.summary;
-              const tone = job.status === "done" ? "text-emerald-300" : job.status === "failed" ? "text-rose-300" : job.status === "running" ? "text-amber-300" : "text-slate-300";
-              return (
-                <li key={job.id} className="space-y-2 py-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link href={`/dashboard/machine/backtests/${job.id}`} className="font-semibold text-white hover:text-amber-200">{job.name}</Link>
-                    <span className={`text-xs font-semibold uppercase ${tone}`}>{job.status}</span>
-                    <span className="text-xs text-muted">{Math.round(Number(job.progress))}%</span>
-                  </div>
-                  <p className="text-xs text-muted">{job.strategy_keys.join(", ")} · {job.timeframes.join(", ")} · {job.date_from} → {job.date_to} · {formatDate(job.created_at, locale)}</p>
-                  {job.status === "running" && <div className="h-1.5 max-w-sm overflow-hidden rounded bg-white/10"><div className="h-full bg-amber-300" style={{ width: `${Math.max(0, Math.min(100, Number(job.progress)))}%` }} /></div>}
-                  {job.error && <p className="text-sm text-rose-300">{job.error}</p>}
-                  {job.strategy_keys.length > 1 ? <p className="text-xs text-muted">{label("Multiple strategies run independently. Open the report for per-strategy results; totals are not combined.", "Strategies badan mid walba si gooni ah ayaa loo tijaabiyaa. Fur report-ka si aad u aragto natiijada mid kasta.", "تُختبر الاستراتيجيات المتعددة بشكل مستقل. افتح التقرير لعرض نتائج كل استراتيجية دون جمعها.")}</p> : summary && <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
-                    <span>{label("Trades", "Trades", "الصفقات")}: {summary.trades ?? 0}</span>
-                    <span>{label("Win rate", "Guusha", "نسبة الفوز")}: {number(summary.win_rate, 1)}%</span>
-                    <span>PF: {summary.profit_factor == null ? "∞" : number(summary.profit_factor)}</span>
-                    <span>{label("Net", "Natiijo", "الصافي")}: {number(summary.total_r)}R</span>
-                    <span>{label("Max DD", "Drawdown", "أقصى تراجع")}: {number(summary.max_drawdown_r)}R</span>
-                  </p>}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-    </div>
-  );
+/** Delete a finished, failed or cancelled job (its trades and report go with it). */
+export async function deleteBacktestJob(id: string): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin || !UUID.test(id)) return fail(t("common.error"));
+  const { data, error } = await admin.db.from("backtest_jobs").delete().eq("id", id).in("status", ["done", "failed", "cancelled"]).select("id");
+  if (error || !data?.length) return fail(t("common.error"), error);
+  return done("/admin/machine/backtests", t("common.saved"));
+}
+
+export async function reviewPayment(id: string, approve: boolean, note: string): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin || !UUID.test(id)) return fail(t("common.error"));
+  const { error } = await admin.db.rpc("admin_review_payment", { p_payment: id, p_approve: approve, p_note: note.trim().slice(0, 500) || null });
+  if (error) return fail(error.message.includes("already reviewed") ? error.message : t("common.error"), error);
+  revalidatePath("/admin/machine/subscriptions");
+  return done("/admin/machine/payments", t("common.saved"));
+}
+
+export async function subscriptionAction(id: string, action: string, days: number | null, note: string): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin || !UUID.test(id) || !["suspend", "resume", "cancel", "extend"].includes(action)) return fail(t("common.error"));
+  const { error } = await admin.db.rpc("admin_subscription_action", { p_sub: id, p_action: action, p_days: days, p_note: note.trim().slice(0, 500) || null });
+  if (error) return fail(/Days must|Nothing changed/.test(error.message) ? error.message : t("common.error"), error);
+  return done("/admin/machine/subscriptions", t("common.saved"));
+}
+
+/** Point Telegram at our webhook, store the secret's hash in the database and the bot's @username. */
+const BOT_ERRORS: Record<string, string> = {
+  not_set: "m.botNotSet", bad_secret: "m.badSecret", telegram: "m.telegramError", no_function: "m.noFunction", not_linked: "m.linkYourself",
+};
+const botFail = (t: (key: string) => string, code?: string, detail?: string | null) =>
+  fail(`${t(BOT_ERRORS[code ?? ""] ?? "common.error")}${detail ? ` ${detail}` : ""}`);
+
+/** Ask the Supabase bot function to check the token, store the secret's hash, and point Telegram's webhook at itself. */
+export async function connectTelegramBot(): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin) return fail(t("common.error"));
+  const result = await callBot<{ ok: boolean; code?: string; detail?: string | null }>(admin.db, { action: "connect" });
+  if (!result.ok) return botFail(t, result.code, result.detail);
+  return done("/admin/machine/telegram", t("m.botConnected"));
+}
+
+export async function sendTelegramTest(): Promise<Result> {
+  const { t, locale } = getT();
+  const admin = await adminDb();
+  if (!admin) return fail(t("common.error"));
+  const result = await callBot(admin.db, { action: "test", lang: locale });
+  return result.ok ? { ok: true, message: t("m.testSent") } : botFail(t, result.code);
+}
+
+/** Check the NOWPayments key, store the IPN secret's hash, and add the crypto payment method once. */
+export async function connectNowPayments(): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin) return fail(t("common.error"));
+  if (!nowpaymentsConfigured()) return fail(t("m.npNotSet"));
+  const status = await npStatus();
+  if (!status.ok) return fail(t("m.npDown"));
+  const { error } = await admin.db.rpc("admin_set_payment_secret", { p_hash: createHash("sha256").update(npIpnSecret()).digest("hex") });
+  if (error) return fail(t("common.error"), error);
+  const { data: existing } = await admin.db.from("payment_methods").select("id").eq("kind", "nowpayments").limit(1).maybeSingle();
+  if (!existing) {
+    const { error: insertError } = await admin.db.from("payment_methods").insert({
+      kind: "nowpayments", sort: 0, published: true,
+      name: { en: "Crypto (NOWPayments)", so: "Crypto (NOWPayments)", ar: "عملات رقمية (NOWPayments)" },
+      instructions: {
+        en: "You will pay on the secure NOWPayments page (USDT and other coins). Your payment is checked automatically.",
+        so: "Waxaad ku bixin doontaa bogga ammaanka ah ee NOWPayments (USDT iyo lacagaha kale ee crypto). Lacag-bixintaada si toos ah ayaa loo hubinayaa.",
+        ar: "ستدفع عبر صفحة NOWPayments الآمنة (USDT وعملات أخرى). يتم التحقق من دفعتك تلقائياً.",
+      },
+    });
+    if (insertError) return fail(t("common.error"), insertError);
+  }
+  revalidatePath("/admin/payment-methods");
+  return done("/admin/machine/payments", t("m.npConnected"));
 }

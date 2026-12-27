@@ -18,6 +18,7 @@ const DAY = 86_400_000;
 interface JobRow {
   id: string;
   name: string;
+  symbol: string;
   strategy_keys: string[];
   timeframes: string[];
   date_from: string;
@@ -51,7 +52,10 @@ interface JobState {
   counts?: Record<string, number>;
 }
 
-const toTrade = (jobId: string, t: Closed) => ({
+const toTrade = (jobId: string, t: Closed, symbol: string) => {
+  const digits = symbol === SYMBOL ? 3 : 8;
+  const price = (value: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+  return ({
   job_id: jobId,
   strategy: t.position.stream,
   agree: t.position.strategies,
@@ -59,16 +63,17 @@ const toTrade = (jobId: string, t: Closed) => ({
   direction: t.position.dir === 1 ? "buy" : "sell",
   opened_at: new Date(t.position.filledAt ?? t.position.createdAt).toISOString(),
   closed_at: new Date(t.closedAt).toISOString(),
-  entry: Math.round(t.position.fill * 1000) / 1000,
-  sl: Math.round(t.position.sl0 * 1000) / 1000,
-  tp1: Math.round(t.position.tp1 * 1000) / 1000,
-  tp2: Math.round(t.position.tp2 * 1000) / 1000,
-  tp3: t.position.tp3 === null ? null : Math.round(t.position.tp3 * 1000) / 1000,
+  entry: price(t.position.fill),
+  sl: price(t.position.sl0),
+  tp1: price(t.position.tp1),
+  tp2: price(t.position.tp2),
+  tp3: t.position.tp3 === null ? null : price(t.position.tp3),
   outcome: t.outcome,
   r_multiple: t.r,
   session: t.position.session,
   explanation: [...t.position.reasons, t.note].join(" · ").slice(0, 2000),
-});
+  });
+};
 
 async function save(db: DB, job: JobRow, patch: Partial<JobRow> & { error?: string | null; finished_at?: string; started_at?: string }) {
   await must(db.from("backtest_jobs").update({ ...patch, heartbeat_at: new Date().toISOString() }).eq("id", job.id), "save job");
@@ -81,9 +86,12 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (skipped.length) notes.push(`Not built yet, skipped: ${skipped.join(", ")}.`);
   const dropped = job.timeframes.filter((tf) => !isTF(tf));
   if (dropped.length) notes.push(`Timeframes not supported for entries: ${dropped.join(", ")}.`);
+  const symbol = job.symbol || SYMBOL;
+  const isCrypto = symbol !== SYMBOL;
+  if (isCrypto && (!['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT'].includes(symbol) || job.strategy_keys.length !== 1 || job.strategy_keys[0] !== 'crypto_trend' || job.timeframes.some((tf) => tf !== 'M5' && tf !== 'M15'))) notes.push('Crypto research backtests require crypto_trend and M5/M15 entry timeframes.');
   const asked = Date.parse(`${job.date_from}T00:00:00Z`);
-  const from = Math.max(asked, DATA_START + 60 * DAY);
-  if (from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
+  const from = isCrypto ? asked : Math.max(asked, DATA_START + 60 * DAY);
+  if (!isCrypto && from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
   const to = Math.min(Date.parse(`${job.date_to}T00:00:00Z`) + DAY, Date.now());
   // The job's own rules override Admin → Controls for this test only.
   const p = (job.params ?? {}) as Record<string, unknown>;
@@ -91,6 +99,14 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (p.risk && typeof p.risk === "object") Object.assign(settings.risk, p.risk);
   if (p.trade && typeof p.trade === "object") Object.assign(settings.trade, p.trade);
   if (p.breakeven === false) settings.trade.breakeven = "never";
+  if (isCrypto) {
+    settings.market_hours.close_day = -1;
+    settings.news.mode = 'adaptive';
+    settings.trade.min_spread = 0;
+    settings.trade.slippage = typeof p.slippage === 'number' ? p.slippage : 0;
+    settings.trade.commission = typeof p.commission === 'number' ? p.commission : 0;
+    notes.push('Crypto is 24/7. Binance OHLCV has no bid/ask spread; spread is zero and slippage/commission are excluded unless configured.');
+  }
   if (p.risk || p.trade || p.breakeven === false) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
   const jobStrategyParams = p.strategy_params && typeof p.strategy_params === "object" ? p.strategy_params as Record<string, Params> : {};
   const effectiveParams = { ...params };
@@ -99,7 +115,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
     phase: "data", tfs, tfIndex: 0, from, to, cursor: from, run: newState(), chunksDone: 0, trades: 0,
     settings, params: effectiveParams,
     costs: {
-      spread: typeof p.spread === "number" ? p.spread : null,
+      spread: isCrypto ? 0 : typeof p.spread === "number" ? p.spread : null,
       minSpread: settings.trade.min_spread,
       slippage: typeof p.slippage === "number" ? p.slippage : settings.trade.slippage,
       commission: settings.trade.commission ?? 0,
@@ -126,12 +142,11 @@ function neededChunks(state: JobState): Chunk[] {
 }
 
 /** Share of the expected candles that are stored for the entry timeframe in [from, to): gold trades about 23 h, 5 days a week. */
-async function coverage(db: DB, tf: TF, from: number, to: number) {
+async function coverage(db: DB, symbol: string, tf: TF, from: number, to: number) {
   if (to <= from) return 1;
-  const { count } = await db.from("market_candles").select("t", { count: "exact", head: true }).eq("symbol", SYMBOL).eq("tf", tf)
-    .gte("t", new Date(from).toISOString()).lt("t", new Date(to).toISOString());
-  const weeks = (to - from) / (7 * DAY);
-  const expected = Math.max(1, Math.floor((weeks * 5 * 23 * 3_600_000) / TF_MS[tf]));
+  const { count } = await db.from('market_candles').select('t', { count: 'exact', head: true }).eq('symbol', symbol).eq('tf', tf)
+    .gte('t', new Date(from).toISOString()).lt('t', new Date(to).toISOString());
+  const expected = symbol === SYMBOL ? Math.max(1, Math.floor((((to - from) / (7 * DAY)) * 5 * 23 * 3_600_000) / TF_MS[tf])) : Math.max(1, Math.floor((to - from) / TF_MS[tf]));
   return Math.min(1, (count ?? 0) / expected);
 }
 

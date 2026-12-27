@@ -1,9 +1,9 @@
 name: Machine engine checks
 on:
   push:
-    branches: ["feature/24-7-multimarket-free", "btc-new-york-admin-test"]
+    branches: ["feature/24-7-multimarket-free", "btc-new-york-admin-test", "btc-trade-lifecycle-admin"]
   pull_request:
-    branches: ["live-xauusd-signals", "feature/24-7-multimarket-free"]
+    branches: ["live-xauusd-signals", "feature/24-7-multimarket-free", "btc-new-york-admin-test"]
     paths:
       - "supabase/functions/machine/**"
       - ".github/workflows/machine-engine.yml"

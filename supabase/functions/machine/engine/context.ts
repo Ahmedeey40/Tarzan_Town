@@ -118,7 +118,13 @@ export function newsBlocked(settings: EngineSettings, events: NewsEvent[], now: 
     // XAUUSD news protection is focused on USD releases; ignore unrelated currency calendars.
     if (event.country && event.country !== "USD") continue;
     if (!settings.news.impacts.includes(event.impact)) continue;
-    if (now >= event.at - before && now <= event.at + after) return event;
+    if ((event.timeMode ?? "exact") !== "exact") {
+      // The provider marks tentative/date-only clocks as placeholders. Conservatively protect
+      // the full UTC calendar day rather than pretending the placeholder is an exact release time.
+      const dayStart = Math.floor(event.at / 86_400_000) * 86_400_000;
+      const dayEnd = dayStart + 86_400_000;
+      if (now >= dayStart - before && now <= dayEnd + after) return event;
+    } else if (now >= event.at - before && now <= event.at + after) return event;
   }
   return null;
 }

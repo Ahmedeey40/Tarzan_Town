@@ -59,6 +59,12 @@ export default async function MyMachine({ searchParams }: { searchParams: { paid
         )}
       </section>
 
+      <section className="card space-y-3 p-6 lg:col-span-2">
+        <h2 className="font-display text-lg font-bold text-white">{locale === "so" ? "Backtest-ka XAUUSD" : locale === "ar" ? "اختبار XAUUSD" : "XAUUSD Backtesting"}</h2>
+        <p className="text-sm text-muted">{locale === "so" ? "Backtest-ka waxaa isticmaali kara dhammaan akoonnada soo galay; subscription looma baahna. Signal live ah waxaa hela oo keliya macaamiisha haysta rukum mashiinka oo firfircoon." : locale === "ar" ? "يمكن لجميع الحسابات المسجلة استخدام الاختبار؛ لا يلزم اشتراك. الإشارات المباشرة للمشتركين النشطين في الآلة فقط." : "Research backtests are available to every signed-in account without a subscription. Live signals remain exclusive to active machine subscribers."}</p>
+        <Link href="/dashboard/machine/backtests" className="btn-primary btn-sm">{locale === "so" ? "Fur Backtest" : locale === "ar" ? "افتح الاختبار" : "Open Backtests"}</Link>
+      </section>
+
       <section className="card space-y-4 p-6 lg:col-span-2">
         <h2 className="flex items-center gap-2 font-display text-lg font-bold text-white"><Wallet size={18} className="text-amber-300" /> {t("md.payments")}</h2>
         {data.payments.length === 0 ? <p className="text-sm text-muted">{t("m.noPayments")}</p> : (

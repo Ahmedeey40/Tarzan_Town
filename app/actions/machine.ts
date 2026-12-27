@@ -119,7 +119,7 @@ const userBacktestSchema = z.object({
   .refine((job) => { const date = new Date(job.date_to + "T00:00:00Z"); return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === job.date_to; }, { path: ["date_to"] })
   .refine((job) => !job.strategy_keys.includes("bbr_fvg") || (job.timeframes.length === 1 && job.timeframes[0] === "M5"), { path: ["timeframes"] })
   .refine((job) => !job.strategy_keys.includes("crypto_trend"), { path: ["strategy_keys"] })
-  .refine((job) => job.strategy_keys.some((key) => ["ict", "smc", "amd", "sr", "price_action", "bbr_fvg"].includes(key)), { path: ["strategy_keys"] });
+  .refine((job) => job.strategy_keys.some((key) => ["ict", "smc", "amd", "sr", "price_action", "bbr_fvg", "breakout"].includes(key)), { path: ["strategy_keys"] });
 
 /** Every signed-in user may run XAUUSD research backtests; paid subscription is only required for live signals. */
 export async function createUserBacktestJob(form: FormData): Promise<void> {

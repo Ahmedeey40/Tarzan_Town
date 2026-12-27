@@ -218,24 +218,15 @@ export function JobForm({ strategies, labels }: {
 }) {
   const today = new Date().toISOString().slice(0, 10);
   const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
-  const [job, setJob] = useState({ name: "", symbol: "XAUUSD", strategy_keys: [] as string[], timeframes: ["H4"] as string[], date_from: `${today.slice(0, 8)}01`, date_to: today });
+  const [job, setJob] = useState({ name: "", symbol: "XAUUSD", strategy_keys: [] as string[], date_from: `${today.slice(0, 8)}01`, date_to: today });
   const { pending, state, run } = useAction();
   const crypto = job.symbol !== "XAUUSD";
   const availableStrategies = strategies.filter((item) => crypto ? item.key === "crypto_trend" : item.key !== "crypto_trend");
   const switchMarket = (symbol: string) => setJob((current) => symbol === "XAUUSD"
-    ? { ...current, symbol, strategy_keys: [], timeframes: ["H4"], date_from: `${today.slice(0, 8)}01` }
-    : { ...current, symbol, strategy_keys: ["crypto_trend"], timeframes: ["M5", "M15"], date_from: daysAgo(30) });
-  const toggle = (name: "strategy_keys" | "timeframes", value: string) =>
-    setJob((current) => {
-      const next = current[name].includes(value) ? current[name].filter((item) => item !== value) : [...current[name], value];
-      if (name === "strategy_keys" && next.includes("bbr_fvg") && !current.strategy_keys.includes("bbr_fvg")) {
-        return { ...current, strategy_keys: next, timeframes: current.timeframes.includes("M5") ? current.timeframes : ["M5", ...current.timeframes] };
-      }
-      if (name === "strategy_keys" && current.strategy_keys.includes("bbr_fvg") && !next.includes("bbr_fvg") && current.strategy_keys.length === 1) return { ...current, strategy_keys: next, timeframes: ["H4"] };
-      return { ...current, [name]: next };
-    });
+    ? { ...current, symbol, strategy_keys: [], date_from: `${today.slice(0, 8)}01` }
+    : { ...current, symbol, strategy_keys: ["crypto_trend"], date_from: daysAgo(30) });
+  const toggle = (value: string) => setJob((current) => ({ ...current, strategy_keys: current.strategy_keys.includes(value) ? current.strategy_keys.filter((item) => item !== value) : [...current.strategy_keys, value] }));
   const submit = () => run(() => createBacktestJob(job));
-  const timeframeOptions = crypto ? ["M5", "M15"] : job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" ? ["M5"] : TIMEFRAMES;
   const years = Array.from({ length: Math.min(10, Number(today.slice(0, 4)) - 2016) }, (_, i) => String(Number(today.slice(0, 4)) - i));
   const quickDays = [7, 30, 44];
   return (
@@ -254,21 +245,12 @@ export function JobForm({ strategies, labels }: {
         <span className="label">{labels.strategies}</span>
         <div className="flex flex-wrap gap-2">
           {availableStrategies.map((strategy) => (
-            <button key={strategy.key} type="button" aria-pressed={job.strategy_keys.includes(strategy.key)} onClick={() => toggle("strategy_keys", strategy.key)}
+            <button key={strategy.key} type="button" aria-pressed={job.strategy_keys.includes(strategy.key)} onClick={() => toggle(strategy.key)}
               className={`rounded-lg border px-3 py-1.5 text-sm ${job.strategy_keys.includes(strategy.key) ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{strategy.name}</button>
           ))}
         </div>
         {crypto && <p className="mt-2 text-xs text-amber-200">{labels.cryptoWindow}</p>}
         {!crypto && job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" && <p className="mt-2 text-xs text-amber-200">{labels.onlyM5}</p>}
-      </div>
-      <div>
-        <span className="label">{labels.timeframes}</span>
-        <div className="flex flex-wrap gap-2">
-          {timeframeOptions.map((tf) => (
-            <button key={tf} type="button" aria-pressed={job.timeframes.includes(tf)} onClick={() => toggle("timeframes", tf)}
-              className={`rounded-lg border px-3 py-1.5 font-mono text-xs ${job.timeframes.includes(tf) ? "border-primary-400 bg-primary-500/20 text-white" : "border-line text-slate-400 hover:text-white"}`}>{tf}</button>
-          ))}
-        </div>
       </div>
       {!crypto ? (
         <div>
@@ -291,7 +273,7 @@ export function JobForm({ strategies, labels }: {
       </div>
       <p className="text-xs text-muted">{labels.adminSettingsNote}</p>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={pending || job.strategy_keys.length === 0 || job.timeframes.length === 0} className="btn-primary btn-sm">{pending ? labels.starting : labels.start}</button>
+        <button type="submit" disabled={pending || job.strategy_keys.length === 0} className="btn-primary btn-sm">{pending ? labels.starting : labels.start}</button>
         <Status state={state} />
       </div>
     </form>

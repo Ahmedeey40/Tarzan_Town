@@ -156,6 +156,12 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   if (!state.phase) {
     state = start(job, live.settings, live.params);
     state.versions = Object.fromEntries(job.strategy_keys.filter((key) => key in live.versions).map((key) => [key, live.versions[key]]));
+    const symbol = job.symbol || SYMBOL;
+    const validCryptoJob = symbol === SYMBOL || (["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"].includes(symbol) && job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"));
+    if (!validCryptoJob) {
+      await save(db, job, { status: "failed", error: "Crypto backtests require BTC/ETH/SOL/BNB, crypto_trend and M5/M15 only.", state });
+      return false;
+    }
     if (!state.tfs!.length || !job.strategy_keys.some((key) => BUILT.has(key))) {
       await save(db, job, { status: "failed", error: "Choose at least one built strategy and one timeframe (M1 to D1).", state });
       return false;

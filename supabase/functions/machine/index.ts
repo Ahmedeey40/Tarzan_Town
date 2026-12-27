@@ -405,6 +405,71 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
   }
 }
 
+/**
+ * Send idempotent start/end notifications for each configured trading session.
+ * Sessions are informational for BTC research and never gate the 24/7 BTC scanner.
+ * Only Admin/Super Admin Telegram links receive these machine alerts.
+ */
+async function notifySessionTransitions(db: DB, secret: string, controls: Awaited<ReturnType<typeof loadSettings>>["controls"], now: Date) {
+  if (!controls.telegram_machine_alerts || !controls.master) return { status: "off" };
+  const { data: setting, error } = await db.from("machine_settings").select("value").eq("key", "sessions").maybeSingle();
+  if (error) throw new Error("load trading sessions: " + error.message);
+  const value = (setting?.value ?? {}) as { list?: Array<{ key?: string; name?: string; tz?: string; start?: string; end?: string }> };
+  const sessions = Array.isArray(value.list) ? value.list : [];
+  const partsFor = (date: Date, tz: string) => new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date).reduce((acc, part) => ({ ...acc, [part.type]: part.value }), {} as Record<string, string>);
+  let sent = 0, due = 0;
+  for (const session of sessions) {
+    if (!session.key || !session.name || !session.tz || !session.start || !session.end) continue;
+    const local = partsFor(now, session.tz);
+    // FX sessions are weekday sessions; never announce a weekend as an active market session.
+    if (local.weekday === "Sat" || local.weekday === "Sun") continue;
+    const localDate = local.year + "-" + local.month + "-" + local.day;
+    const minuteOfDay = Number(local.hour) * 60 + Number(local.minute);
+    for (const phase of ["start", "end"] as const) {
+      const scheduled = phase === "start" ? session.start : session.end;
+      const [hour, minute] = scheduled.split(":").map(Number);
+      if (!Number.isFinite(hour) || !Number.isFinite(minute)) continue;
+      const delta = minuteOfDay - (hour * 60 + minute);
+      // Cron runs every minute. A short grace window catches a delayed tick without sending stale alerts.
+      if (delta < 0 || delta > 3) continue;
+      const eventKey = `session:${session.key}:${localDate}:${phase}`;
+      const { data: prior, error: priorError } = await db.from("machine_alert_events")
+        .select("status").eq("event_key", eventKey).maybeSingle();
+      if (priorError) throw new Error("load session alert state: " + priorError.message);
+      if (prior?.status === "sent") continue;
+      due++;
+      const eventAt = new Date(now.getTime() - delta * 60_000);
+      const mogadishu = partsFor(eventAt, "Africa/Mogadishu");
+      const mogadishuTime = mogadishu.hour + ":" + mogadishu.minute;
+      const started = phase === "start";
+      const message = [
+        started ? "🟢 <b>" + session.name.toUpperCase() + " SESSION STARTED</b>" : "🔴 <b>" + session.name.toUpperCase() + " SESSION ENDED</b>",
+        "",
+        "Session time: <b>" + scheduled + " " + session.tz + "</b>",
+        "Mogadishu time: <b>" + mogadishuTime + "</b>",
+        started ? "The session is now open." : "The session is now closed.",
+      ].join("\n");
+      const response = await fetch((Deno.env.get("SUPABASE_URL") ?? "") + "/functions/v1/telegram-bot", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-machine-secret": secret },
+        body: JSON.stringify({ action: "machine_alert", event_key: eventKey, state_key: "session_" + phase, message }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const result = await response.json().catch(() => ({ ok: false, status: response.status }));
+      if (!response.ok || result?.ok !== true) {
+        await log(db, "session_alerts", "warning", "Session Telegram notification failed", { event_key: eventKey, response: result }).catch(() => {});
+      } else {
+        sent += Number(result.sent ?? 0);
+      }
+    }
+  }
+  await heartbeat(db, "session_alerts", "ok", { sent, due, checked_at: now.toISOString() });
+  return { status: "ok", sent, due };
+}
+
 /** Send one Telegram warning per machine-state transition; retries failed deliveries without cron spam. */
 async function notifyMachineState(db: DB, secret: string, controls: Awaited<ReturnType<typeof loadSettings>>["controls"], marketDataResult: unknown, scannerResult: unknown, phase: MarketPhase) {
   if (!controls.telegram_machine_alerts || !controls.master) return;
@@ -573,6 +638,7 @@ async function tick(secret: string) {
     }
   }
   await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner, phase).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
+  result.session_alerts = await notifySessionTransitions(db, secret, controls, new Date()).catch(async (error) => { const message = error instanceof Error ? error.message : String(error); await log(db, "session_alerts", "error", message).catch(() => {}); return { status: "error", error: message }; });
   await ensureDailyBacktest(db, engine.market_hours).catch(async (error) => { await log(db, "daily_backtest", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   if (!controls.backtesting) {
     result.backtester = "off";

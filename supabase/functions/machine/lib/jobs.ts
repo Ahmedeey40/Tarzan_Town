@@ -8,7 +8,7 @@ import type { Closed } from "../engine/sim.ts";
 import { BUILT, STRATEGIES } from "../engine/strategies/index.ts";
 import { isTF, TF_MS, type EngineSettings, type NewsEvent, type Params, type TF } from "../engine/types.ts";
 import { chunksFor, DATA_START, fetchChunk, historyEnd, missingChunks, SOURCE, type Chunk } from "./algospecial.ts";
-import { rangeChunks, storeRange, type RangeChunk } from "./biquote.ts";
+import { rangeChunks, retentionStart, storeRange, type RangeChunk } from "./biquote.ts";
 import { candles, log, markSource, must, type DB } from "./db.ts";
 
 export const ENGINE_VERSION = "2.0.1";
@@ -229,7 +229,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
         if (!state.liveChunks) {
           state.liveChunks = frames(state).flatMap(({ tf, from }) => {
             const tfArchiveEnd = state.archiveEnd?.[tf] ?? archiveEnd;
-            return rangeChunks(tf, Math.max(from, tfArchiveEnd), state.to!);
+            return rangeChunks(tf, Math.max(from, tfArchiveEnd, retentionStart(tf)), state.to!);
           });
           state.liveChunkIndex = 0;
         }
@@ -257,7 +257,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
           lines.push(tf + " " + Math.round(share * 100) + "%");
           if (share < 0.7) gaps.push(tf + " " + Math.round(share * 100) + "%");
         }
-        state.notes!.push(`After the AlgoSpecial archive, historical ranges were requested from biquote.io using its documented from/to OHLC endpoint. Coverage of expected candles: ${lines.join(", ")}.`);
+        state.notes!.push(`After the AlgoSpecial archive, BiQuote's rolling OHLC window was queried only within its documented per-timeframe retention. It cannot fill older gaps; coverage of expected candles: ${lines.join(", ")}.`);
         if (gaps.length) {
           const message = `Backtest stopped: historical candle coverage is too low for a reliable result (${gaps.join(", ")}; minimum 70%). The provider did not supply enough candles for one or more requested ranges.`;
           await save(db, job, { status: "failed", error: message, state, progress: 20 });

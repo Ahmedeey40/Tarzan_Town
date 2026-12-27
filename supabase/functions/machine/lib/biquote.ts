@@ -6,14 +6,15 @@ import { must, type DB } from "./db.ts";
 export const SOURCE = "biquote";
 const BASE = () => Deno.env.get("BIQUOTE_BASE") ?? "https://biquote.io";
 const INTERVAL: Record<TF, string> = { M1: "1m", M5: "5m", M15: "15m", M30: "30m", H1: "1h", H4: "4h", D1: "1d" };
+// Maximum safe request windows based on the documented rolling candle counts (not an archive).
 const RANGE_MS: Record<TF, number> = {
-  M1: 12 * 60 * 60_000,
-  M5: 3 * 86_400_000,
-  M15: 10 * 86_400_000,
-  M30: 20 * 86_400_000,
-  H1: 30 * 86_400_000,
-  H4: 30 * 86_400_000,
-  D1: 30 * 86_400_000,
+  M1: 4 * 60 * 60_000,       // 240 bars, provider retains about 300
+  M5: 20 * 60 * 60_000,      // 240 bars, provider retains about 288
+  M15: 36 * 60 * 60_000,     // 144 bars, provider retains about 192
+  M30: 72 * 60 * 60_000,     // 144 bars, provider retains about 192
+  H1: 6 * 86_400_000,        // 144 bars, provider retains about 168
+  H4: 25 * 86_400_000,       // 150 bars, provider retains about 180
+  D1: 400 * 86_400_000,      // 400 bars, provider retains about 500
 };
 
 export interface RangeChunk {
@@ -22,7 +23,10 @@ export interface RangeChunk {
   to: string;
 }
 
-/** Stable UTC-aligned date ranges for historical OHLC requests. */
+/** Start of the provider's retained rolling window for this timeframe. */
+export function retentionStart(tf: TF, now = Date.now()): number { return now - RANGE_MS[tf]; }
+
+/** Stable UTC-aligned date ranges for OHLC requests inside the provider's rolling window. */
 export function rangeChunks(tf: TF, from: number, to: number): RangeChunk[] {
   const size = RANGE_MS[tf];
   const out: RangeChunk[] = [];
@@ -63,8 +67,8 @@ export async function storeWindow(db: DB, symbol: string, tf: TF): Promise<{ rec
 }
 
 /**
- * Fetch a bounded historical range using BiQuote's documented from/to parameters.
- * The live endpoint is a rolling window and cannot fill multi-week backtest gaps by itself.
+ * Query a bounded range within BiQuote's retained rolling OHLC window.
+ * This endpoint is not a long-term archive; older gaps must be supplied by an archive provider.
  */
 export async function storeRange(db: DB, symbol: string, chunk: RangeChunk): Promise<{ received: number; newest: string | null }> {
   const url = new URL(`${BASE()}/api/${encodeURIComponent(symbol)}/ohlc`);

@@ -217,8 +217,14 @@ export function JobForm({ strategies, labels }: {
   strategies: StrategyOption[]; labels: L;
 }) {
   const today = new Date().toISOString().slice(0, 10);
-  const [job, setJob] = useState({ name: "", strategy_keys: [] as string[], timeframes: ["H4"] as string[], date_from: `${today.slice(0, 8)}01`, date_to: today });
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  const [job, setJob] = useState({ name: "", symbol: "XAUUSD", strategy_keys: [] as string[], timeframes: ["H4"] as string[], date_from: `${today.slice(0, 8)}01`, date_to: today });
   const { pending, state, run } = useAction();
+  const crypto = job.symbol !== "XAUUSD";
+  const availableStrategies = strategies.filter((item) => crypto ? item.key === "crypto_trend" : item.key !== "crypto_trend");
+  const switchMarket = (symbol: string) => setJob((current) => symbol === "XAUUSD"
+    ? { ...current, symbol, strategy_keys: [], timeframes: ["H4"], date_from: `${today.slice(0, 8)}01` }
+    : { ...current, symbol, strategy_keys: ["crypto_trend"], timeframes: ["M5", "M15"], date_from: daysAgo(30) });
   const toggle = (name: "strategy_keys" | "timeframes", value: string) =>
     setJob((current) => {
       const next = current[name].includes(value) ? current[name].filter((item) => item !== value) : [...current[name], value];
@@ -229,19 +235,31 @@ export function JobForm({ strategies, labels }: {
       return { ...current, [name]: next };
     });
   const submit = () => run(() => createBacktestJob(job));
-  const timeframeOptions = job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" ? ["M5"] : TIMEFRAMES;
+  const timeframeOptions = crypto ? ["M5", "M15"] : job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" ? ["M5"] : TIMEFRAMES;
   const years = Array.from({ length: Math.min(10, Number(today.slice(0, 4)) - 2016) }, (_, i) => String(Number(today.slice(0, 4)) - i));
+  const quickDays = [7, 30, 44];
   return (
     <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="space-y-4">
       <label className="block"><span className="label">{labels.name}</span><input required minLength={2} maxLength={120} value={job.name} onChange={(event) => setJob({ ...job, name: event.target.value })} className="input" /></label>
       <div>
+        <span className="label">{labels.market}</span>
+        <div className="flex flex-wrap gap-2">
+          {["XAUUSD", "BTCUSD"].map((symbol) => (
+            <button key={symbol} type="button" aria-pressed={job.symbol === symbol} onClick={() => switchMarket(symbol)}
+              className={`rounded-lg border px-3 py-1.5 text-sm ${job.symbol === symbol ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{symbol}</button>
+          ))}
+        </div>
+      </div>
+      <div>
         <span className="label">{labels.strategies}</span>
         <div className="flex flex-wrap gap-2">
-          {strategies.map((strategy) => (
+          {availableStrategies.map((strategy) => (
             <button key={strategy.key} type="button" aria-pressed={job.strategy_keys.includes(strategy.key)} onClick={() => toggle("strategy_keys", strategy.key)}
               className={`rounded-lg border px-3 py-1.5 text-sm ${job.strategy_keys.includes(strategy.key) ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{strategy.name}</button>
           ))}
         </div>
+        {crypto && <p className="mt-2 text-xs text-amber-200">{labels.cryptoWindow}</p>}
+        {!crypto && job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" && <p className="mt-2 text-xs text-amber-200">{labels.onlyM5}</p>}
       </div>
       <div>
         <span className="label">{labels.timeframes}</span>
@@ -251,16 +269,24 @@ export function JobForm({ strategies, labels }: {
               className={`rounded-lg border px-3 py-1.5 font-mono text-xs ${job.timeframes.includes(tf) ? "border-primary-400 bg-primary-500/20 text-white" : "border-line text-slate-400 hover:text-white"}`}>{tf}</button>
           ))}
         </div>
-        {job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" && <p className="mt-2 text-xs text-amber-200">{labels.onlyM5}</p>}
       </div>
-      <div>
-        <span className="label">{labels.quickYear}</span>
-        <div className="flex flex-wrap gap-2">
-          {years.map((year) => <button key={year} type="button" aria-pressed={job.date_from === `${year}-01-01` && job.date_to === (year === today.slice(0, 4) ? today : `${year}-12-31`)} onClick={() => setJob((current) => ({ ...current, date_from: `${year}-01-01`, date_to: year === today.slice(0, 4) ? today : `${year}-12-31` }))} className={`rounded-lg border px-3 py-1.5 text-sm ${job.date_from === `${year}-01-01` && job.date_to === (year === today.slice(0, 4) ? today : `${year}-12-31`) ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{year}</button>)}
+      {!crypto ? (
+        <div>
+          <span className="label">{labels.quickYear}</span>
+          <div className="flex flex-wrap gap-2">
+            {years.map((year) => <button key={year} type="button" aria-pressed={job.date_from === `${year}-01-01` && job.date_to === (year === today.slice(0, 4) ? today : `${year}-12-31`)} onClick={() => setJob((current) => ({ ...current, date_from: `${year}-01-01`, date_to: year === today.slice(0, 4) ? today : `${year}-12-31` }))} className={`rounded-lg border px-3 py-1.5 text-sm ${job.date_from === `${year}-01-01` && job.date_to === (year === today.slice(0, 4) ? today : `${year}-12-31`) ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{year}</button>)}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div>
+          <span className="label">{labels.quickYear}</span>
+          <div className="flex flex-wrap gap-2">
+            {quickDays.map((days) => <button key={days} type="button" onClick={() => setJob((current) => ({ ...current, date_from: daysAgo(days), date_to: today }))} className="rounded-lg border border-line px-3 py-1.5 text-sm text-slate-300 hover:text-white">{days} {labels.days}</button>)}
+          </div>
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className="block"><span className="label">{labels.from}</span><input type="date" required value={job.date_from} max={job.date_to} onChange={(event) => setJob({ ...job, date_from: event.target.value })} className="input" /></label>
+        <label className="block"><span className="label">{labels.from}</span><input type="date" required value={job.date_from} min={crypto ? daysAgo(44) : undefined} max={job.date_to} onChange={(event) => setJob({ ...job, date_from: event.target.value })} className="input" /></label>
         <label className="block"><span className="label">{labels.to}</span><input type="date" required value={job.date_to} min={job.date_from} max={today} onChange={(event) => setJob({ ...job, date_to: event.target.value })} className="input" /></label>
       </div>
       <p className="text-xs text-muted">{labels.adminSettingsNote}</p>

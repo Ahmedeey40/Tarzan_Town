@@ -5,7 +5,7 @@ import { machineAdmin } from "@/lib/machine/admin-data";
 import { formatDate } from "@/lib/format";
 import { getT } from "@/lib/locale";
 
-type Job = { id: string; name: string; strategy_keys: string[]; timeframes: string[]; date_from: string; date_to: string; status: string; progress: number; error: string | null; created_at: string };
+type Job = { id: string; name: string; symbol: string; strategy_keys: string[]; timeframes: string[]; date_from: string; date_to: string; status: string; progress: number; error: string | null; created_at: string };
 const TONE: Record<string, Tone> = { queued: "info", running: "ok", paused: "warn", cancelled: "muted", done: "ok", failed: "bad" };
 
 export default async function MachineBacktests() {
@@ -27,7 +27,10 @@ export default async function MachineBacktests() {
       <Panel title={t("m.newJob")}>
         <JobForm strategies={(strategies ?? []) as { key: string; name: string }[]}
           labels={{
-            name: t("m.jobName"), strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"),
+            name: t("m.jobName"), market: locale === "so" ? "Suuqa" : locale === "ar" ? "السوق" : "Market", strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"),
+            days: locale === "so" ? "maalmood" : locale === "ar" ? "أيام" : "days",
+            cryptoWindow: locale === "so" ? "Crypto: xogta hadda la hayo waxay taageertaa ilaa 45 maalmood; M5/M15 iyo istaraatiijiyadda Crypto Trend Pullback ayaa la isticmaalayaa." : locale === "ar" ? "العملات الرقمية: البيانات الحالية تدعم حتى 45 يوماً؛ يستخدم M5/M15 واستراتيجية الارتداد مع الاتجاه." : "Crypto: current history supports up to 45 days; uses M5/M15 and Crypto Trend Pullback.",
+
             quickYear: locale === "so" ? "Sanad degdeg ah" : locale === "ar" ? "السنة بسرعة" : "Quick year",
             onlyM5: locale === "so" ? "BBR + FVG wuxuu ku shaqeeyaa M5 oo keliya. M5 si toos ah ayaa loo doortay." : locale === "ar" ? "استراتيجية BBR + FVG تعمل على M5 فقط. تم اختيار M5 تلقائياً." : "BBR + FVG is M5-only. M5 is selected automatically.",
             adminSettingsNote: locale === "so" ? "Backtest-ku wuxuu adeegsanayaa dejimaha Admin ee Risk, Trade iyo Strategy." : locale === "ar" ? "يستخدم الاختبار إعدادات المسؤول للمخاطر والتداول والاستراتيجية." : "Backtest uses the active Admin risk, trade and strategy settings.",
@@ -46,7 +49,7 @@ export default async function MachineBacktests() {
               return (
                 <li key={job.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0 space-y-1">
-                    <p className="font-semibold text-white">{job.name} <Pill tone={TONE[job.status]}>{t(`m.st_${job.status}`)}</Pill></p>
+                    <p className="font-semibold text-white">{job.name} <Pill tone="info">{job.symbol || "XAUUSD"}</Pill> <Pill tone={TONE[job.status]}>{t(`m.st_${job.status}`)}</Pill></p>
                     <p className="text-xs text-muted">{job.strategy_keys.join(", ")} · {job.timeframes.join(", ")} · {job.date_from} → {job.date_to} · {formatDate(job.created_at, locale)}</p>
                     {job.status === "running" && <div className="h-1.5 w-48 overflow-hidden rounded bg-white/10"><div className="h-full bg-amber-300" style={{ width: `${job.progress}%` }} /></div>}
                     {job.error && <p className="text-xs text-rose-300">{job.error}</p>}

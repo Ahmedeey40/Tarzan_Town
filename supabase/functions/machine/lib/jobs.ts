@@ -18,6 +18,7 @@ const DAY = 86_400_000;
 interface JobRow {
   id: string;
   name: string;
+  symbol: string;
   strategy_keys: string[];
   timeframes: string[];
   date_from: string;
@@ -51,7 +52,10 @@ interface JobState {
   counts?: Record<string, number>;
 }
 
-const toTrade = (jobId: string, t: Closed) => ({
+const toTrade = (jobId: string, t: Closed, symbol: string) => {
+  const digits = symbol === SYMBOL ? 3 : 8;
+  const price = (value: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+  return ({
   job_id: jobId,
   strategy: t.position.stream,
   agree: t.position.strategies,
@@ -59,16 +63,17 @@ const toTrade = (jobId: string, t: Closed) => ({
   direction: t.position.dir === 1 ? "buy" : "sell",
   opened_at: new Date(t.position.filledAt ?? t.position.createdAt).toISOString(),
   closed_at: new Date(t.closedAt).toISOString(),
-  entry: Math.round(t.position.fill * 1000) / 1000,
-  sl: Math.round(t.position.sl0 * 1000) / 1000,
-  tp1: Math.round(t.position.tp1 * 1000) / 1000,
-  tp2: Math.round(t.position.tp2 * 1000) / 1000,
-  tp3: t.position.tp3 === null ? null : Math.round(t.position.tp3 * 1000) / 1000,
+  entry: price(t.position.fill),
+  sl: price(t.position.sl0),
+  tp1: price(t.position.tp1),
+  tp2: price(t.position.tp2),
+  tp3: t.position.tp3 === null ? null : price(t.position.tp3),
   outcome: t.outcome,
   r_multiple: t.r,
   session: t.position.session,
   explanation: [...t.position.reasons, t.note].join(" · ").slice(0, 2000),
-});
+  });
+};
 
 async function save(db: DB, job: JobRow, patch: Partial<JobRow> & { error?: string | null; finished_at?: string; started_at?: string }) {
   await must(db.from("backtest_jobs").update({ ...patch, heartbeat_at: new Date().toISOString() }).eq("id", job.id), "save job");
@@ -81,9 +86,12 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (skipped.length) notes.push(`Not built yet, skipped: ${skipped.join(", ")}.`);
   const dropped = job.timeframes.filter((tf) => !isTF(tf));
   if (dropped.length) notes.push(`Timeframes not supported for entries: ${dropped.join(", ")}.`);
+  const symbol = job.symbol || SYMBOL;
+  const isCrypto = symbol !== SYMBOL;
+  if (isCrypto && (!['BTCUSD'].includes(symbol) || job.strategy_keys.length !== 1 || job.strategy_keys[0] !== 'crypto_trend' || job.timeframes.some((tf) => tf !== 'M5' && tf !== 'M15'))) notes.push('Crypto research backtests require crypto_trend and M5/M15 entry timeframes.');
   const asked = Date.parse(`${job.date_from}T00:00:00Z`);
-  const from = Math.max(asked, DATA_START + 60 * DAY);
-  if (from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
+  const from = isCrypto ? asked : Math.max(asked, DATA_START + 60 * DAY);
+  if (!isCrypto && from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
   const to = Math.min(Date.parse(`${job.date_to}T00:00:00Z`) + DAY, Date.now());
   // The job's own rules override Admin → Controls for this test only.
   const p = (job.params ?? {}) as Record<string, unknown>;
@@ -91,6 +99,14 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (p.risk && typeof p.risk === "object") Object.assign(settings.risk, p.risk);
   if (p.trade && typeof p.trade === "object") Object.assign(settings.trade, p.trade);
   if (p.breakeven === false) settings.trade.breakeven = "never";
+  if (isCrypto) {
+    settings.market_hours.close_day = -1;
+    settings.news.mode = 'adaptive';
+    settings.trade.min_spread = 0;
+    settings.trade.slippage = typeof p.slippage === 'number' ? p.slippage : 0;
+    settings.trade.commission = typeof p.commission === 'number' ? p.commission : 0;
+    notes.push('Crypto is 24/7. Coinbase BTC-USD OHLCV has no bid/ask spread; spread is zero and slippage/commission are excluded unless configured.');
+  }
   if (p.risk || p.trade || p.breakeven === false) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
   const jobStrategyParams = p.strategy_params && typeof p.strategy_params === "object" ? p.strategy_params as Record<string, Params> : {};
   const effectiveParams = { ...params };
@@ -99,7 +115,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
     phase: "data", tfs, tfIndex: 0, from, to, cursor: from, run: newState(), chunksDone: 0, trades: 0,
     settings, params: effectiveParams,
     costs: {
-      spread: typeof p.spread === "number" ? p.spread : null,
+      spread: isCrypto ? 0 : typeof p.spread === "number" ? p.spread : null,
       minSpread: settings.trade.min_spread,
       slippage: typeof p.slippage === "number" ? p.slippage : settings.trade.slippage,
       commission: settings.trade.commission ?? 0,
@@ -126,12 +142,11 @@ function neededChunks(state: JobState): Chunk[] {
 }
 
 /** Share of the expected candles that are stored for the entry timeframe in [from, to): gold trades about 23 h, 5 days a week. */
-async function coverage(db: DB, tf: TF, from: number, to: number) {
+async function coverage(db: DB, symbol: string, tf: TF, from: number, to: number) {
   if (to <= from) return 1;
-  const { count } = await db.from("market_candles").select("t", { count: "exact", head: true }).eq("symbol", SYMBOL).eq("tf", tf)
-    .gte("t", new Date(from).toISOString()).lt("t", new Date(to).toISOString());
-  const weeks = (to - from) / (7 * DAY);
-  const expected = Math.max(1, Math.floor((weeks * 5 * 23 * 3_600_000) / TF_MS[tf]));
+  const { count } = await db.from('market_candles').select('t', { count: 'exact', head: true }).eq('symbol', symbol).eq('tf', tf)
+    .gte('t', new Date(from).toISOString()).lt('t', new Date(to).toISOString());
+  const expected = symbol === SYMBOL ? Math.max(1, Math.floor((((to - from) / (7 * DAY)) * 5 * 23 * 3_600_000) / TF_MS[tf])) : Math.max(1, Math.floor((to - from) / TF_MS[tf]));
   return Math.min(1, (count ?? 0) / expected);
 }
 
@@ -141,6 +156,12 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   if (!state.phase) {
     state = start(job, live.settings, live.params);
     state.versions = Object.fromEntries(job.strategy_keys.filter((key) => key in live.versions).map((key) => [key, live.versions[key]]));
+    const symbol = job.symbol || SYMBOL;
+    const validCryptoJob = symbol === SYMBOL || (symbol === "BTCUSD" && job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"));
+    if (!validCryptoJob) {
+      await save(db, job, { status: "failed", error: "Crypto backtests require BTCUSD, crypto_trend and M5/M15 only.", state });
+      return false;
+    }
     if (!state.tfs!.length || !job.strategy_keys.some((key) => BUILT.has(key))) {
       await save(db, job, { status: "failed", error: "Choose at least one built strategy and one timeframe (M1 to D1).", state });
       return false;
@@ -152,8 +173,39 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   }
   let cpu = 0;
 
-  // 1. Download the history the job needs: the archive (AlgoSpecial) where it exists, then the live windows (biquote).
-  if (state.phase === "data") {
+  // 1. Crypto waits for its independently managed Coinbase BTCUSD backfill; XAUUSD retains its existing providers.
+  if (state.phase === "data" && (job.symbol || SYMBOL) !== SYMBOL) {
+    const symbol = job.symbol;
+    const required = frames(state);
+    const { data: progressRows, error: progressError } = await db.from("crypto_backfill_progress")
+      .select("tf,status").eq("symbol", symbol).in("tf", required.map((item) => item.tf));
+    if (progressError) throw new Error("load crypto backfill progress: " + progressError.message);
+    const complete = new Set((progressRows ?? []).filter((row: { status: string }) => row.status === "complete").map((row: { tf: string }) => row.tf));
+    state.chunksTotal = required.length;
+    state.chunksDone = required.filter((item) => complete.has(item.tf)).length;
+    if (state.chunksDone < state.chunksTotal) {
+      await save(db, job, { state, progress: Math.min(19, Math.round((state.chunksDone / Math.max(state.chunksTotal, 1)) * 19)) });
+      return true;
+    }
+    const lines: string[] = [];
+    const gaps: string[] = [];
+    for (const { tf, from } of required) {
+      const share = await coverage(db, symbol, tf, from, state.to!);
+      lines.push(tf + " " + Math.round(share * 100) + "%");
+      if (share < 0.7) gaps.push(tf + " " + Math.round(share * 100) + "%");
+    }
+    state.notes!.push("Coinbase Exchange BTC-USD 24/7 historical coverage: " + lines.join(", ") + ".");
+    if (gaps.length) {
+      const message = "Crypto backtest stopped: candle coverage is too low (" + gaps.join(", ") + "; minimum 70%). Finish or extend historical backfill before testing this period.";
+      await save(db, job, { status: "failed", error: message, state, progress: 20 });
+      await log(db, "backtester", "warning", message, { job: job.id, symbol });
+      return false;
+    }
+    state.phase = "run";
+    await save(db, job, { state, progress: 20 });
+  }
+
+  if (state.phase === "data" && (job.symbol || SYMBOL) === SYMBOL) {
     if (!state.archiveEnd) {
       state.archiveEnd = {};
       for (const { tf } of frames(state)) state.archiveEnd[tf] = await historyEnd(SYMBOL, tf);
@@ -201,7 +253,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
             lines.push(tf + " archive boundary within 1 day of period end; partial-day coverage check skipped");
             continue;
           }
-          const share = await coverage(db, tf, Math.max(from, tfArchiveEnd), state.to!);
+          const share = await coverage(db, SYMBOL, tf, Math.max(from, tfArchiveEnd), state.to!);
           lines.push(tf + " " + Math.round(share * 100) + "%");
           if (share < 0.7) gaps.push(tf + " " + Math.round(share * 100) + "%");
         }
@@ -220,17 +272,19 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   }
 
   // 2. Replay segment after segment.
-  const { data: newsRows } = await db.from("news_events").select("name, country, impact, scheduled_at").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString());
-  const news: NewsEvent[] = (newsRows ?? []).map((n: { name: string; impact: "low" | "medium" | "high"; scheduled_at: string }) => ({ name: n.name, country: n.country, impact: n.impact, at: Date.parse(n.scheduled_at) }));
+  const newsRows = (job.symbol || SYMBOL) === SYMBOL
+    ? await db.from("news_events").select("name, country, impact, scheduled_at").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString())
+    : { data: [] };
+  const news: NewsEvent[] = (newsRows.data ?? []).map((n: { name: string; country: string; impact: "low" | "medium" | "high"; scheduled_at: string }) => ({ name: n.name, country: n.country, impact: n.impact, at: Date.parse(n.scheduled_at) }));
   while (state.phase === "run" && Date.now() < budget.deadline - 5000 && cpu < budget.cpuMs) {
     const tf = state.tfs![state.tfIndex!];
     const set = frameSet(tf);
     const segFrom = state.cursor!;
     const segTo = Math.min(segFrom + SEGMENT_DAYS[tf] * DAY, state.to!);
     const [entry, setup, context] = await Promise.all([
-      candles(db, SYMBOL, set.entry, segFrom - warmupMs(set.entry, "entry"), segTo),
-      candles(db, SYMBOL, set.setup, segFrom - warmupMs(set.setup, "setup"), segTo),
-      candles(db, SYMBOL, set.context, segFrom - warmupMs(set.context, "context"), segTo),
+      candles(db, job.symbol || SYMBOL, set.entry, segFrom - warmupMs(set.entry, "entry"), segTo),
+      candles(db, job.symbol || SYMBOL, set.setup, segFrom - warmupMs(set.setup, "setup"), segTo),
+      candles(db, job.symbol || SYMBOL, set.context, segFrom - warmupMs(set.context, "context"), segTo),
     ]);
     const final = segTo >= state.to!;
     const started = performance.now();
@@ -241,7 +295,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     cpu += performance.now() - started;
     if (out.trades.length) {
       for (let k = 0; k < out.trades.length; k += 500) {
-        await must(db.from("backtest_trades").insert(out.trades.slice(k, k + 500).map((t) => toTrade(job.id, t))), "store trades");
+        await must(db.from("backtest_trades").insert(out.trades.slice(k, k + 500).map((t) => toTrade(job.id, t, job.symbol || SYMBOL))), "store trades");
       }
       state.trades = (state.trades ?? 0) + out.trades.length;
     }
@@ -272,12 +326,15 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     for (let k = 0; ; k += 1000) {
       const page = await must(db.from("backtest_trades").select("strategy, timeframe, direction, opened_at, closed_at, outcome, r_multiple, session, entry, sl").eq("job_id", job.id).order("opened_at").range(k, k + 999), "load trades") as
         { strategy: string; timeframe: string; direction: "buy" | "sell"; opened_at: string; closed_at: string | null; outcome: string; r_multiple: number; session: string | null; entry: number; sl: number }[];
-      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session, risk: Math.abs(Number(r.entry) - Number(r.sl)) });
+      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session, risk: (job.symbol || SYMBOL) === SYMBOL ? Math.abs(Number(r.entry) - Number(r.sl)) : undefined });
       if (page.length < 1000) break;
     }
     const metrics = report(rows, {
       engine_version: ENGINE_VERSION,
-      data_source: "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io after the archive ends (MetaTrader 5)",
+      symbol: job.symbol || SYMBOL,
+      market: (job.symbol || SYMBOL) === SYMBOL ? "XAUUSD" : "Crypto Spot 24/7",
+      data_source: (job.symbol || SYMBOL) === SYMBOL ? "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io (MetaTrader 5)" : "Coinbase Exchange BTC-USD OHLCV (UTC)",
+      cost_model: (job.symbol || SYMBOL) === SYMBOL ? "broker spread/slippage/commission settings" : "spread zero; slippage/commission excluded unless configured",
       period: { from: new Date(state.from!).toISOString().slice(0, 10), to: new Date(state.to! - DAY).toISOString().slice(0, 10) },
       timeframes: state.tfs,
       costs: state.costs,
@@ -289,7 +346,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       counts: state.counts ?? {},
       notes: [
         ...(state.notes ?? []),
-        "Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round.",
+        ...((job.symbol || SYMBOL) === SYMBOL ? ["Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round."] : ["Coinbase BTC-USD OHLCV has no bid/ask spread. Spread is zero; slippage and commission are excluded unless configured on the job."]),
         "If the stop and a target are inside the same candle, the stop counts first. On the fill candle only the stop is checked.",
         "Strategies see closed candles only. Swing points count only after the candles that confirm them have closed.",
         news.length ? `${news.length} saved news events were used for the protection window.` : "No saved news events in this period: the news window could not be applied.",

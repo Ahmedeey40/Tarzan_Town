@@ -102,6 +102,8 @@ export class DayTracker {
 
 /** Minutes until the weekly close (Friday 17:00 New York by default); Infinity on other days. */
 export function minutesToWeeklyClose(settings: EngineSettings, nyWeekday: number, nyMinute: number) {
+  // A negative close_day explicitly represents a continuously traded market (e.g. crypto).
+  if (settings.market_hours.close_day < 0) return Infinity;
   const close = hhmmToMinutes(settings.market_hours.close_time);
   if (nyWeekday !== settings.market_hours.close_day) return Infinity;
   return close - nyMinute;

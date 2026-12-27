@@ -31,7 +31,7 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
   if (!db) return null;
 
   const [{ data: strategies }, { data: jobs }] = await Promise.all([
-    db.from("strategies").select("key,name").eq("enabled", true).eq("implemented", true).neq("key", "crypto_trend").order("sort"),
+    db.from("strategies").select("key,name,enabled").eq("implemented", true).neq("key", "crypto_trend").order("sort"),
     db.from("backtest_jobs").select("id,name,status,progress,error,symbol,strategy_keys,timeframes,date_from,date_to,created_at")
       .eq("created_by", user.id).eq("symbol", "XAUUSD").order("created_at", { ascending: false }).limit(30),
   ]);
@@ -51,9 +51,9 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
         <div>
           <h1 className="font-display text-2xl font-bold text-white">{label("XAUUSD Backtesting", "Backtest-ka XAUUSD", "اختبار XAUUSD")}</h1>
           <p className="mt-2 max-w-2xl text-sm text-muted">{label(
-            "Run research backtests on every enabled and implemented XAUUSD strategy. No machine subscription is required. Live signal delivery remains limited to active machine subscribers.",
-            "Ku samee backtest dhammaan strategies-ka XAUUSD ee ON ah oo la hirgeliyey. Subscription looma baahna. Signal live ah waxaa hela macaamiisha rukunkoodu firfircoon yahay oo keliya.",
-            "شغّل الاختبارات على استراتيجيات XAUUSD المفعّلة والمنفذة. لا يلزم اشتراك للاختبار؛ الإشارات المباشرة للمشتركين النشطين فقط."
+            "Run research backtests on every implemented XAUUSD strategy, even when it is OFF for live signals. No machine subscription is required. Live signal delivery remains limited to active machine subscribers.",
+            "Ku samee backtest dhammaan strategies-ka XAUUSD ee la hirgeliyey, xitaa haddii live-ka OFF yihiin. Subscription looma baahna. Signal live ah waxaa hela macaamiisha rukunkoodu firfircoon yahay oo keliya.",
+            "اختبر جميع استراتيجيات XAUUSD المنفذة حتى إن كانت متوقفة للإشارات المباشرة. لا يلزم اشتراك للاختبار؛ الإشارات المباشرة للمشتركين النشطين فقط."
           )}</p>
         </div>
         <Link href="/dashboard" className="btn-ghost btn-sm">{label("← Dashboard", "← Dashboard", "← لوحة التحكم")}</Link>
@@ -61,15 +61,15 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
 
       {searchParams.queued === "1" && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{label("Backtest queued. The worker will download any missing supported history, then run the test.", "Backtest waa la safay. Worker-ku wuxuu soo dejin doonaa xogta maqan ee la heli karo kadibna tijaabada ayuu bilaabayaa.", "تمت إضافة الاختبار إلى قائمة الانتظار. سيجلب العامل البيانات التاريخية المتاحة ثم يبدأ الاختبار.")}</p>}
       {searchParams.error && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{label(
-        searchParams.error === "strategy" ? "One or more selected strategies are no longer enabled." : searchParams.error === "queue" ? "The job could not be queued. Check the active job limit or try again." : "Check the selected strategies, timeframes and date range.",
-        searchParams.error === "strategy" ? "Mid ka mid ah strategies-ka la doortay hadda ma ON aha." : searchParams.error === "queue" ? "Backtest-ka lama safayn. Hubi tirada shaqooyinka socda ama mar kale isku day." : "Hubi strategies-ka, timeframes-ka iyo taariikhaha.",
+        searchParams.error === "strategy" ? "One or more selected strategies are not implemented for XAUUSD backtesting." : searchParams.error === "queue" ? "The job could not be queued. Check the active job limit or try again." : "Check the selected strategies, timeframes and date range.",
+        searchParams.error === "strategy" ? "Mid ka mid ah strategies-ka la doortay lama hirgelin si backtest loogu sameeyo." : searchParams.error === "queue" ? "Backtest-ka lama safayn. Hubi tirada shaqooyinka socda ama mar kale isku day." : "Hubi strategies-ka, timeframes-ka iyo taariikhaha.",
         "تحقق من الاستراتيجيات والأطر الزمنية ونطاق التاريخ."
       )}</p>}
 
       <section className="card space-y-5 p-6">
         <div>
           <h2 className="font-display text-lg font-bold text-white">{label("New backtest", "Backtest cusub", "اختبار جديد")}</h2>
-          <p className="mt-1 text-xs text-muted">{label("Choose at least one setup strategy. Technical is a confirmation filter and cannot create trades by itself.", "Dooro ugu yaraan hal strategy oo setup sameeya. Technical waa filter xaqiijin ah, kaligiis trade ma abuuro.", "اختر استراتيجية إعداد واحدة على الأقل. Technical عامل تأكيد ولا ينشئ صفقات بمفرده.")}</p>
+          <p className="mt-1 text-xs text-muted">{label("Choose at least one setup strategy. Technical and News are filters; select at least one setup strategy to create trades.", "Dooro ugu yaraan hal strategy oo setup sameeya. Technical iyo News waa filters; dooro setup strategy si trades loo abuuro.", "اختر استراتيجية إعداد واحدة على الأقل. Technical وNews عوامل تصفية؛ اختر استراتيجية إعداد لإنشاء الصفقات.")}</p>
         </div>
         <form action={createUserBacktestJob} className="space-y-5">
           <label className="block space-y-1">
@@ -78,16 +78,16 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
           </label>
 
           <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-slate-200">{label("Enabled strategies", "Strategies-ka ON ah", "الاستراتيجيات المفعّلة")}</legend>
+            <legend className="text-sm font-medium text-slate-200">{label("Implemented strategies", "Strategies-ka la hirgeliyey", "الاستراتيجيات المنفذة")}</legend>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {(strategies ?? []).map((strategy) => (
                 <label key={strategy.key} className="flex items-center gap-2 rounded-lg border border-line p-3 text-sm text-slate-200">
                   <input type="checkbox" name="strategy_keys" value={strategy.key} defaultChecked className="accent-amber-400" />
-                  <span>{strategy.name}{strategy.key === "technical" ? " · " + label("filter", "filter", "مرشح") : ""}</span>
+                  <span>{strategy.name}{strategy.enabled ? " · " + label("LIVE ON", "LIVE ON", "مباشر يعمل") : " · " + label("BACKTEST ONLY · LIVE OFF", "BACKTEST KELIYA · LIVE OFF", "اختبار فقط · مباشر متوقف")}{["technical", "news"].includes(strategy.key) ? " · " + label("filter", "filter", "مرشح") : ""}</span>
                 </label>
               ))}
             </div>
-            {(!strategies || strategies.length === 0) && <p className="text-xs text-muted">{label("No enabled strategies are currently available.", "Hadda ma jiraan strategies ON ah oo la heli karo.", "لا توجد استراتيجيات مفعّلة حالياً.")}</p>}
+            {(!strategies || strategies.length === 0) && <p className="text-xs text-muted">{label("No implemented XAUUSD strategies are currently available.", "Hadda ma jiraan strategies XAUUSD oo la hirgeliyey oo la heli karo.", "لا توجد استراتيجيات مفعّلة حالياً.")}</p>}
           </fieldset>
 
           <fieldset className="space-y-2">

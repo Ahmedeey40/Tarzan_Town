@@ -115,8 +115,8 @@ const userBacktestSchema = z.object({
 }).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] })
   .refine((job) => job.date_from >= "2017-01-19", { path: ["date_from"] })
   .refine((job) => job.date_to <= new Date().toISOString().slice(0, 10), { path: ["date_to"] })
-  .refine((job) => new Date(job.date_from + "T00:00:00Z").toISOString().slice(0, 10) === job.date_from, { path: ["date_from"] })
-  .refine((job) => new Date(job.date_to + "T00:00:00Z").toISOString().slice(0, 10) === job.date_to, { path: ["date_to"] })
+  .refine((job) => { const date = new Date(job.date_from + "T00:00:00Z"); return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === job.date_from; }, { path: ["date_from"] })
+  .refine((job) => { const date = new Date(job.date_to + "T00:00:00Z"); return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === job.date_to; }, { path: ["date_to"] })
   .refine((job) => !job.strategy_keys.includes("bbr_fvg") || (job.timeframes.length === 1 && job.timeframes[0] === "M5"), { path: ["timeframes"] })
   .refine((job) => !job.strategy_keys.includes("crypto_trend"), { path: ["strategy_keys"] })
   .refine((job) => job.strategy_keys.some((key) => ["ict", "smc", "amd", "sr", "price_action", "bbr_fvg"].includes(key)), { path: ["strategy_keys"] });

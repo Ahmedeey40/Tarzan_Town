@@ -161,7 +161,7 @@ export default async function MachineOverview() {
   const cryptoLastBar = typeof cryptoInfo.last_bar === "string" ? twoZones(cryptoInfo.last_bar, zones, locale) : "—";
   const cryptoAlertText = typeof cryptoAlert.sent === "number" ? `Admin Telegram: ${cryptoAlert.sent} sent`
     : typeof cryptoAlert.skipped === "string" ? `Admin Telegram: ${String(cryptoAlert.skipped).replaceAll("_", " ")}`
-    : cryptoStatus === "waiting_session" ? `New York local time: ${String(cryptoInfo.local_time ?? "—")}`
+    : cryptoInfo.session ? `Session: ${String(cryptoInfo.session)}`
     : "No new test signal";
   const logRows = logsResult.data ?? [];
   return (
@@ -188,7 +188,7 @@ export default async function MachineOverview() {
       <Panel title={locale === "so" ? "BTCUSD · 24/7 TEST scanner" : locale === "ar" ? "ماسح BTCUSD · جلسة نيويورك التجريبية" : "BTCUSD · 24/7 TEST scanner"}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="BTC scanner" value={cryptoStatus.replaceAll("_", " ").toUpperCase()} tone={cryptoTone} hint={cryptoFresh ? "Heartbeat online" : "Heartbeat stale / missing"} />
-          <Stat label="New York session" value={String(cryptoInfo.session ?? "New York")} tone={cryptoStatus === "waiting_session" ? "warn" : "ok"} hint={String(cryptoInfo.session_hours ?? "08:00–17:00 America/New_York")} />
+          <Stat label="Current BTC session" value={String(cryptoInfo.session ?? "New York")} tone={cryptoStatus === "waiting_session" ? "warn" : "ok"} hint={String(cryptoInfo.session_hours ?? "08:00–17:00 America/New_York")} />
           <Stat label="Coinbase BTCUSD candles" value={String(cryptoMarketInfo.stored ?? 0)} tone={cryptoMarket?.status === "ok" ? "ok" : "warn"} hint={String(cryptoMarketInfo.provider ?? "Coinbase Exchange BTC-USD")} />
           <Stat label="Scanner result" value={String(cryptoInfo.candidates ?? 0) + " candidate(s)"} tone={cryptoStatus === "test_signal_sent" ? "ok" : cryptoTone} hint={cryptoAlertText} />
         </div>

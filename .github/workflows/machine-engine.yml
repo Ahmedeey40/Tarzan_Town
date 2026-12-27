@@ -18,4 +18,4 @@ jobs:
       - name: Type-check machine entrypoint
         run: deno check --node-modules-dir=none supabase/functions/machine/index.ts
       - name: Run machine strategy and data parser tests
-        run: deno test --node-modules-dir=none --allow-net=data-api.binance.vision supabase/functions/machine/tests/bbr_fvg.test.ts supabase/functions/machine/tests/binance.test.ts
+        run: deno test --node-modules-dir=none --allow-net=data-api.binance.vision supabase/functions/machine/tests/bbr_fvg.test.ts supabase/functions/machine/tests/binance.test.ts supabase/functions/machine/tests/crypto_strategy.test.ts

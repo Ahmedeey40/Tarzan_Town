@@ -398,7 +398,7 @@ async function handleMachine(request: Request): Promise<Response> {
     const signalIds = [...new Set((failedRows ?? []).map((row: { signal_id: string | null }) => row.signal_id).filter((id): id is string => Boolean(id)))];
     if (!signalIds.length) return json({ ok: true, retried: 0, failed_pending: 0 });
     const { data: activeSignals, error: activeError } = await db.from("trading_signals").select("id")
-      .in("id", signalIds).eq("symbol", "XAUUSD").eq("status", "active");
+      .in("id", signalIds).in("symbol", ["XAUUSD", "BTCUSD"]).eq("status", "active");
     if (activeError) return json({ ok: false, code: "retry_signal_lookup_failed" }, 500);
     const activeIds = new Set((activeSignals ?? []).map((row: { id: string }) => row.id));
     const inactiveIds = signalIds.filter((id) => !activeIds.has(id));
@@ -431,11 +431,19 @@ async function handleMachine(request: Request): Promise<Response> {
     db.from("trading_signals").select("id,symbol,direction,entry,sl,tp1,tp2,tp3,created_at,status").eq("id", body.signal_id).maybeSingle(),
     db.from("signal_analysis").select("details").eq("signal_id", body.signal_id).maybeSingle(),
   ]);
-  if (signalError || !signal || signal.symbol !== "XAUUSD" || signal.status !== "active") {
+  if (signalError || !signal || !["XAUUSD", "BTCUSD"].includes(signal.symbol) || signal.status !== "active") {
     return json({ ok: false, code: "signal_not_found" }, 404);
   }
 
-  const now = signal.created_at ?? new Date().toISOString();
+  const now = new Date().toISOString();
+  if (signal.symbol === "BTCUSD") {
+    const { data: btcSetting, error: btcSettingError } = await db.from("machine_settings").select("value").eq("key", "btc").maybeSingle();
+    if (btcSettingError) return json({ ok: false, code: "btc_settings_lookup_failed" }, 500);
+    const btc = (btcSetting?.value ?? {}) as Record<string, unknown>;
+    if (btc.visibility !== "public" || btc.customer_delivery_enabled !== true || btc.member_telegram_enabled !== true) {
+      return json({ ok: true, sent: 0, skipped: "btc_member_delivery_off" });
+    }
+  }
   const admins: { id: string }[] = [];
   const subscriptions: { user_id: string; plan_id: string }[] = [];
   const pageSize = 1000;
@@ -510,15 +518,17 @@ async function handleMachine(request: Request): Promise<Response> {
   const strategyLabel = Array.isArray(details.strategies) && details.strategies.length
     ? details.strategies.join(" + ")
     : details.strategy ?? "XAUUSD strategy";
-  const message = [
-    `<b>🟡 XAUUSD ${String(signal.direction).toUpperCase()} · ${strategyLabel} · ${details.timeframe ?? "M5"}</b>`,
+  const messageLines = [
+    `<b>🟠 ${signal.symbol} ${String(signal.direction).toUpperCase()} · ${strategyLabel} · ${details.timeframe ?? "M5"}</b>`,
     `<b>Entry:</b> ${fmt(signal.entry)}`,
     `<b>SL:</b> ${fmt(signal.sl)}`,
     `<b>TP1:</b> ${fmt(signal.tp1)}`,
     ...(signal.tp2 == null ? [] : [`<b>TP2:</b> ${fmt(signal.tp2)}`]),
     ...(signal.tp3 == null ? [] : [`<b>TP3:</b> ${fmt(signal.tp3)}`]),
     ...(typeof details.rr === "number" && Number.isFinite(details.rr) ? [`<b>RR:</b> 1:${details.rr.toFixed(2)}`] : []),
-  ].join("\n");
+  ];
+  if (signal.symbol === "BTCUSD") messageLines.push("<i>Source: BiQuote indicative pricing · no trade execution.</i>");
+  const message = messageLines.join("\n");
 
   let sent = 0, failed = 0, skipped = 0;
   const pending = links.filter((link) => previousByUser.get(link.user_id)?.status !== "sent");

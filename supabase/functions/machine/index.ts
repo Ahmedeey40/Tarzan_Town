@@ -2,6 +2,7 @@
 import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
 import { storeCryptoWindows } from "./lib/binance.ts";
+import { scanCryptoResearch } from "./lib/crypto_scanner.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import { runSegment, newState } from "./engine/backtest.ts";
 import type { NewsEvent } from "./engine/types.ts";
@@ -497,6 +498,20 @@ async function tick(secret: string) {
   const phase = marketPhase(engine.market_hours, new Date(started));
   const result: Record<string, unknown> = { version: ENGINE_VERSION, market: phase };
   result.market_data = await marketData(db, new Date(started));
+  // Crypto is a separate 24/7 research path; it must never wait for XAUUSD market hours.
+  if (controls.master && controls.auto && controls.scanner && controls.signals) {
+    try {
+      result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await heartbeat(db, "crypto_signal_scanner", "error", { error: message, at: new Date().toISOString() }).catch(() => {});
+      await log(db, "crypto_signal_scanner", "error", message).catch(() => {});
+      result.crypto_signal_scanner = { status: "error", error: message };
+    }
+  } else {
+    await heartbeat(db, "crypto_signal_scanner", "off", { reason: "Master, auto, scanner, or signals control is OFF.", at: new Date().toISOString() });
+    result.crypto_signal_scanner = { status: "off" };
+  }
   const calendar = await syncNewsCalendar(db, Date.now());
   result.news_calendar = calendar;
   if (phase !== "open") {

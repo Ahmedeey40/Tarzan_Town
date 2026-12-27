@@ -20,8 +20,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
   const strategyState = await strategyParams(db);
   const settings = structuredClone(engine);
   settings.news.mode = "adaptive"; // Crypto research does not depend on the USD Forex Factory calendar.
-  settings.market_hours.close_day = 6;
-  settings.market_hours.close_time = "23:59"; // Keep the generic simulator's weekly-close guard out of normal FX hours.
+  settings.market_hours.close_day = -1; // Crypto trades continuously; disable the simulator weekly-close guard.
   settings.risk.max_spread_points = null;
 
   let scanned = 0;

@@ -22,7 +22,8 @@ set key = 'btc_setup',
     family = 'crypto',
     enabled = false,
     implemented = false,
-    sort = 90
+    sort = 90,
+    updated_at = now()
 where key = 'crypto_trend';
 
 -- Replace legacy EMA-pullback parameters with the new setup's actual controls.

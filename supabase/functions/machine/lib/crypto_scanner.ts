@@ -146,7 +146,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
       },
     }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id");
     if (saved.error) throw new Error("save private BTCUSD research candidate: " + saved.error.message);
-    if (saved.data?.length) {
+    if (saved.data?.length || previous?.status === "candidate_saved_alert_not_sent") {
       candidateCount = 1;
       const eventKey = `btc-test:BTCUSD:M15:${latest.t}`;
       alert = await sendAdminTestSignal(secret, eventKey, candidate.dir === 1 ? "BUY" : "SELL", candidate.entry, candidate.sl, candidate.tp1);

@@ -11,6 +11,15 @@ const BOT_PATH = "/functions/v1/telegram-bot";
 type SetupKind = "day_trade" | "scalp";
 type BtcSettings = { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean; allow_new_setups?: boolean };
 type Check = { label: string; ok: boolean; detail: string };
+export function resolveBtcTradeExit(direction: "buy" | "sell", sl: number, tp: number, bar: { h: number; l: number }): "SL_HIT" | "TP_HIT" | null {
+  const hitStop = direction === "buy" ? bar.l <= sl : bar.h >= sl;
+  const hitTarget = direction === "buy" ? bar.h >= tp : bar.l <= tp;
+  // OHLC does not reveal which level traded first; use the conservative stop-first assumption.
+  if (hitStop) return "SL_HIT";
+  if (hitTarget) return "TP_HIT";
+  return null;
+}
+
 type Setup = { kind: SetupKind; tf: "M15" | "M5"; direction: "buy" | "sell"; entry: number; sl: number; tp: number; risk: number; rr: number; candle: string; checks: Check[] };
 
 function aligned(entry: Candles, setup: Candles, context: Candles, params: Record<string, unknown>, atrPeriod: number, kind: SetupKind) {
@@ -90,10 +99,8 @@ async function monitorOpenTrade(db: DB, secret: string, kind: SetupKind, tf: "M5
   if(barError) throw new Error("load BTC trade monitoring candles: "+barError.message);
   let outcome: "TP_HIT"|"SL_HIT"|null=null, exitPrice=0, exitAt="";
   for(const bar of bars??[]) {
-    const hitStop=trade.direction==="buy" ? Number(bar.l)<=Number(trade.sl) : Number(bar.h)>=Number(trade.sl);
-    const hitTarget=trade.direction==="buy" ? Number(bar.h)>=Number(trade.tp) : Number(bar.l)<=Number(trade.tp);
-    // If TP and SL are both inside one OHLC candle, count the adverse stop first.
-    if(hitStop || hitTarget) { outcome=hitStop?"SL_HIT":"TP_HIT"; exitPrice=hitStop?Number(trade.sl):Number(trade.tp); exitAt=bar.t; break; }
+    const hit=resolveBtcTradeExit(trade.direction as "buy"|"sell",Number(trade.sl),Number(trade.tp),{h:Number(bar.h),l:Number(bar.l)});
+    if(hit) { outcome=hit; exitPrice=hit==="SL_HIT"?Number(trade.sl):Number(trade.tp); exitAt=bar.t; break; }
   }
   const lastBar=(bars??[]).at(-1);
   if(!outcome) {

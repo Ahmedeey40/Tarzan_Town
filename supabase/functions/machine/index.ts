@@ -65,7 +65,7 @@ async function marketData(db: DB, now: Date) {
 /** Gradually fill the scanner's M5/H1/H4 warm-up history from bounded BiQuote ranges. */
 async function ensureScannerHistory(db: DB, now: Date) {
   const summary: Record<string, number> = {};
-  for (const tf of ["M5", "H1", "H4"] as const) {
+  for (const tf of ["H1", "H4"] as const) {
     const chunks = rangeChunks(tf, now.getTime() - 14 * DAY, now.getTime());
     const missing: typeof chunks = [];
     for (const chunk of chunks) {
@@ -100,11 +100,12 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
   const { data: beat } = await db.from("worker_heartbeats").select("status,last_seen,info")
     .eq("worker", "news_calendar").maybeSingle();
   const beatAge = beat?.last_seen ? now - Date.parse(beat.last_seen) : Infinity;
-  if (beat?.status === "ok" && beatAge >= 0 && beatAge < 15 * 60_000) {
-    return { status: "fresh", imported: Number((beat.info as Record<string, unknown>)?.imported ?? 0), upcomingUsd: Number((beat.info as Record<string, unknown>)?.upcoming_usd ?? 0) };
+  const beatInfo = (beat?.info ?? {}) as Record<string, unknown>;
+  if (beat?.status === "ok" && beatInfo.calendar_version === 2 && beatAge >= 0 && beatAge < 15 * 60_000) {
+    return { status: "fresh", imported: Number(beatInfo.imported ?? 0), upcomingUsd: Number(beatInfo.upcoming_usd ?? 0) };
   }
-  if (beat?.status === "warning" && beatAge >= 0 && beatAge < 5 * 60_000) {
-    return { status: "stale", error: String((beat.info as Record<string, unknown>)?.error ?? "Calendar data is stale") };
+  if (beat?.status === "warning" && beatInfo.calendar_version === 2 && beatAge >= 0 && beatAge < 5 * 60_000) {
+    return { status: "stale", error: String(beatInfo.error ?? "Calendar data is stale") };
   }
 
   const { data: locked } = await db.rpc("machine_lock", { p_name: "news_calendar", p_seconds: 40 });
@@ -191,6 +192,7 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
       .update({ last_ok_at: new Date(now).toISOString(), last_error: null }).eq("id", source.id);
     if (sourceUpdateError) throw new Error(`Calendar source status update failed: ${sourceUpdateError.message}`);
     await heartbeat(db, "news_calendar", "ok", {
+      calendar_version: 2,
       imported: rows.length,
       upcoming_events: inWindow.length,
       upcoming_usd: upcomingUsd,
@@ -201,7 +203,7 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await db.from("market_data_sources").update({ last_error: message.slice(0, 300) }).eq("id", source.id);
-    await heartbeat(db, "news_calendar", "warning", { error: message, attempted_at: new Date(now).toISOString(), provider: "Forex Factory + BiQuote fallback" });
+    await heartbeat(db, "news_calendar", "warning", { calendar_version: 2, error: message, attempted_at: new Date(now).toISOString(), provider: "Forex Factory + BiQuote fallback" });
     return { status: "stale", error: message };
   } finally {
     await db.rpc("machine_unlock", { p_name: "news_calendar" });
@@ -247,7 +249,7 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       loadCandles(db, "XAUUSD", "H1", from, now + 1),
       loadCandles(db, "XAUUSD", "H4", from, now + 1),
     ]);
-    if (entry.t.length < 300 || setup.t.length < 20 || context.t.length < 10) {
+    if (entry.t.length < 200 || setup.t.length < 20 || context.t.length < 10) {
       await heartbeat(db, "signal_scanner", "warning", { reason: "insufficient_history", bars: { M5: entry.t.length, H1: setup.t.length, H4: context.t.length }, last_bar: latest.t });
       return { status: "insufficient_history" };
     }

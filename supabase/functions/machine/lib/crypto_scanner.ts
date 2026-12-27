@@ -1,117 +1,182 @@
-// 24/7 crypto scanner. It writes research candidates only: never trading_signals and never Telegram.
+// Private BTCUSD New York-session scanner. It stores research candidates and sends TEST SIGNALs to admins only.
+// It never creates trading_signals, never delivers to members, and never executes orders.
 import { newState, runSegment } from "../engine/backtest.ts";
 import { strategyParams, candles as loadCandles, heartbeat, log, type DB } from "./db.ts";
 import type { EngineSettings, TF } from "../engine/types.ts";
 import { TF_MS } from "../engine/types.ts";
 
-const ENTRY_FRAMES: TF[] = ["M5", "M15"];
+const ENTRY_FRAMES: TF[] = ["M15"]; // Match the validated BTCUSD Crypto Trend backtest timeframe.
 const DAY = 86_400_000;
+const BOT_PATH = "/functions/v1/telegram-bot";
 
-async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSettings) {
-  const { data: instruments, error } = await db.from("market_instruments")
-    .select("symbol").eq("asset_class", "crypto").eq("enabled", true).order("priority").limit(30);
-  if (error) throw new Error("load crypto scanner universe: " + error.message);
-  const symbols = (instruments ?? []).map((row: {symbol:string}) => row.symbol);
-  if (!symbols.length) {
-    await heartbeat(db, "crypto_signal_scanner", "off", { reason: "No enabled crypto instruments." });
-    return { status: "no_instruments", scanned: 0, candidates: 0 };
+type Session = { key: string; name: string; tz: string; start: string; end: string };
+
+function localSession(now: number, session: Session) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: session.tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(now));
+  const get = (key: string) => parts.find((part) => part.type === key)?.value ?? "00";
+  const current = Number(get("hour")) * 60 + Number(get("minute"));
+  const toMinutes = (value: string) => {
+    const [hour, minute] = value.split(":").map(Number);
+    return hour * 60 + minute;
+  };
+  const start = toMinutes(session.start);
+  const end = toMinutes(session.end);
+  const open = start <= end ? current >= start && current < end : current >= start || current < end;
+  return { open, local_time: `${get("hour")}:${get("minute")}`, current, start, end };
+}
+
+async function sendAdminTestSignal(secret: string, eventKey: string, direction: string, entry: number, sl: number, tp: number) {
+  const riskDistance = Math.abs(entry - sl);
+  const message = [
+    "🧪 <b>TEST SIGNAL</b>",
+    "",
+    `<b>BTCUSD ${direction.toUpperCase()}</b>`,
+    `<b>Risk:</b> 1R ($${riskDistance.toFixed(2)} entry-to-SL)`,
+    `<b>Entry:</b> $${entry.toFixed(2)}`,
+    `<b>SL:</b> $${sl.toFixed(2)}`,
+    `<b>TP:</b> $${tp.toFixed(2)}`,
+  ].join("\n");
+  const response = await fetch(`${Deno.env.get("SUPABASE_URL")}${BOT_PATH}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-machine-secret": secret },
+    body: JSON.stringify({ action: "machine_alert", event_key: eventKey, state_key: "btc_test_signal", message }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  return await response.json().catch(() => ({ ok: false, status: response.status }));
+}
+
+async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSettings, secret: string) {
+  const session = (engine.sessions.list.find((item) => item.key === "newyork") ?? {
+    key: "newyork", name: "New York", tz: "America/New_York", start: "08:00", end: "17:00",
+  }) as Session;
+  const sessionState = localSession(now, session);
+  if (!sessionState.open) {
+    await heartbeat(db, "crypto_signal_scanner", "waiting_session", {
+      mode: "private_admin_test", symbol: "BTCUSD", session: "New York",
+      timezone: session.tz, session_hours: `${session.start}-${session.end}`,
+      local_time: sessionState.local_time, reason: "Outside the configured New York session; waiting for the next session window.",
+      customer_delivery: false, member_telegram_delivery: false, admin_test_telegram: true, execution: false,
+      at: new Date(now).toISOString(),
+    });
+    return { status: "waiting_session", session: "New York", local_time: sessionState.local_time };
   }
 
-  const { data: marketBeat } = await db.from("worker_heartbeats").select("info").eq("worker", "crypto_market_data").maybeSingle();
-  const ingestionBatch = Array.isArray((marketBeat?.info as Record<string, unknown> | null)?.batch)
-    ? ((marketBeat!.info as Record<string, unknown>).batch as unknown[]).filter((value): value is string => typeof value === "string" && symbols.includes(value))
-    : [];
-  const batch = ingestionBatch.length ? ingestionBatch : symbols.slice(0, 4);
+  const { data: instrument, error: instrumentError } = await db.from("market_instruments")
+    .select("symbol,venue").eq("asset_class", "crypto").eq("symbol", "BTCUSD").eq("enabled", true).maybeSingle();
+  if (instrumentError) throw new Error("load BTCUSD research instrument: " + instrumentError.message);
+  if (!instrument) {
+    await heartbeat(db, "crypto_signal_scanner", "off", { reason: "BTCUSD Coinbase instrument is disabled or missing." });
+    return { status: "instrument_off", scanned: 0, candidates: 0 };
+  }
+  if (instrument.venue !== "coinbase_exchange") throw new Error("BTCUSD research scanner requires Coinbase Exchange source.");
+
   const strategyState = await strategyParams(db);
   const settings = structuredClone(engine);
-  settings.news.mode = "adaptive"; // Crypto research does not depend on the USD Forex Factory calendar.
-  settings.market_hours.close_day = -1; // Crypto trades continuously; disable the simulator weekly-close guard.
+  settings.news.mode = "adaptive"; // No FX news-calendar dependency for this private crypto research scan.
+  settings.market_hours.close_day = -1; // Crypto is 24/7; the New York window is applied above.
   settings.risk.max_spread_points = null;
 
-  let scanned = 0;
-  let candidates = 0;
-  let skipped = 0;
-  const errors: string[] = [];
-  // Scan the same small instrument batch whose candles were just refreshed by the ingestion worker.
+  const [{ data: latest }, { data: previous }] = await Promise.all([
+    db.from("market_candles").select("t").eq("symbol", "BTCUSD").eq("tf", "M15")
+      .order("t", { ascending: false }).limit(1).maybeSingle(),
+    db.from("worker_heartbeats").select("info").eq("worker", "crypto_signal_scanner").maybeSingle(),
+  ]);
+  if (!latest?.t) {
+    await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "no_m15_data", session: "New York" });
+    return { status: "no_data", scanned: 0, candidates: 0 };
+  }
+  const lastOpen = Date.parse(latest.t);
+  const closeAt = lastOpen + TF_MS.M15;
+  const staleLimit = Math.max(engine.risk.stale_data_seconds * 1000, TF_MS.M15 * 2);
+  if (!Number.isFinite(lastOpen) || closeAt > now || now - closeAt > staleLimit) {
+    await heartbeat(db, "crypto_signal_scanner", "stale", { reason: "latest_m15_candle_stale", last_bar: latest.t, close_at: new Date(closeAt).toISOString(), session: "New York" });
+    return { status: "stale", last_bar: latest.t, scanned: 0, candidates: 0 };
+  }
+  const previousInfo = (previous?.info ?? {}) as Record<string, unknown>;
+  if (previousInfo.last_bar === latest.t) {
+    await heartbeat(db, "crypto_signal_scanner", "idle", {
+      mode: "private_admin_test", provider: "Coinbase Exchange BTC-USD", symbol: "BTCUSD",
+      session: "New York", last_bar: latest.t, scanned: 0, candidates: 0,
+      reason: "Latest closed M15 candle was already scanned.",
+      customer_delivery: false, member_telegram_delivery: false, admin_test_telegram: true, execution: false,
+      at: new Date(now).toISOString(),
+    });
+    return { status: "idle", last_bar: latest.t, scanned: 0, candidates: 0 };
+  }
 
-  for (const symbol of batch) {
-    for (const tf of ENTRY_FRAMES) {
-      scanned++;
-      try {
-        const { data: latest, error: latestError } = await db.from("market_candles").select("t")
-          .eq("symbol", symbol).eq("tf", tf).order("t", { ascending: false }).limit(1).maybeSingle();
-        if (latestError) throw new Error("latest candle: " + latestError.message);
-        if (!latest?.t) { skipped++; continue; }
-        const lastOpen = Date.parse(latest.t);
-        const closeAt = lastOpen + TF_MS[tf];
-        const staleLimit = Math.max(engine.risk.stale_data_seconds * 1000, TF_MS[tf] * 2);
-        if (!Number.isFinite(lastOpen) || closeAt > now || now - closeAt > staleLimit) { skipped++; continue; }
+  const from = now - 30 * DAY;
+  const [entry, setup, context] = await Promise.all([
+    loadCandles(db, "BTCUSD", "M15", from, now + 1),
+    loadCandles(db, "BTCUSD", "H1", from, now + 1),
+    loadCandles(db, "BTCUSD", "H4", from, now + 1),
+  ]);
+  const bars = { M15: entry.t.length, H1: setup.t.length, H4: context.t.length };
+  if (entry.t.length < 80 || setup.t.length < 55 || context.t.length < 25) {
+    await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "insufficient_history", bars, last_bar: latest.t, session: "New York" });
+    return { status: "insufficient_history", bars, scanned: 1, candidates: 0 };
+  }
+  if (new Date(entry.t[entry.t.length - 1]).toISOString() !== new Date(lastOpen).toISOString()) {
+    await heartbeat(db, "crypto_signal_scanner", "warning", { reason: "latest_candle_mismatch", bars, last_bar: latest.t, session: "New York" });
+    return { status: "data_mismatch", bars, scanned: 1, candidates: 0 };
+  }
 
-        const setupTf: TF = "H1";
-        const contextTf: TF = "H4";
-        const from = now - 30 * DAY;
-        const [entry, setup, context] = await Promise.all([
-          loadCandles(db, symbol, tf, from, now + 1),
-          loadCandles(db, symbol, setupTf, from, now + 1),
-          loadCandles(db, symbol, contextTf, from, now + 1),
-        ]);
-        if (entry.t.length < 80 || setup.t.length < 55 || context.t.length < 25) { skipped++; continue; }
-        const lastIndex = entry.t.length - 1;
-        if (new Date(entry.t[lastIndex]).toISOString() !== new Date(lastOpen).toISOString()) { skipped++; continue; }
-
-        const run = runSegment({
-          entry, setup, context, from: lastOpen, to: lastOpen + 1,
-          strategies: ["crypto_trend"], params: strategyState.params, settings, news: [],
-          // Provider candles contain no bid/ask spread. Costs are intentionally excluded and disclosed.
-          costs: { spread: null, minSpread: 0, slippage: 0, commission: 0 },
-          maxHoldHours: settings.trade.max_hold_intraday_hours, final: false, state: newState(),
-        });
-        const candidate = run.state.open.find((position) => position.stream === "crypto_trend" && position.createdAt === closeAt);
-        if (!candidate) continue;
-
-        const dedupeKey = `${symbol}:crypto_trend:${tf}:${latest.t}`;
-        const saved = await db.from("crypto_signal_candidates").upsert({
-          symbol, timeframe: tf, strategy: "crypto_trend",
-          direction: candidate.dir === 1 ? "buy" : "sell",
-          entry: candidate.entry, sl: candidate.sl, tp1: candidate.tp1, tp2: candidate.tp2,
-          candle_open: latest.t, created_at: new Date(closeAt).toISOString(),
-          dedupe_key: dedupeKey, source: "binance_public", cost_model: "not_included",
-          status: "research_only",
-          details: {
-            reference_price_type: "signal_candle_close_not_executable_fill",
-            reasons: candidate.reasons, session: "24/7",
-            higher_timeframes: ["H1", "H4"],
-            source_license_scope: "private_non_commercial_research_only",
-            spread_slippage_commission: "not_included",
-            candle_close_at: new Date(closeAt).toISOString(),
-          },
-        }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id");
-        if (saved.error) throw new Error("save research candidate: " + saved.error.message);
-        if (saved.data?.length) candidates++;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        errors.push(`${symbol} ${tf}: ${message}`);
-      }
+  const run = runSegment({
+    entry, setup, context, from: entry.t[0], to: lastOpen + 1,
+    strategies: ["crypto_trend"], params: strategyState.params, settings, news: [],
+    // Coinbase candles do not provide bid/ask spread; this test output is not an executable fill.
+    costs: { spread: null, minSpread: 0, slippage: 0, commission: 0 },
+    maxHoldHours: settings.trade.max_hold_intraday_hours, final: false, state: newState(),
+  });
+  const candidate = run.state.open.find((position) => position.stream === "crypto_trend" && position.createdAt === closeAt);
+  let alert: unknown = { skipped: "no_new_setup" };
+  let candidateCount = 0;
+  if (candidate) {
+    const dedupeKey = `BTCUSD:crypto_trend:M15:${latest.t}`;
+    const saved = await db.from("crypto_signal_candidates").upsert({
+      symbol: "BTCUSD", timeframe: "M15", strategy: "crypto_trend",
+      direction: candidate.dir === 1 ? "buy" : "sell",
+      entry: candidate.entry, sl: candidate.sl, tp1: candidate.tp1, tp2: candidate.tp2,
+      candle_open: latest.t, created_at: new Date(closeAt).toISOString(),
+      dedupe_key: dedupeKey, source: "coinbase_exchange", cost_model: "not_included",
+      status: "research_only",
+      details: {
+        reference_price_type: "signal_candle_close_not_executable_fill",
+        reasons: candidate.reasons, session: "New York",
+        higher_timeframes: ["H1", "H4"], source_license_scope: "private_non_commercial_research_only",
+        spread_slippage_commission: "not_included", candle_close_at: new Date(closeAt).toISOString(),
+      },
+    }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id");
+    if (saved.error) throw new Error("save private BTCUSD research candidate: " + saved.error.message);
+    if (saved.data?.length) {
+      candidateCount = 1;
+      const eventKey = `btc-test:BTCUSD:M15:${latest.t}`;
+      alert = await sendAdminTestSignal(secret, eventKey, candidate.dir === 1 ? "BUY" : "SELL", candidate.entry, candidate.sl, candidate.tp1);
     }
   }
 
-  const status = errors.length ? (scanned > errors.length ? "partial" : "error") : "ok";
+  const alertData = alert as { sent?: number; failed?: number; skipped?: string; ok?: boolean };
+  const status = candidateCount && alertData.sent ? "test_signal_sent" : candidateCount ? "candidate_saved_alert_not_sent" : "no_setup";
   await heartbeat(db, "crypto_signal_scanner", status, {
-    provider: "Binance Public Spot API", mode: "research_only",
-    symbols: batch, scanned, candidates, skipped, errors: errors.slice(0, 20),
+    mode: "private_admin_test", provider: "Coinbase Exchange BTC-USD", symbol: "BTCUSD",
+    session: "New York", session_timezone: session.tz, session_hours: `${session.start}-${session.end}`,
+    local_time: sessionState.local_time, last_bar: latest.t, bars, scanned: 1, candidates: candidateCount,
+    alert, customer_delivery: false, member_telegram_delivery: false, admin_test_telegram: true, execution: false,
     at: new Date(now).toISOString(),
-    customer_delivery: false, telegram_delivery: false, execution: false,
   });
-  if (errors.length) await log(db, "crypto_signal_scanner", "warning", "Crypto research scanner completed with errors", { errors: errors.slice(0, 20) });
-  return { status, mode: "research_only", symbols: batch, scanned, candidates, skipped, errors: errors.slice(0, 10) };
+  if (candidateCount && !alertData.sent) {
+    await log(db, "crypto_signal_scanner", "warning", "BTCUSD test candidate saved but admin Telegram delivery was not confirmed", { alert, candle: latest.t });
+  }
+  return { status, symbol: "BTCUSD", session: "New York", last_bar: latest.t, bars, scanned: 1, candidates: candidateCount, alert };
 }
 
-/** Prevent overlapping cron ticks from scanning and writing the same instruments concurrently. */
-export async function scanCryptoResearch(db: DB, now: number, engine: EngineSettings) {
+/** Prevent overlapping cron ticks from scanning the same M15 candle concurrently. */
+export async function scanCryptoResearch(db: DB, now: number, engine: EngineSettings, secret: string) {
   const { data: locked } = await db.rpc("machine_lock", { p_name: "crypto_signal_scanner", p_seconds: 45 });
-  if (locked !== true) return { status: "busy", mode: "research_only", scanned: 0, candidates: 0 };
+  if (locked !== true) return { status: "busy", mode: "private_admin_test", scanned: 0, candidates: 0 };
   try {
-    return await scanCryptoResearchUnlocked(db, now, engine);
+    return await scanCryptoResearchUnlocked(db, now, engine, secret);
   } finally {
     await db.rpc("machine_unlock", { p_name: "crypto_signal_scanner" });
   }

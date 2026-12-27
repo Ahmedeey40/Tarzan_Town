@@ -3,13 +3,13 @@ import { analyse, closedIndex, knownSwings } from "../engine/analysis.ts";
 import { candles as loadCandles, heartbeat, log, strategyParams, type DB } from "./db.ts";
 import type { EngineSettings } from "../engine/types.ts";
 import type { Candles } from "../engine/types.ts";
-import { TF_MS, type TF } from "../engine/types.ts";
+import { TF_MS } from "../engine/types.ts";
+import { evaluateDayTrade, evaluateScalp, isFreshBar, type Check } from "./btc_rules.ts";
 
 const DAY = 86_400_000;
 const BOT_PATH = "/functions/v1/telegram-bot";
 type SetupKind = "day_trade" | "scalp";
 type BtcSettings = { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean; allow_new_setups?: boolean; customer_delivery_enabled?: boolean; member_telegram_enabled?: boolean; execution_enabled?: boolean };
-type Check = { label: string; ok: boolean; detail: string };
 export function resolveBtcTradeExit(direction: "buy" | "sell", sl: number, tp: number, bar: { h: number; l: number }): "SL_HIT" | "TP_HIT" | null {
   const hitStop = direction === "buy" ? bar.l <= sl : bar.h >= sl;
   const hitTarget = direction === "buy" ? bar.h >= tp : bar.l <= tp;
@@ -27,111 +27,31 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
   const minimum = kind === "day_trade" ? { entry: 60, setup: 50, context: 20 } : { entry: 80, setup: 60, context: 40 };
   if (i < minimum.entry || s < minimum.setup || x < minimum.context) return null;
   const E = analyse(entry, atrPeriod), S = analyse(setup, atrPeriod), C = analyse(context, atrPeriod);
-  const atr = E.atr[i], current = entry.c[i], valid = Number.isFinite(atr) && atr > 0;
-  const minStopAtr = Number(params.min_stop_atr ?? 0.35);
-  const maxStopAtr = Number(params.max_stop_atr ?? 2.5);
-  const bufferAtr = Number(params.stop_buffer_atr ?? 0.12);
-  let dir: 1 | -1 | 0 = 0, marketBias: 1 | -1 | 0 = 0, stop = NaN, target = NaN, rr = NaN;
-  let biasDetail = "", triggerDetail = "", retestDetail = "", confirmationDetail = "", stopDetail = "", targetDetail = "";
-
+  const atr = E.atr[i], bar = { o: entry.o[i], h: entry.h[i], l: entry.l[i], c: entry.c[i] };
+  const highs = knownSwings(E.highs, i - 1, 20).map((v) => v.price), lows = knownSwings(E.lows, i - 1, 20).map((v) => v.price);
+  const above = highs.filter((v) => v > bar.c).sort((a, b) => a - b)[0];
+  const below = lows.filter((v) => v < bar.c).sort((a, b) => b - a)[0];
+  let evaluated;
   if (kind === "day_trade") {
     const h4Trend = C.st.trend[x] as number, h1Trend = S.st.trend[s] as number;
-    const bias = h4Trend !== 0 && h4Trend === h1Trend ? h4Trend : 0;
-    marketBias = bias as 1 | -1 | 0;
-    biasDetail = bias === 1 ? "BUY · H4 and H1 market structure bullish"
-      : bias === -1 ? "SELL · H4 and H1 market structure bearish"
-      : "FAIL · H4 structure " + h4Trend + ", H1 structure " + h1Trend + "; waiting for alignment";
-    const latestStructureEvent = E.st.events.filter(e => e.i < i && e.i >= i - 12).at(-1);
-    const breakout = latestStructureEvent?.dir === bias ? latestStructureEvent : undefined;
-    if (valid && bias !== 0 && breakout) {
-      dir = bias as 1 | -1;
-      const level = breakout.level, tolerance = Number(params.retest_tolerance_atr ?? 0.25) * atr;
-      const retest = dir === 1
-        ? entry.l[i] >= level - tolerance && entry.l[i] <= level + tolerance && entry.c[i] > level
-        : entry.h[i] >= level - tolerance && entry.h[i] <= level + tolerance && entry.c[i] < level;
-      const candleConfirm = dir === 1 ? entry.c[i] > entry.o[i] && entry.c[i] > level
-        : entry.c[i] < entry.o[i] && entry.c[i] < level;
-      triggerDetail = "PASS · M15 " + (dir === 1 ? "swing-high" : "swing-low") + " breakout at " + level.toFixed(2);
-      retestDetail = retest ? "PASS · price retested the M15 breakout level"
-        : "FAIL · waiting for price to retest the breakout level";
-      confirmationDetail = candleConfirm ? "PASS · M15 candle closed in breakout direction"
-        : "FAIL · waiting for directional M15 candle close";
-      let extreme = dir === 1 ? Infinity : -Infinity;
-      for (let k = Math.max(breakout.i + 1, i - 8); k <= i; k++)
-        extreme = dir === 1 ? Math.min(extreme, entry.l[k]) : Math.max(extreme, entry.h[k]);
-      stop = extreme - dir * bufferAtr * atr;
-      const risk = dir * (current - stop), riskAtr = risk / atr;
-      const riskValid = risk > 0 && riskAtr >= minStopAtr && riskAtr <= maxStopAtr;
-      stopDetail = riskValid ? "PASS · SL beyond retest structure; risk " + riskAtr.toFixed(2) + " ATR"
-        : "FAIL · structural SL risk " + (Number.isFinite(riskAtr) ? riskAtr.toFixed(2) : "n/a") + " ATR outside " + minStopAtr.toFixed(2) + "–" + maxStopAtr.toFixed(2);
-      const opposing = dir === 1
-        ? knownSwings(E.highs, i - 1, 20).filter(v => v.price > current).map(v => v.price).sort((a,b)=>a-b)[0]
-        : knownSwings(E.lows, i - 1, 20).filter(v => v.price < current).map(v => v.price).sort((a,b)=>b-a)[0];
-      const structureR = opposing === undefined ? NaN : dir * (opposing - current) / risk;
-      rr = Number.isFinite(structureR) ? Math.min(3, structureR * 0.9) : NaN;
-      const targetValid = riskValid && rr >= 1.5;
-      target = current + dir * rr * risk;
-      targetDetail = targetValid ? "PASS · " + rr.toFixed(2) + "R target within 1.5R–3R"
-        : "FAIL · only " + (Number.isFinite(rr) ? rr.toFixed(2) : "n/a") + "R room; minimum 1.5R";
-    } else {
-      triggerDetail = "FAIL · no recent M15 swing breakout aligned with H4/H1 structure";
-      retestDetail = "FAIL · waiting for breakout and retest";
-      confirmationDetail = "FAIL · no closed directional confirmation candle";
-      stopDetail = "FAIL · no confirmed setup structure for SL";
-      targetDetail = "FAIL · target cannot be validated before entry and SL";
+    const event = E.st.events.filter((e) => e.i < i && e.i >= i - 12).at(-1);
+    const dir = h4Trend === h1Trend ? h4Trend : 0;
+    let extreme: number | undefined;
+    if (event && dir !== 0 && event.dir === dir) {
+      const from = Math.max(event.i + 1, i - 8);
+      extreme = dir === 1 ? Math.min(...entry.l.slice(from, i + 1)) : Math.max(...entry.h.slice(from, i + 1));
     }
+    evaluated = evaluateDayTrade({ h4Trend, h1Trend, bar, atr, breakout: event, extreme, opposing: dir === 1 ? above : below }, params);
   } else {
-    const bias = S.st.trend[s] as number;
-    marketBias = bias as 1 | -1 | 0;
-    biasDetail = bias === 1 ? "BUY · M15 market structure bullish"
-      : bias === -1 ? "SELL · M15 market structure bearish" : "FAIL · M15 direction is not established";
-    const highs = knownSwings(E.highs, i - 1, 20), lows = knownSwings(E.lows, i - 1, 20);
-    const sweptLow = bias === 1 ? lows.find(v => entry.l[i] < v.price && entry.c[i] > v.price) : undefined;
-    const sweptHigh = bias === -1 ? highs.find(v => entry.h[i] > v.price && entry.c[i] < v.price) : undefined;
-    const sweep = sweptLow ?? sweptHigh;
-    if (valid && bias !== 0 && sweep) {
-      dir = bias as 1 | -1;
-      triggerDetail = "PASS · M5 " + (dir === 1 ? "sell-side" : "buy-side") + " liquidity swept and reclaimed " + sweep.price.toFixed(2);
-      const candleConfirm = dir === 1 ? entry.c[i] > entry.o[i] && entry.c[i] > sweep.price
-        : entry.c[i] < entry.o[i] && entry.c[i] < sweep.price;
-      retestDetail = "PASS · M5 candle swept liquidity and closed back inside the range";
-      confirmationDetail = candleConfirm ? "PASS · reclaim candle closed in M15 bias direction"
-        : "FAIL · waiting for directional reclaim candle close";
-      stop = dir === 1 ? entry.l[i] - bufferAtr * atr : entry.h[i] + bufferAtr * atr;
-      const risk = dir * (current - stop), riskAtr = risk / atr;
-      const riskValid = risk > 0 && riskAtr >= minStopAtr && riskAtr <= maxStopAtr;
-      stopDetail = riskValid ? "PASS · SL beyond sweep wick; risk " + riskAtr.toFixed(2) + " ATR"
-        : "FAIL · sweep-wick SL risk " + (Number.isFinite(riskAtr) ? riskAtr.toFixed(2) : "n/a") + " ATR outside " + minStopAtr.toFixed(2) + "–" + maxStopAtr.toFixed(2);
-      const opposing = dir === 1
-        ? highs.filter(v => v.price > current).map(v => v.price).sort((a,b)=>a-b)[0]
-        : lows.filter(v => v.price < current).map(v => v.price).sort((a,b)=>b-a)[0];
-      const availableR = opposing === undefined ? NaN : dir * (opposing - current) / risk;
-      rr = Math.min(1.5, availableR * 0.9);
-      target = Number.isFinite(rr) ? current + dir * rr * risk : NaN;
-      const targetValid = riskValid && rr >= 1.0;
-      targetDetail = targetValid ? "PASS · nearest opposing liquidity offers " + rr.toFixed(2) + "R"
-        : "FAIL · nearest opposing liquidity offers " + (Number.isFinite(rr) ? rr.toFixed(2) : "no measurable") + "R; minimum 1.0R";
-    } else {
-      triggerDetail = "FAIL · no M5 liquidity sweep in the M15 market direction";
-      retestDetail = "FAIL · waiting for M5 liquidity sweep and reclaim";
-      confirmationDetail = "FAIL · no closed directional reclaim candle";
-      stopDetail = "FAIL · no sweep wick available for structural SL";
-      targetDetail = "FAIL · nearest opposing liquidity cannot yet be measured";
-    }
+    const trend = S.st.trend[s] as number;
+    const swept = trend === 1 ? lows.filter((v) => bar.l < v) : trend === -1 ? highs.filter((v) => bar.h > v) : [];
+    // Prefer a swept level that this candle also reclaimed.
+    const sweptLevel = swept.find((v) => trend * (bar.c - v) > 0) ?? swept[0];
+    evaluated = evaluateScalp({ m15Trend: trend, bar, atr, sweptLevel, opposing: trend === 1 ? above : below }, params);
   }
-  const checks: Check[] = [
-    { label: "Historical candles ready", ok: true, detail: entry.tf + "/" + setup.tf + "/" + context.tf + " closed-candle data ready" },
-    { label: "Indicators valid", ok: valid, detail: valid ? "ATR " + atr.toFixed(2) + " valid" : "ATR unavailable or invalid" },
-    { label: kind === "day_trade" ? "H4/H1 structure alignment" : "M15 market direction", ok: marketBias !== 0, detail: biasDetail },
-    { label: kind === "day_trade" ? "M15 swing breakout" : "M5 liquidity sweep", ok: triggerDetail.startsWith("PASS"), detail: triggerDetail },
-    { label: kind === "day_trade" ? "Breakout retest" : "Range reclaim", ok: retestDetail.startsWith("PASS"), detail: retestDetail },
-    { label: "Closed candle confirmation", ok: confirmationDetail.startsWith("PASS"), detail: confirmationDetail },
-    { label: "Stop Loss / Target validation", ok: stopDetail.startsWith("PASS") && targetDetail.startsWith("PASS"), detail: "SL " + stopDetail + " · TP " + targetDetail },
-  ];
-  if (!checks.every(v => v.ok)) return { checks, setup: null as Setup | null };
-  const risk = dir * (current - stop);
-  return { checks, setup: { kind, tf: entry.tf as "M15" | "M5", direction: dir === 1 ? "buy" : "sell",
-    entry: current, sl: stop, tp: target, risk, rr, candle: new Date(entry.t[i]).toISOString(), checks } as Setup };
+  const { checks, levels } = evaluated;
+  if (!levels) return { checks, setup: null as Setup | null };
+  return { checks, setup: { kind, tf: entry.tf as "M15" | "M5", ...levels, candle: new Date(entry.t[i]).toISOString(), checks } as Setup };
 }
 async function notify(secret: string, eventKey: string, stateKey: string, message: string) {
   const response = await fetch(`${Deno.env.get("SUPABASE_URL")}${BOT_PATH}`, {
@@ -302,8 +222,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
     loadCandles(db,"BTCUSD",contextTf,from,now+1),
   ]);
   const latest=entry.t.at(-1);
-  if(!latest || latest+(tf==="M5"?TF_MS.M5:TF_MS.M15)>now ||
-    now-(latest+(tf==="M5"?TF_MS.M5:TF_MS.M15))>Math.max(engine.risk.stale_data_seconds*1000,TF_MS[tf]*2)) {
+  if(!isFreshBar(latest,TF_MS[tf],now,engine.risk.stale_data_seconds)) {
     const info={status:"waiting_for_fresh_candle",checks:[],progress:0,required:7};
     await heartbeat(db,`btc_${kind}`,"stale",info);
     return info;
@@ -318,11 +237,11 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const checks=evaluated?.checks??[];
   const progress=checks.filter(v=>v.ok).length;
   const complete=checks.length===7 && checks.every(v=>v.ok);
-  const currentBar=new Date(latest).toISOString();
-  const biasLabel=kind==="day_trade"?"H4/H1 structure alignment":"M15 market direction";
+  const currentBar=new Date(latest!).toISOString();
+  const biasLabel=kind==="day_trade"?"H4 trend alignment":"M15 directional bias";
   const biasDetail=checks.find(v=>v.label===biasLabel)?.detail??"";
   const direction=evaluated?.setup?.direction??(biasDetail.startsWith("BUY")?"buy":biasDetail.startsWith("SELL")?"sell":"none");
-  const signature=JSON.stringify({direction,checks:checks.map(v=>[v.label,v.ok,v.label==="Stop Loss / Target validation"?[v.detail.includes("SL FAIL"),v.detail.includes("TP FAIL")]:null])});
+  const signature=JSON.stringify({direction,checks:checks.map(v=>[v.label,v.ok,v.label])});
   const priorProgress=Number(priorInfo.progress??-1);
   const priorSignature=String(priorInfo.diagnostic_signature??"");
   const sameState=priorProgress===progress && priorSignature===signature;

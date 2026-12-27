@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /** Machine settings: one row per key in machine_settings. Used by the admin forms and the server checks. */
 
-export const TIMEFRAMES = ["MN", "W1", "D1", "H4", "H1", "M30", "M15", "M5", "M1"] as const;
+export const TIMEFRAMES = ["D1", "H4", "H1", "M30", "M15", "M5", "M1"] as const;
 const timeframe = z.enum(TIMEFRAMES);
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const validTimeZone = (zone: string) => {

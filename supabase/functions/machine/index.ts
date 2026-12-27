@@ -817,6 +817,32 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
   }
 }
 
+async function retryFailedTelegram(db: DB, secret: string, now: number) {
+  const { data: previous } = await db.from("worker_heartbeats").select("last_seen").eq("worker", "telegram_retry").maybeSingle();
+  const last = previous?.last_seen ? Date.parse(previous.last_seen) : 0;
+  if (last && now - last < 10 * 60_000) return { status: "fresh" };
+  const { data: locked } = await db.rpc("machine_lock", { p_name: "telegram_retry", p_seconds: 25 });
+  if (locked !== true) return { status: "busy" };
+  try {
+    const response = await fetch((Deno.env.get("SUPABASE_URL") ?? "") + "/functions/v1/telegram-bot", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-machine-secret": secret },
+      body: JSON.stringify({ action: "retry_failed" }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const payload = await response.json().catch(() => ({ ok: false, status: response.status }));
+    const status = response.ok && payload?.ok === true ? "ok" : "warning";
+    await heartbeat(db, "telegram_retry", status, { checked_at: new Date(now).toISOString(), response: payload });
+    return { status, ...payload };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await heartbeat(db, "telegram_retry", "warning", { checked_at: new Date(now).toISOString(), error: message });
+    return { status: "error", error: message };
+  } finally {
+    await db.rpc("machine_unlock", { p_name: "telegram_retry" });
+  }
+}
+
 async function tick(secret: string) {
   const db = serviceDb();
   const started = Date.now();
@@ -862,6 +888,7 @@ async function tick(secret: string) {
   }
   await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner, phase).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   result.session_alerts = await notifySessionTransitions(db, secret, controls, new Date()).catch(async (error) => { const message = error instanceof Error ? error.message : String(error); await log(db, "session_alerts", "error", message).catch(() => {}); return { status: "error", error: message }; });
+  result.telegram_retry = await retryFailedTelegram(db, secret, Date.now());
   await ensureDailyBacktest(db, engine.market_hours).catch(async (error) => { await log(db, "daily_backtest", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   if (!controls.backtesting) {
     result.backtester = "off";

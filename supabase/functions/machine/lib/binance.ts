@@ -8,12 +8,16 @@ const SOURCE = "binance_public";
 const BASE = "https://data-api.binance.vision/api/v3/klines";
 const INTERVAL: Record<TF,string> = { M1:"1m", M5:"5m", M15:"15m", M30:"30m", H1:"1h", H4:"4h", D1:"1d" };
 
-function dueCryptoFrames(now: Date): TF[] {
+export function dueCryptoFrames(now: Date): TF[] {
   const minute = now.getUTCMinutes();
+  const hour = now.getUTCHours();
   const out: TF[] = [];
   if (minute % 5 === 0) out.push("M5");
-  if (minute % 15 === 0) out.push("M15", "M30");
-  if (minute === 0) out.push("H1", "H4", "D1");
+  if (minute % 15 === 0) out.push("M15");
+  if (minute === 0 || minute === 30) out.push("M30");
+  if (minute === 0) out.push("H1");
+  if (minute === 0 && hour % 4 === 0) out.push("H4");
+  if (minute === 0 && hour === 0) out.push("D1");
   return out;
 }
 

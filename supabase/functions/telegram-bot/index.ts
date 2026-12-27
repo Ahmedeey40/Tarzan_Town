@@ -193,19 +193,24 @@ async function backtestConfirm(chat:number,symbol:BacktestSymbol,strategy:string
   const label=strategy==="all"?"All enabled XAUUSD strategies":strategy==="crypto_trend"?"Crypto Trend Pullback (M5 + M15)":strategy;
   await send(chat,["🧪 <b>BACKTEST CONFIRMATION</b>","Market: <b>"+symbol+"</b>","From: <b>"+from+"</b> UTC","To: <b>"+to+"</b> UTC (inclusive)","Strategy: <b>"+esc(label)+"</b>",symbol==="BTCUSD"?"Data: Coinbase Exchange BTC-USD · research only":"Data: XAUUSD historical feed · M5","","Press START to queue."].join("\n"),{inline_keyboard:[[{text:"▶ START BACKTEST",callback_data:"bt:run:"+symbol+":"+strategy+":"+from+":"+to}],[{text:"Cancel",callback_data:"bt:cancel"}]]});
 }
-async function sendBacktestResult(chat:number,db:ReturnType<typeof createClient>,id:string){
+async function sendBacktestResult(chat:number,db:ReturnType<typeof createClient>,id:string,messageId?:number){
+  const updateMessage=async(body:string,markup?:Record<string,unknown>)=>{
+    if(messageId===undefined){await updateMessage(body,markup);return;}
+    const result=await tg("editMessageText",{chat_id:chat,message_id:messageId,text:body,parse_mode:"HTML",disable_web_page_preview:true,...(markup?{reply_markup:markup}:{})});
+    if(!result.ok)console.error("backtest editMessageText failed",result.description??"unknown");
+  };
   const {data:job}=await db.from("backtest_jobs").select("id,symbol,date_from,date_to,status,progress,error,strategy_keys,timeframes").eq("id",id).maybeSingle();
-  if(!job){await send(chat,"⚠️ Backtest job lama helin.");return;}
-  if(job.status!=="done"&&job.status!=="failed"){await send(chat,"🧪 <b>"+job.symbol+" · BACKTEST</b>\nPeriod: "+job.date_from+" → "+job.date_to+"\nStatus: <b>"+esc(job.status)+"</b>\nProgress: <b>"+Number(job.progress??0).toFixed(0)+"%</b>\nWeli wuu socdaa.",{inline_keyboard:[[{text:"↻ Refresh Results",callback_data:"bt:res:"+job.id}]]});return;}
-  if(job.status==="failed"){await send(chat,"❌ <b>"+job.symbol+" · BACKTEST FAILED</b>\n"+job.date_from+" → "+job.date_to+"\n"+esc(String(job.error??"Backtest failed.")));return;}
+  if(!job){await updateMessage("⚠️ Backtest job lama helin.");return;}
+  if(job.status!=="done"&&job.status!=="failed"){await updateMessage("🧪 <b>"+job.symbol+" · BACKTEST</b>\nPeriod: "+job.date_from+" → "+job.date_to+"\nStatus: <b>"+esc(job.status)+"</b>\nProgress: <b>"+Number(job.progress??0).toFixed(0)+"%</b>\nWeli wuu socdaa.",{inline_keyboard:[[{text:"↻ Refresh Results",callback_data:"bt:res:"+job.id}]]});return;}
+  if(job.status==="failed"){await updateMessage("❌ <b>"+job.symbol+" · BACKTEST FAILED</b>\n"+job.date_from+" → "+job.date_to+"\n"+esc(String(job.error??"Backtest failed.")));return;}
   const {data:row}=await db.from("backtest_results").select("metrics").eq("job_id",id).maybeSingle();
-  if(!row?.metrics){await send(chat,"⚠️ Backtest waa dhammaaday, laakiin metrics lama helin.");return;}
+  if(!row?.metrics){await updateMessage("⚠️ Backtest waa dhammaaday, laakiin metrics lama helin.");return;}
   const metrics=row.metrics as Record<string,any>,s=(metrics.summary??metrics) as Record<string,any>;
   const n=(v:unknown,d=2)=>Number.isFinite(Number(v))?Number(v).toFixed(d):"—",total=Number(s.total_r??metrics.total_r??0);
   const lines=["📊 <b>"+job.symbol+" · BACKTEST RESULTS</b>","Period: "+job.date_from+" → "+job.date_to,"Strategy: "+esc((job.strategy_keys??[]).join(", ")),"Timeframes: "+esc((job.timeframes??[]).join(", ")),"","<b>Total trades:</b> "+n(s.trades??metrics.trades,0),"<b>Wins / Losses:</b> "+n(s.wins,0)+" / "+n(s.losses,0),"<b>Win rate:</b> "+n(s.win_rate??metrics.win_rate,1)+"%","<b>Net result:</b> "+(total>=0?"+":"")+n(total)+"R","<b>Profit factor:</b> "+n(s.profit_factor??metrics.profit_factor),"<b>Max drawdown:</b> "+n(s.max_drawdown_r??metrics.max_drawdown_r)+"R","<b>Expectancy:</b> "+n(s.expectancy_r??metrics.expectancy_r)+"R"];
   const streams=metrics.streams&&typeof metrics.streams==="object"?Object.entries(metrics.streams as Record<string,any>):[];
   if(streams.length>1){lines.push("","<b>By strategy:</b>");for(const [name,v] of streams.slice(0,8))lines.push("• "+esc(name)+": "+n(v.trades,0)+" trades · "+n(v.win_rate,1)+"% · "+(Number(v.total_r??0)>=0?"+":"")+n(v.total_r)+"R");}
-  lines.push("","Natiijooyinka R ayay ku salaysan yihiin. Past performance ma dammaanad qaado mustaqbalka.");await send(chat,lines.join("\n"));
+  lines.push("","Natiijooyinka R ayay ku salaysan yihiin. Past performance ma dammaanad qaado mustaqbalka.");await updateMessage(lines.join("\n"));
 }
 async function handleBacktestCallback(chat:number,tgId:number,data:string){
   const auth=await backtestAdmin(chat,tgId);if(!auth)return;const db=auth.db,userId=auth.userId,p=data.split(":");
@@ -249,7 +254,7 @@ async function handleTelegram(request: Request) {
   if (callback) {
     if (!callback.from || callback.from.is_bot || !callback.message?.chat || callback.message.chat.type !== "private") return json({ ok: true });
     const data = callback.data ?? "";
-    if (data.startsWith("bt:")) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Backtest menu updated." }); await handleBacktestCallback(callback.message.chat.id, callback.from.id, data); return json({ ok: true }); }
+    if (data.startsWith("bt:")) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: data.startsWith("bt:res:") ? "Refreshing this message…" : "Backtest menu updated." }); if (data.startsWith("bt:res:")) { const auth=await backtestAdmin(callback.message.chat.id,callback.from.id); if(auth) await sendBacktestResult(callback.message.chat.id,auth.db,data.split(":")[2],callback.message.message_id); } else await handleBacktestCallback(callback.message.chat.id, callback.from.id, data); return json({ ok: true }); }
     const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(data);
     if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Action is not available." }); return json({ ok: true }); }
     await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });

@@ -242,7 +242,7 @@ async function handleAdmin(request: Request) {
 
 
 /** Machine-to-Telegram delivery. The machine cron secret is verified server-side; no client can choose recipients. */
-async function handleMachine(request: Request) {
+async function handleMachine(request: Request): Promise<Response> {
   if (!SERVICE_ROLE_KEY) return json({ ok: false, code: "service_unavailable" }, 503);
   const secret = request.headers.get("x-machine-secret") ?? "";
   const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });

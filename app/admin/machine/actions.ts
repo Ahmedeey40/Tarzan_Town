@@ -4,9 +4,10 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { adminDb } from "@/lib/admin/guard";
 import { getT } from "@/lib/locale";
-import { DEFAULT_SETTINGS, SETTING_SCHEMAS, TIMEFRAMES, isSettingKey } from "@/lib/machine/settings";
+import { DEFAULT_SETTINGS, SETTING_SCHEMAS, isSettingKey } from "@/lib/machine/settings";
 import { callBot } from "@/lib/bot";
 import { nowpaymentsConfigured, npIpnSecret, npStatus } from "@/lib/nowpayments";
+import { backtestTimeframes } from "@/lib/machine/backtest-timeframes";
 
 export type Result = { ok: boolean; message: string };
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -85,7 +86,6 @@ const jobSchema = z.object({
   name: z.string().trim().min(2).max(120),
   symbol: z.enum(["XAUUSD", "BTCUSD"]).default("XAUUSD"),
   strategy_keys: z.array(z.string().regex(/^[a-z_]{2,40}$/)).min(1).max(20),
-  timeframes: z.array(z.enum(TIMEFRAMES)).min(1).max(9),
   date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   data_source_id: z.string().regex(UUID).or(z.literal("")).optional(),
@@ -99,8 +99,7 @@ const jobSchema = z.object({
   }).optional(),
 })
   .refine((job) => job.date_to >= job.date_from, { path: ["date_to"] })
-  .refine((job) => !job.strategy_keys.includes("bbr_fvg") || job.timeframes.includes("M5"), { path: ["timeframes"] })
-  .refine((job) => job.symbol === "XAUUSD" ? !job.strategy_keys.includes("crypto_trend") : job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"), { path: ["symbol"] })
+  .refine((job) => job.symbol === "XAUUSD" ? !job.strategy_keys.includes("crypto_trend") : job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend", { path: ["symbol"] })
   .refine((job) => job.symbol === "XAUUSD" || Date.parse(job.date_from + "T00:00:00Z") >= Date.now() - 45 * 86_400_000, { path: ["date_from"] });
 
 export async function createBacktestJob(input: unknown): Promise<Result> {
@@ -108,11 +107,14 @@ export async function createBacktestJob(input: unknown): Promise<Result> {
   const admin = await adminDb();
   if (!admin) return fail(t("common.error"));
   const parsed = jobSchema.safeParse(input);
-  if (!parsed.success) return fail(parsed.error.issues.some((issue) => ["strategy_keys", "timeframes"].includes(String(issue.path[0]))) ? t("m.pickOne") : t("common.error"));
+  if (!parsed.success) return fail(parsed.error.issues.some((issue) => String(issue.path[0]) === "strategy_keys") ? t("m.pickOne") : t("common.error"));
   const { data: known } = await admin.db.from("strategies").select("key");
   const keys = new Set((known ?? []).map((row) => row.key));
   if (parsed.data.strategy_keys.some((key) => !keys.has(key))) return fail(t("common.error"));
-  const { error } = await admin.db.from("backtest_jobs").insert({ ...parsed.data, params: parsed.data.params ?? {}, data_source_id: parsed.data.data_source_id || null, created_by: admin.user.id });
+  const { data: configured } = await admin.db.from("machine_settings").select("value").eq("key", "timeframes").maybeSingle();
+  const days = (Date.parse(parsed.data.date_to) - Date.parse(parsed.data.date_from)) / 86_400_000 + 1;
+  const timeframes = backtestTimeframes(parsed.data.strategy_keys, (configured?.value as { entry?: string[] } | null)?.entry ?? [], days);
+  const { error } = await admin.db.from("backtest_jobs").insert({ ...parsed.data, timeframes, params: parsed.data.params ?? {}, data_source_id: parsed.data.data_source_id || null, created_by: admin.user.id });
   if (error) return fail(error.message.includes("10 backtest jobs") ? error.message : t("common.error"), error);
   return done("/admin/machine/backtests", t("common.saved"));
 }

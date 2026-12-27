@@ -17,5 +17,7 @@ jobs:
           deno-version: v2.x
       - name: Type-check machine entrypoint
         run: deno check --node-modules-dir=none supabase/functions/machine/index.ts
+      - name: Type-check Telegram bot entrypoint
+        run: deno check --node-modules-dir=none supabase/functions/telegram-bot/index.ts
       - name: Run machine strategy and data parser tests
         run: deno test --node-modules-dir=none --allow-net=api.exchange.coinbase.com supabase/functions/machine/tests/bbr_fvg.test.ts supabase/functions/machine/tests/coinbase.test.ts supabase/functions/machine/tests/crypto_strategy.test.ts supabase/functions/machine/tests/crypto_backfill.test.ts supabase/functions/machine/tests/metrics.test.ts

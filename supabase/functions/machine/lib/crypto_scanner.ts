@@ -154,8 +154,8 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
     loadCandles(db,"BTCUSD",contextTf,from,now+1),
   ]);
   const latest=entry.t.at(-1);
-  if(!latest || Date.parse(latest)+(tf==="M5"?TF_MS.M5:TF_MS.M15)>now ||
-    now-(Date.parse(latest)+(tf==="M5"?TF_MS.M5:TF_MS.M15))>Math.max(engine.risk.stale_data_seconds*1000,TF_MS[tf]*2)) {
+  if(!latest || latest+(tf==="M5"?TF_MS.M5:TF_MS.M15)>now ||
+    now-(latest+(tf==="M5"?TF_MS.M5:TF_MS.M15))>Math.max(engine.risk.stale_data_seconds*1000,TF_MS[tf]*2)) {
     const info={status:"waiting_for_fresh_candle",checks:[],progress:0,required:7};
     await heartbeat(db,`btc_${kind}`,"stale",info);
     return info;

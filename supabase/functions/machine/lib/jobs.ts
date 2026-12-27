@@ -325,7 +325,10 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     }
     const metrics = report(rows, {
       engine_version: ENGINE_VERSION,
-      data_source: "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io after the archive ends (MetaTrader 5)",
+      symbol: job.symbol || SYMBOL,
+      market: (job.symbol || SYMBOL) === SYMBOL ? "XAUUSD" : "Crypto Spot 24/7",
+      data_source: (job.symbol || SYMBOL) === SYMBOL ? "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io (MetaTrader 5)" : "Binance Public Spot API OHLCV (UTC)",
+      cost_model: (job.symbol || SYMBOL) === SYMBOL ? "broker spread/slippage/commission settings" : "spread zero; slippage/commission excluded unless configured",
       period: { from: new Date(state.from!).toISOString().slice(0, 10), to: new Date(state.to! - DAY).toISOString().slice(0, 10) },
       timeframes: state.tfs,
       costs: state.costs,
@@ -337,7 +340,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       counts: state.counts ?? {},
       notes: [
         ...(state.notes ?? []),
-        "Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round.",
+        ...((job.symbol || SYMBOL) === SYMBOL ? ["Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round."] : ["Binance Spot OHLCV has no bid/ask spread. Spread is zero; slippage and commission are excluded unless configured on the job."]),
         "If the stop and a target are inside the same candle, the stop counts first. On the fill candle only the stop is checked.",
         "Strategies see closed candles only. Swing points count only after the candles that confirm them have closed.",
         news.length ? `${news.length} saved news events were used for the protection window.` : "No saved news events in this period: the news window could not be applied.",

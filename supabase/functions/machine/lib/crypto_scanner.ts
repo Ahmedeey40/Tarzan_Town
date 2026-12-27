@@ -31,14 +31,15 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
   const minStopAtr = Number(params.min_stop_atr ?? 0.35);
   const maxStopAtr = Number(params.max_stop_atr ?? 2.5);
   const bufferAtr = Number(params.stop_buffer_atr ?? 0.12);
-  let dir: 1 | -1 | 0 = 0, stop = NaN, target = NaN, rr = NaN;
+  let dir: 1 | -1 | 0 = 0, marketBias: 1 | -1 | 0 = 0, stop = NaN, target = NaN, rr = NaN;
   let biasDetail = "", triggerDetail = "", setupDetail = "", stopDetail = "", targetDetail = "";
 
   if (kind === "day_trade") {
     const h4Trend = C.st.trend[x] as number, h1Trend = S.st.trend[s] as number;
     const bias = h4Trend !== 0 && h4Trend === h1Trend ? h4Trend : 0;
-    biasDetail = bias === 1 ? "PASS · H4 and H1 market structure bullish"
-      : bias === -1 ? "PASS · H4 and H1 market structure bearish"
+    marketBias = bias as 1 | -1 | 0;
+    biasDetail = bias === 1 ? "BUY · H4 and H1 market structure bullish"
+      : bias === -1 ? "SELL · H4 and H1 market structure bearish"
       : "FAIL · H4 structure " + h4Trend + ", H1 structure " + h1Trend + "; waiting for alignment";
     const breakout = E.st.events.filter(e => e.i < i && e.i >= i - 12 && e.dir === bias).at(-1);
     if (valid && bias !== 0 && breakout) {
@@ -76,8 +77,9 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
     }
   } else {
     const bias = S.st.trend[s] as number;
-    biasDetail = bias === 1 ? "PASS · M15 market structure bullish"
-      : bias === -1 ? "PASS · M15 market structure bearish" : "FAIL · M15 direction is not established";
+    marketBias = bias as 1 | -1 | 0;
+    biasDetail = bias === 1 ? "BUY · M15 market structure bullish"
+      : bias === -1 ? "SELL · M15 market structure bearish" : "FAIL · M15 direction is not established";
     const highs = knownSwings(E.highs, i - 1, 20), lows = knownSwings(E.lows, i - 1, 20);
     const sweptLow = bias === 1 ? lows.find(v => entry.l[i] < v.price && entry.c[i] > v.price) : undefined;
     const sweptHigh = bias === -1 ? highs.find(v => entry.h[i] > v.price && entry.c[i] < v.price) : undefined;
@@ -113,7 +115,7 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
   const checks: Check[] = [
     { label: "Historical candles ready", ok: true, detail: entry.tf + "/" + setup.tf + "/" + context.tf + " closed-candle data ready" },
     { label: "Indicators valid", ok: valid, detail: valid ? "ATR " + atr.toFixed(2) + " valid" : "ATR unavailable or invalid" },
-    { label: kind === "day_trade" ? "H4/H1 structure alignment" : "M15 market direction", ok: dir !== 0, detail: biasDetail },
+    { label: kind === "day_trade" ? "H4/H1 structure alignment" : "M15 market direction", ok: marketBias !== 0, detail: biasDetail },
     { label: kind === "day_trade" ? "M15 swing breakout" : "M5 liquidity sweep", ok: triggerDetail.startsWith("PASS"), detail: triggerDetail },
     { label: kind === "day_trade" ? "Breakout retest" : "Range reclaim", ok: setupDetail.startsWith("PASS"), detail: setupDetail },
     { label: "Closed candle confirmation", ok: setupDetail.startsWith("PASS"), detail: setupDetail },

@@ -273,9 +273,9 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
 
   // 2. Replay segment after segment.
   const newsRows = (job.symbol || SYMBOL) === SYMBOL
-    ? await db.from("news_events").select("name, country, impact, scheduled_at").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString())
+    ? await db.from("news_events").select("name, country, impact, scheduled_at, time_mode").gte("scheduled_at", new Date(state.from!).toISOString()).lte("scheduled_at", new Date(state.to!).toISOString())
     : { data: [] };
-  const news: NewsEvent[] = (newsRows.data ?? []).map((n: { name: string; country: string; impact: "low" | "medium" | "high"; scheduled_at: string }) => ({ name: n.name, country: n.country, impact: n.impact, at: Date.parse(n.scheduled_at) }));
+  const news: NewsEvent[] = (newsRows.data ?? []).map((n: { name: string; country: string; impact: "low" | "medium" | "high"; scheduled_at: string; time_mode?: string }) => ({ name: n.name, country: n.country, impact: n.impact, at: Date.parse(n.scheduled_at), timeMode: n.time_mode ?? "exact" }));
   while (state.phase === "run" && Date.now() < budget.deadline - 5000 && cpu < budget.cpuMs) {
     const tf = state.tfs![state.tfIndex!];
     const set = frameSet(tf);

@@ -1,0 +1,29 @@
+# Deploys the two Edge Functions. Runs when the branch "deploy-production" is created or updated.
+# Needs the repository secret SUPABASE_ACCESS_TOKEN.
+name: Deploy Supabase functions
+on:
+  workflow_dispatch:
+  push:
+    branches: ["deploy-production"]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check before deploying
+        run: |
+          deno check --node-modules-dir=none supabase/functions/machine/index.ts supabase/functions/telegram-bot/index.ts
+          cd supabase/functions/machine && deno test --node-modules-dir=none --allow-read tests/bbr_fvg.test.ts tests/btc_setup.test.ts tests/crypto_backfill.test.ts tests/crypto_lifecycle.test.ts tests/metrics.test.ts
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Deploy
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          test -n "$SUPABASE_ACCESS_TOKEN" || { echo "Add the SUPABASE_ACCESS_TOKEN repository secret first."; exit 1; }
+          # Both functions check their own secrets, so Supabase JWT verification stays off.
+          supabase functions deploy machine telegram-bot --project-ref eqfirqjocypheknktmos --no-verify-jwt --use-api

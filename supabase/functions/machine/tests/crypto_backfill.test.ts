@@ -2,11 +2,11 @@ import { backfillWindow, nextBackfillCursor } from "../lib/crypto_backfill.ts";
 import { parseKlineRows } from "../lib/binance.ts";
 import { assert } from "./assert.ts";
 
-Deno.test("Crypto backfill window is UTC-aligned and bounded to 60 days", () => {
+Deno.test("Crypto backfill window is UTC-aligned and bounded to 120 days", () => {
   const now = Date.parse("2026-12-27T12:07:43.000Z");
-  const window = backfillWindow(now, "M5", 60);
+  const window = backfillWindow(now, "M5", 120);
   assert(window.targetEnd === Date.parse("2026-12-27T12:05:00.000Z"), "target end must align to the last closed M5 boundary");
-  assert(window.start === window.targetEnd - 60 * 86_400_000, "history start must be exactly 60 days earlier");
+  assert(window.start === window.targetEnd - 120 * 86_400_000, "history start must be exactly 120 days earlier");
 });
 
 Deno.test("Crypto backfill cursor advances exactly one timeframe after last candle open", () => {

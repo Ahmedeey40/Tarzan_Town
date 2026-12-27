@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 type Summary = {
   trades: number; win_rate: number; profit_factor: number | null; total_r: number; expectancy_r: number; risk_reward_ratio: number | null; max_drawdown_r: number;
-  wins: number; losses: number; breakeven: number; longest_losing_streak: number; avg_hold_minutes: number; total_usd?: number;
+  wins: number; losses: number; breakeven: number; longest_losing_streak: number; avg_hold_minutes: number; total_usd?: number | null;
   avg_win_r?: number; avg_loss_r?: number; longest_winning_streak?: number; tp1_hits?: number; tp2_hits?: number; tp3_hits?: number; sl_hits?: number;
 };
 type Metrics = {

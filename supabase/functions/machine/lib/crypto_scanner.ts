@@ -82,7 +82,7 @@ async function monitorOpenTrade(db: DB, secret: string, kind: SetupKind, tf: "M5
   const openEventKey=`btc-trade:${trade.id}:OPEN`;
   const {data:openAlert}=await db.from("machine_alert_events").select("status").eq("event_key",openEventKey).maybeSingle();
   if(openAlert?.status!=="sent") {
-    const openMessage=`🟢 <b>BTCUSD ${kind==="day_trade"?"DAY TRADE":"SCALP"} · OPEN</b>\\n\\n<b>${String(trade.direction).toUpperCase()}</b>\\nEntry: ${Number(trade.entry).toFixed(2)}\\nSL: ${Number(trade.sl).toFixed(2)}\\nTP: ${Number(trade.tp).toFixed(2)}\\nTarget: ${Number(trade.rr).toFixed(2)}R\\n\\nTrade is open. The machine will monitor it until TP or SL.`;
+    const openMessage=`🟢 <b>BTCUSD ${kind==="day_trade"?"DAY TRADE":"SCALP"} · OPEN</b>\n\n<b>${String(trade.direction).toUpperCase()}</b>\nEntry: ${Number(trade.entry).toFixed(2)}\nSL: ${Number(trade.sl).toFixed(2)}\nTP: ${Number(trade.tp).toFixed(2)}\nTarget: ${Number(trade.rr).toFixed(2)}R\n\nTrade is open. The machine will monitor it until TP or SL.`;
     await notify(secret,openEventKey,"btc_trade_open",openMessage);
   }
   const {data:bars,error:barError}=await db.from("market_candles").select("t,h,l,c")

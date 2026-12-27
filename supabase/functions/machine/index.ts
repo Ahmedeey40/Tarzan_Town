@@ -611,7 +611,7 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
   }
   const waitingStatus = ["waiting_for_data", "waiting_for_slot", "waiting_for_previous_job"].includes(previous?.status ?? "");
   if (previousInfo.run_date === runDate && !waitingStatus) return;
-  const retryMs = previous?.status === "waiting_for_previous_job" ? 5 * 60_000 : 60 * 60_000;
+  const retryMs = waitingStatus ? 5 * 60_000 : 60 * 60_000;
   if (previousInfo.run_date === runDate && checkedAt && Date.now() - checkedAt < retryMs) return;
   const { data: locked } = await db.rpc("machine_lock", { p_name: "daily_backtest", p_seconds: 45 });
   if (locked !== true) return;
@@ -622,34 +622,47 @@ async function ensureDailyBacktest(db: DB, hours: Awaited<ReturnType<typeof load
       await heartbeat(db, "daily_backtest", existing.status, { run_date: runDate, job_id: existing.id, checked_at: now.toISOString() });
       return;
     }
-    const { data: previousDaily } = await db.from("backtest_jobs").select("id,name,status").like("name", "Daily auto test — BBR FVG M5 — %").in("status", ["queued", "running", "paused"]).limit(1).maybeSingle();
+    const { data: previousDaily } = await db.from("backtest_jobs").select("id,name,status")
+      .like("name", "Daily auto test — BBR FVG M5 — %").in("status", ["queued", "running", "paused"]).limit(1).maybeSingle();
     if (previousDaily) {
       await heartbeat(db, "daily_backtest", "waiting_for_previous_job", { run_date: runDate, previous_job_id: previousDaily.id, previous_job_name: previousDaily.name, checked_at: now.toISOString(), reason: "Waiting for the previous daily backtest to finish." });
       return;
     }
-    const dateTo = new Date(Date.UTC(Number(get("year")), Number(get("month")) - 1, Number(get("day")) - 1));
+
+    // Do not deadlock the queue by requiring candles to exist before the backtester can
+    // download them. Use the latest fully archived day, not a recent period the source
+    // does not yet provide. The job worker still enforces the 70% real-data coverage gate.
+    const archiveEnd = await historyEnd("XAUUSD", "M5");
+    const archiveDay = new Date(archiveEnd - 1).toISOString().slice(0, 10);
+    const dateTo = new Date(archiveDay + "T00:00:00.000Z");
     const dateFrom = new Date(dateTo.getTime() - 29 * DAY);
     const fromDay = dateFrom.toISOString().slice(0, 10);
-    const toDay = dateTo.toISOString().slice(0, 10);
+    const toDay = archiveDay;
     const toExclusive = new Date(Date.UTC(dateTo.getUTCFullYear(), dateTo.getUTCMonth(), dateTo.getUTCDate() + 1));
     const { count } = await db.from("market_candles").select("t", { count: "exact", head: true }).eq("symbol", "XAUUSD").eq("tf", "M5")
       .gte("t", new Date(fromDay + "T00:00:00.000Z").toISOString()).lt("t", toExclusive.toISOString());
     const expected = Math.max(1, Math.floor((30 / 7 * 5 * 23 * 60) / 5));
     const coverage = Math.min(1, (count ?? 0) / expected);
-    if (coverage < 0.7) {
-      await heartbeat(db, "daily_backtest", "waiting_for_data", { run_date: runDate, date_from: fromDay, date_to: toDay, coverage_pct: Math.round(coverage * 100), minimum_pct: 70, checked_at: now.toISOString(), reason: "Waiting for enough real XAUUSD M5 candles; no partial result will be reported." });
-      return;
-    }
+
     const { count: active } = await db.from("backtest_jobs").select("id", { count: "exact", head: true }).in("status", ["queued", "running", "paused"]);
     if ((active ?? 0) >= 10) {
-      await heartbeat(db, "daily_backtest", "waiting_for_slot", { run_date: runDate, coverage_pct: Math.round(coverage * 100), checked_at: now.toISOString(), reason: "Backtest queue is full." });
+      await heartbeat(db, "daily_backtest", "waiting_for_slot", { run_date: runDate, archive_day: archiveDay, coverage_pct: Math.round(coverage * 100), checked_at: now.toISOString(), reason: "Backtest queue is full." });
       return;
     }
     const { data: source } = await db.from("market_data_sources").select("id").eq("kind", "historical").eq("enabled", true).order("priority").limit(1).maybeSingle();
-    const { data: job, error } = await db.from("backtest_jobs").insert({ name, strategy_keys: ["bbr_fvg"], timeframes: ["M5"], date_from: fromDay, date_to: toDay, params: {}, data_source_id: source?.id ?? null, status: "queued", progress: 0 }).select("id").single();
+    const { data: job, error } = await db.from("backtest_jobs").insert({
+      name, strategy_keys: ["bbr_fvg"], timeframes: ["M5"], date_from: fromDay, date_to: toDay,
+      params: {}, data_source_id: source?.id ?? null, status: "queued", progress: 0,
+    }).select("id").single();
     if (error) throw new Error("Daily backtest queue failed: " + error.message);
-    await heartbeat(db, "daily_backtest", "queued", { run_date: runDate, job_id: job.id, date_from: fromDay, date_to: toDay, coverage_pct: Math.round(coverage * 100), checked_at: now.toISOString() });
-    await log(db, "daily_backtest", "info", "Automatic daily BBR + FVG M5 backtest queued", { job_id: job.id, run_date: runDate, coverage_pct: Math.round(coverage * 100) });
+    await heartbeat(db, "daily_backtest", "queued", {
+      run_date: runDate, job_id: job.id, date_from: fromDay, date_to: toDay,
+      archive_day: archiveDay, coverage_pct: Math.round(coverage * 100), checked_at: now.toISOString(),
+      reason: "Queued against the latest fully archived XAUUSD window; the worker will fetch any missing source chunks.",
+    });
+    await log(db, "daily_backtest", "info", "Automatic daily BBR + FVG M5 backtest queued for latest archived window", {
+      job_id: job.id, run_date: runDate, archive_day: archiveDay, coverage_pct: Math.round(coverage * 100),
+    });
   } finally {
     await db.rpc("machine_unlock", { p_name: "daily_backtest" });
   }

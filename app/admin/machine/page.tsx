@@ -148,6 +148,21 @@ export default async function MachineOverview() {
   const marketLabel = l[market === "open" ? "marketOpen" : market === "break" ? "marketBreak" : "marketClosed"];
   const priceText = regime.price == null ? "—" : regime.price.toFixed(2);
   const spreadText = regime.spread == null ? "—" : regime.spread.toFixed(2);
+  const cryptoScanner = m.heartbeats.find((beat) => beat.worker === "crypto_signal_scanner");
+  const cryptoMarket = m.heartbeats.find((beat) => beat.worker === "crypto_market_data");
+  const cryptoInfo = (cryptoScanner?.info ?? {}) as Record<string, unknown>;
+  const cryptoBars = (cryptoInfo.bars ?? {}) as Record<string, number>;
+  const cryptoAlert = (cryptoInfo.alert ?? {}) as Record<string, unknown>;
+  const cryptoFresh = Boolean(cryptoScanner && m.fresh(cryptoScanner));
+  const cryptoStatus = cryptoScanner?.status ?? "not_started";
+  const cryptoTone: Tone = !cryptoFresh || cryptoStatus === "error" || cryptoStatus === "stale" || cryptoStatus === "warning" ? "bad"
+    : cryptoStatus === "waiting_session" ? "warn" : "ok";
+  const cryptoMarketInfo = (cryptoMarket?.info ?? {}) as Record<string, unknown>;
+  const cryptoLastBar = typeof cryptoInfo.last_bar === "string" ? twoZones(cryptoInfo.last_bar, zones, locale) : "—";
+  const cryptoAlertText = typeof cryptoAlert.sent === "number" ? `Admin Telegram: ${cryptoAlert.sent} sent`
+    : typeof cryptoAlert.skipped === "string" ? `Admin Telegram: ${String(cryptoAlert.skipped).replaceAll("_", " ")}`
+    : cryptoStatus === "waiting_session" ? `New York local time: ${String(cryptoInfo.local_time ?? "—")}`
+    : "No new test signal";
   const logRows = logsResult.data ?? [];
   return (
     <div className="space-y-6">
@@ -167,6 +182,22 @@ export default async function MachineOverview() {
           <Pill tone={c.telegram ? "ok" : "muted"}>{`Signals: ${c.telegram ? l.alertsOn : l.alertsOff}`}</Pill>
           <Pill tone={c.telegram_machine_alerts ? "ok" : "muted"}>{`Machine warnings: ${c.telegram_machine_alerts ? l.alertsOn : l.alertsOff}`}</Pill>
           <span className="text-xs text-muted">{l.alertsNote}</span>
+        </div>
+      </Panel>
+
+      <Panel title={locale === "so" ? "BTCUSD · New York TEST scanner" : locale === "ar" ? "ماسح BTCUSD · جلسة نيويورك التجريبية" : "BTCUSD · New York TEST scanner"}>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <Stat label="BTC scanner" value={cryptoStatus.replaceAll("_", " ").toUpperCase()} tone={cryptoTone} hint={cryptoFresh ? "Heartbeat online" : "Heartbeat stale / missing"} />
+          <Stat label="New York session" value={String(cryptoInfo.session ?? "New York")} tone={cryptoStatus === "waiting_session" ? "warn" : "ok"} hint={String(cryptoInfo.session_hours ?? "08:00–17:00 America/New_York")} />
+          <Stat label="Coinbase BTCUSD candles" value={String(cryptoMarketInfo.stored ?? 0)} tone={cryptoMarket?.status === "ok" ? "ok" : "warn"} hint={String(cryptoMarketInfo.provider ?? "Coinbase Exchange BTC-USD")} />
+          <Stat label="Scanner result" value={String(cryptoInfo.candidates ?? 0) + " candidate(s)"} tone={cryptoStatus === "test_signal_sent" ? "ok" : cryptoTone} hint={cryptoAlertText} />
+        </div>
+        <div className="mt-4 flex flex-wrap gap-4 text-xs text-muted">
+          <span>Last closed M15: <strong className="text-slate-200">{cryptoLastBar}</strong></span>
+          <span>History M15/H1/H4: <strong className="text-slate-200">{cryptoBars.M15 ?? "—"} / {cryptoBars.H1 ?? "—"} / {cryptoBars.H4 ?? "—"}</strong></span>
+          <span>Customer delivery: <strong className="text-slate-200">OFF</strong></span>
+          <span>Member Telegram: <strong className="text-slate-200">OFF</strong></span>
+          <span>Execution: <strong className="text-slate-200">OFF</strong></span>
         </div>
       </Panel>
 

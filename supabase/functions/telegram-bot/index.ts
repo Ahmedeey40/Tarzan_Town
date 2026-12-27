@@ -130,7 +130,7 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
         lines.push(`⏱ Last 6/7 duration: ${duration(state.last_six_of_seven_duration_seconds)}`);
         if(Array.isArray(state.last_six_of_seven_drop_reasons) && state.last_six_of_seven_drop_reasons.length) lines.push(`↩️ 6/7 reset reason: ${esc(state.last_six_of_seven_drop_reasons.join(" · "))}`);
       }
-      if(state.trade && typeof state.trade==="object" && (state.trade as any).status==="opened") lines.push("🟢 Entry sent to private research monitoring.");
+      if(state.trade && typeof state.trade==="object" && (state.trade as any).status==="opened") lines.push("🟢 Signal available to active subscribers; execution is disabled.");
     };
     renderProgress("☀️ DAY TRADE",dayBeat);
     renderProgress("⚡ SCALP",scalpBeat);
@@ -202,7 +202,7 @@ async function backtestCalendar(chat:number,mode:"from"|"to",symbol:BacktestSymb
 }
 async function backtestConfirm(chat:number,symbol:BacktestSymbol,strategy:string,from:string,to:string){
   const label=strategy==="all"?"All enabled XAUUSD strategies":strategy==="crypto_trend"?"Crypto Trend Pullback (M5 + M15)":strategy;
-  await send(chat,["🧪 <b>BACKTEST CONFIRMATION</b>","Market: <b>"+symbol+"</b>","From: <b>"+from+"</b> UTC","To: <b>"+to+"</b> UTC (inclusive)","Strategy: <b>"+esc(label)+"</b>",symbol==="BTCUSD"?"Data: Coinbase Exchange BTC-USD · research only":"Data: XAUUSD historical feed · M5","","Press START to queue."].join("\n"),{inline_keyboard:[[{text:"▶ START BACKTEST",callback_data:"bt:run:"+symbol+":"+strategy+":"+from+":"+to}],[{text:"Cancel",callback_data:"bt:cancel"}]]});
+  await send(chat,["🧪 <b>BACKTEST CONFIRMATION</b>","Market: <b>"+symbol+"</b>","From: <b>"+from+"</b> UTC","To: <b>"+to+"</b> UTC (inclusive)","Strategy: <b>"+esc(label)+"</b>",symbol==="BTCUSD"?"Data: BiQuote BTCUSD · indicative OHLC":"Data: XAUUSD historical feed · M5","","Press START to queue."].join("\n"),{inline_keyboard:[[{text:"▶ START BACKTEST",callback_data:"bt:run:"+symbol+":"+strategy+":"+from+":"+to}],[{text:"Cancel",callback_data:"bt:cancel"}]]});
 }
 async function sendBacktestResult(chat:number,db:ReturnType<typeof createClient>,id:string,messageId?:number){
   const updateMessage=async(body:string,markup?:Record<string,unknown>)=>{
@@ -228,7 +228,7 @@ async function handleBacktestCallback(chat:number,tgId:number,data:string){
   if(data==="bt:cancel"){await send(chat,"Backtest setup waa la joojiyey.");return;}if(data==="bt:noop")return;
   if(p[1]==="market"&&p.length===3){
     const symbol=p[2] as BacktestSymbol;if(symbol!=="XAUUSD"&&symbol!=="BTCUSD")return;
-    if(symbol==="BTCUSD"){await send(chat,"🪙 <b>BTCUSD · STRATEGY</b>\nCoinbase research strategy:",{inline_keyboard:[[{text:"Crypto Trend Pullback · M5 + M15",callback_data:"bt:strategy:BTCUSD:crypto_trend"}]]});return;}
+    if(symbol==="BTCUSD"){await send(chat,"🪙 <b>BTCUSD · STRATEGY</b>\nBiQuote BTCUSD strategy:",{inline_keyboard:[[{text:"Crypto Trend Pullback · M5 + M15",callback_data:"bt:strategy:BTCUSD:crypto_trend"}]]});return;}
     const {data:items,error}=await db.from("strategies").select("key,name").eq("enabled",true).eq("implemented",true).neq("key","crypto_trend").order("sort");
     if(error||!items?.length){await send(chat,"⚠️ XAUUSD strategies lama helin.");return;}
     const rows:any[][]=[[{text:"All enabled strategies",callback_data:"bt:strategy:XAUUSD:all"}]];

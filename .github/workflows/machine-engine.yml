@@ -3,10 +3,15 @@ on:
   push:
     branches: ["feature/24-7-multimarket-free", "btc-new-york-admin-test", "btc-trade-lifecycle-admin"]
   pull_request:
-    branches: ["live-xauusd-signals", "feature/24-7-multimarket-free", "btc-new-york-admin-test"]
+    branches: ["live-xauusd-signals", "feature/24-7-multimarket-free", "btc-new-york-admin-test", "btc-admin-telegram-delivery-fix"]
     paths:
       - "supabase/functions/machine/**"
+      - "supabase/functions/telegram-bot/**"
+      - "app/**"
+      - "lib/machine/**"
+      - "supabase/migrations/**"
       - ".github/workflows/machine-engine.yml"
+  workflow_dispatch:
 jobs:
   deno:
     runs-on: ubuntu-latest

@@ -74,8 +74,7 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
     {label:"Momentum confirmation",ok:dir!==0,detail:valid?`RSI ${rsi.toFixed(1)} · MACD ${macd.toFixed(3)}`:"Not available"},
     {label:"EMA20 pullback",ok:touched,detail:touched?"Pullback confirmed":"Waiting for pullback"},
     {label:"Closed candle confirmation",ok:candle,detail:candle?"Directional candle closed":"Waiting for confirmation"},
-    {label:"Stop Loss validation",ok:riskValid,detail:riskDetail},
-    {label:"Take Profit / RR validation",ok:targetValid,detail:targetDetail},
+    {label:"Stop Loss / Target validation",ok:riskValid && targetValid,detail:`SL ${riskDetail} · TP ${targetDetail}`},
   ];
   if (!checks.every(v=>v.ok)) return { checks, setup: null as Setup | null };
   return { checks, setup: { kind, tf: entry.tf as "M15"|"M5", direction: dir===1?"buy":"sell", entry: entryPrice, sl: stop,
@@ -208,7 +207,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const evaluated=aligned(entry,setup,context,params,engine.risk.atr_period,kind);
   const checks=evaluated?.checks??[];
   const progress=checks.filter(v=>v.ok).length;
-  const complete=checks.length===8 && checks.every(v=>v.ok);
+  const complete=checks.length===7 && checks.every(v=>v.ok);
   const currentBar=new Date(latest).toISOString();
   const trendDetail=checks.find(v=>v.label==="Multi-timeframe trend")?.detail??"";
   const direction=evaluated?.setup?.direction??(trendDetail.startsWith("BUY")?"buy":trendDetail.startsWith("SELL")?"sell":"none");
@@ -234,7 +233,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
       previous_bar:priorInfo.last_bar??null,current_bar:currentBar,
     }).catch(()=>{});
   }
-  const baseInfo={progress,required:8,checks,last_bar:currentBar,direction,diagnostic_signature:signature,progress_since:progressSince,
+  const baseInfo={progress,required:7,checks,last_bar:currentBar,direction,diagnostic_signature:signature,progress_since:progressSince,
     six_of_seven_since:sixSince,six_of_seven_duration_seconds:sixSince?Math.max(0,Math.floor((now-Date.parse(sixSince))/1000)):0,
     last_six_of_seven_duration_seconds:previousSixDuration??priorInfo.last_six_of_seven_duration_seconds??null};
   if(priorInfo.last_bar===currentBar) {
@@ -242,7 +241,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
     await heartbeat(db,`btc_${kind}`,complete?"ready":"scanning",info);
     return info;
   }
-  if(complete && !sameState) await log(db,`btc_${kind}`,"info","BTC setup passed all 8 checks (8/8)",{symbol:"BTCUSD",timeframe:tf,direction,entry:evaluated?.setup?.entry,sl:evaluated?.setup?.sl,tp:evaluated?.setup?.tp,rr:evaluated?.setup?.rr,checks}).catch(()=>{});
+  if(complete && !sameState) await log(db,`btc_${kind}`,"info","BTC setup passed all 7 checks (7/7)",{symbol:"BTCUSD",timeframe:tf,direction,entry:evaluated?.setup?.entry,sl:evaluated?.setup?.sl,tp:evaluated?.setup?.tp,rr:evaluated?.setup?.rr,checks}).catch(()=>{});
   let opened:unknown={status:"no_valid_setup"};
   if(evaluated?.setup) opened=await openTrade(db,secret,evaluated.setup);
   const info={...baseInfo,status:complete?"ready":"building",trade:opened};

@@ -1,5 +1,6 @@
-// BTCUSD private-research Day Trade + Scalp engine.
-// No customer signals, no public delivery, no order execution. Coinbase data stays private.
+// BTCUSD Day Trade + Scalp research engine.
+// Audience, delivery and execution permissions are read from machine_settings.btc.
+// Public delivery and live orders still require their separately implemented/licensed adapters.
 import { analyse, closedIndex } from "../engine/analysis.ts";
 import { candles as loadCandles, heartbeat, log, strategyParams, type DB } from "./db.ts";
 import type { EngineSettings } from "../engine/types.ts";
@@ -165,7 +166,7 @@ async function openTrade(db: DB, secret: string, setup: Setup) {
     opened_at:new Date(Date.parse(setup.candle)+(setup.tf==="M5"?TF_MS.M5:TF_MS.M15)).toISOString(),
     last_checked_at:setup.candle,
     signal_candle:setup.candle,status:"OPEN",source:"coinbase_exchange",
-    details:{scope:"private_research_only",execution:false,customer_delivery:false,checks:setup.checks},
+    details:{scope:"research_trade",checks:setup.checks},
   }).select("id").single();
   if(insertError) {
     if(insertError.code==="23505") return {status:"already_open"};
@@ -246,7 +247,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
       scanSetup(db,secret,engine,"scalp",scalpEnabled,btc.allow_new_setups!==false,params),
     ]);
     await heartbeat(db,"crypto_signal_scanner","ok",{
-      symbol:"BTCUSD",provider:"Coinbase Exchange BTC-USD",mode:"private_research",
+      symbol:"BTCUSD",provider:"Coinbase Exchange BTC-USD",mode:btc.visibility==="public"?"public_selected_no_delivery":"private_research",
       day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried,
       visibility:btc.visibility,
       customer_delivery_enabled:btc.customer_delivery_enabled===true,

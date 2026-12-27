@@ -108,10 +108,25 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
       if (error) throw new Error(`Calendar save failed: ${error.message}`);
     }
 
-    const upcomingUsd = rows.filter((row) => row.country === "USD" && Date.parse(row.scheduled_at) >= now - 12 * 60 * 60_000 && Date.parse(row.scheduled_at) <= now + 8 * DAY).length;
-    if (upcomingUsd === 0) throw new Error("Feed has no upcoming USD events in the next 8 days; waiting for the next published calendar");
-    await db.from("market_data_sources").update({ last_ok_at: new Date(now).toISOString(), last_error: null }).eq("id", source.id);
-    await heartbeat(db, "news_calendar", "ok", { imported: rows.length, upcoming_usd: upcomingUsd, synced_at: new Date(now).toISOString(), provider: "Forex Factory" });
+    // A valid calendar is fresh even when it has zero USD events in the next 8 days.
+    // Only treat it as stale when it contains no events in the active calendar window at all.
+    const inWindow = rows.filter((row) => {
+      const at = Date.parse(row.scheduled_at);
+      return at >= now - 12 * 60 * 60_000 && at <= now + 8 * DAY;
+    });
+    if (inWindow.length === 0) throw new Error("Calendar contains no events in the active window; feed may be stale");
+
+    const upcomingUsd = inWindow.filter((row) => row.country === "USD").length;
+    const { error: sourceUpdateError } = await db.from("market_data_sources")
+      .update({ last_ok_at: new Date(now).toISOString(), last_error: null }).eq("id", source.id);
+    if (sourceUpdateError) throw new Error(`Calendar source status update failed: ${sourceUpdateError.message}`);
+    await heartbeat(db, "news_calendar", "ok", {
+      imported: rows.length,
+      upcoming_events: inWindow.length,
+      upcoming_usd: upcomingUsd,
+      synced_at: new Date(now).toISOString(),
+      provider: "Forex Factory",
+    });
     return { status: "fresh", imported: rows.length, upcomingUsd };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

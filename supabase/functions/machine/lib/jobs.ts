@@ -173,7 +173,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   }
   let cpu = 0;
 
-  // 1. Crypto waits for its independently managed Coinbase BTCUSD backfill; XAUUSD retains its existing providers.
+  // 1. Crypto waits for its independently managed BiQuote BTCUSD backfill; XAUUSD retains its existing providers.
   if (state.phase === "data" && (job.symbol || SYMBOL) !== SYMBOL) {
     const symbol = job.symbol;
     const required = frames(state);
@@ -194,7 +194,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       lines.push(tf + " " + Math.round(share * 100) + "%");
       if (share < 0.7) gaps.push(tf + " " + Math.round(share * 100) + "%");
     }
-    state.notes!.push("Coinbase Exchange BTC-USD 24/7 historical coverage: " + lines.join(", ") + ".");
+    state.notes!.push("BiQuote BTCUSD 24/7 historical coverage: " + lines.join(", ") + ".");
     if (gaps.length) {
       const message = "Crypto backtest stopped: candle coverage is too low (" + gaps.join(", ") + "; minimum 70%). Finish or extend historical backfill before testing this period.";
       await save(db, job, { status: "failed", error: message, state, progress: 20 });
@@ -360,7 +360,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       counts: state.counts ?? {},
       notes: [
         ...(state.notes ?? []),
-        ...((job.symbol || SYMBOL) === SYMBOL ? ["Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round."] : ["Coinbase BTC-USD OHLCV has no bid/ask spread. Spread is zero; slippage and commission are excluded unless configured on the job."]),
+        ...((job.symbol || SYMBOL) === SYMBOL ? ["Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round."] : ["BiQuote BTCUSD indicative OHLC has no bid/ask spread. Spread is zero; slippage and commission are excluded unless configured on the job."]),
         "If the stop and a target are inside the same candle, the stop counts first. On the fill candle only the stop is checked.",
         "Strategies see closed candles only. Swing points count only after the candles that confirm them have closed.",
         news.length ? `${news.length} saved news events were used for the protection window.` : "No saved news events in this period: the news window could not be applied.",

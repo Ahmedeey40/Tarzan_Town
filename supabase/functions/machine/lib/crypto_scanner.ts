@@ -41,12 +41,14 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
     biasDetail = bias === 1 ? "BUY · H4 and H1 market structure bullish"
       : bias === -1 ? "SELL · H4 and H1 market structure bearish"
       : "FAIL · H4 structure " + h4Trend + ", H1 structure " + h1Trend + "; waiting for alignment";
-    const breakout = E.st.events.filter(e => e.i < i && e.i >= i - 12 && e.dir === bias).at(-1);
+    const latestStructureEvent = E.st.events.filter(e => e.i < i && e.i >= i - 12).at(-1);
+    const breakout = latestStructureEvent?.dir === bias ? latestStructureEvent : undefined;
     if (valid && bias !== 0 && breakout) {
       dir = bias as 1 | -1;
       const level = breakout.level, tolerance = Number(params.retest_tolerance_atr ?? 0.25) * atr;
-      const retest = dir === 1 ? entry.l[i] <= level + tolerance && entry.c[i] > level
-        : entry.h[i] >= level - tolerance && entry.c[i] < level;
+      const retest = dir === 1
+        ? entry.l[i] >= level - tolerance && entry.l[i] <= level + tolerance && entry.c[i] > level
+        : entry.h[i] >= level - tolerance && entry.h[i] <= level + tolerance && entry.c[i] < level;
       const candleConfirm = dir === 1 ? entry.c[i] > entry.o[i] && entry.c[i] > level
         : entry.c[i] < entry.o[i] && entry.c[i] < level;
       triggerDetail = "PASS · M15 " + (dir === 1 ? "swing-high" : "swing-low") + " breakout at " + level.toFixed(2);
@@ -312,8 +314,9 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const progress=checks.filter(v=>v.ok).length;
   const complete=checks.length===7 && checks.every(v=>v.ok);
   const currentBar=new Date(latest).toISOString();
-  const trendDetail=checks.find(v=>v.label==="Multi-timeframe trend")?.detail??"";
-  const direction=evaluated?.setup?.direction??(trendDetail.startsWith("BUY")?"buy":trendDetail.startsWith("SELL")?"sell":"none");
+  const biasLabel=kind==="day_trade"?"H4/H1 structure alignment":"M15 market direction";
+  const biasDetail=checks.find(v=>v.label===biasLabel)?.detail??"";
+  const direction=evaluated?.setup?.direction??(biasDetail.startsWith("BUY")?"buy":biasDetail.startsWith("SELL")?"sell":"none");
   const signature=JSON.stringify({direction,checks:checks.map(v=>[v.label,v.ok,v.label==="Stop Loss / Target validation"?[v.detail.includes("SL FAIL"),v.detail.includes("TP FAIL")]:null])});
   const priorProgress=Number(priorInfo.progress??-1);
   const priorSignature=String(priorInfo.diagnostic_signature??"");

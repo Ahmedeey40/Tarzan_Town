@@ -59,9 +59,9 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
         <Link href="/dashboard" className="btn-ghost btn-sm">{label("← Dashboard", "← Dashboard", "← لوحة التحكم")}</Link>
       </div>
       <p className="text-xs text-muted">{label(
-        "Historical coverage varies by timeframe and provider. Only verified candles are used; incomplete date ranges are rejected rather than filled with synthetic data.",
-        "Xogta taariikhiga ahi way ku kala duwan tahay timeframe-ka iyo provider-ka. Waxaa la adeegsadaa candles la xaqiijiyey oo keliya; xog aan dhammaystirnayn laguma buuxiyo xog la sameeyey.",
-        "تختلف التغطية التاريخية حسب الإطار الزمني ومصدر البيانات. تُستخدم الشموع الموثقة فقط؛ وتُرفض الفترات غير المكتملة بدلاً من ملئها ببيانات مصطنعة."
+        "Historical coverage varies by timeframe and provider. Only verified candles are used; incomplete date ranges are rejected rather than filled with synthetic data. News-calendar history currently starts on 2026-09-28, so older tests show the missing-news coverage explicitly.",
+        "Xogta taariikhiga ahi way ku kala duwan tahay timeframe-ka iyo provider-ka. Waxaa la adeegsadaa candles la xaqiijiyey oo keliya; xog aan dhammaystirnayn laguma buuxiyo xog la sameeyey. Taariikhda news calendar-ku hadda waxay ka bilaabataa 28 Sep 2026; backtest-yada ka horreeya waxay muujinayaan in news-ku maqan yahay.",
+        "تختلف التغطية التاريخية حسب الإطار الزمني ومصدر البيانات. تُستخدم الشموع الموثقة فقط؛ وتُرفض الفترات غير المكتملة. يبدأ سجل الأخبار المتاح حالياً في 28 سبتمبر 2026، وتُظهر الاختبارات الأقدم نقص تغطية الأخبار."
       )}</p>
 
       {searchParams.queued === "1" && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{label("Backtest queued. The worker will fetch missing history where the provider has it, then verify coverage before running.", "Backtest waa la safay. Worker-ku wuxuu soo dejinayaa xogta maqan halka provider-ku hayo, kadibna wuxuu hubinayaa coverage-ka.", "تمت إضافة الاختبار. سيجلب العامل البيانات المتاحة ثم يتحقق من التغطية قبل التشغيل.")}</p>}

@@ -165,6 +165,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     for (const chunk of missing) {
       if (Date.now() > budget.deadline - 3000) break;
       await fetchChunk(db, SYMBOL, chunk);
+      await markSource(db, "algospecial", null);
       state.chunksDone++;
       await new Promise((resolve) => setTimeout(resolve, 1100)); // stay under 60 requests a minute
     }
@@ -176,7 +177,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
         if (!state.liveChunks) {
           state.liveChunks = frames(state).flatMap(({ tf, from }) => {
             const tfArchiveEnd = state.archiveEnd?.[tf] ?? archiveEnd;
-            return rangeChunks(tf, Math.max(state.from!, tfArchiveEnd), state.to!);
+            return rangeChunks(tf, Math.max(from, tfArchiveEnd), state.to!);
           });
           state.liveChunkIndex = 0;
         }
@@ -194,15 +195,15 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
 
         const lines: string[] = [];
         const gaps: string[] = [];
-        for (const tf of state.tfs!) {
+        for (const { tf, from } of frames(state)) {
           const tfArchiveEnd = state.archiveEnd?.[tf] ?? archiveEnd;
           if (state.to! - tfArchiveEnd < DAY) {
-            lines.push(`${tf} archive boundary within 1 day of period end; partial-day coverage check skipped`);
+            lines.push(tf + " archive boundary within 1 day of period end; partial-day coverage check skipped");
             continue;
           }
-          const share = await coverage(db, tf, Math.max(state.from!, tfArchiveEnd), state.to!);
-          lines.push(`${tf} ${Math.round(share * 100)}%`);
-          if (share < 0.7) gaps.push(`${tf} ${Math.round(share * 100)}%`);
+          const share = await coverage(db, tf, Math.max(from, tfArchiveEnd), state.to!);
+          lines.push(tf + " " + Math.round(share * 100) + "%");
+          if (share < 0.7) gaps.push(tf + " " + Math.round(share * 100) + "%");
         }
         state.notes!.push(`After the AlgoSpecial archive, historical ranges were requested from biquote.io using its documented from/to OHLC endpoint. Coverage of expected candles: ${lines.join(", ")}.`);
         if (gaps.length) {

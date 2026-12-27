@@ -8,8 +8,8 @@ import type { Closed } from "../engine/sim.ts";
 import { BUILT, STRATEGIES } from "../engine/strategies/index.ts";
 import { isTF, TF_MS, type EngineSettings, type NewsEvent, type Params, type TF } from "../engine/types.ts";
 import { chunksFor, DATA_START, fetchChunk, historyEnd, missingChunks, SOURCE, type Chunk } from "./algospecial.ts";
-import { storeWindow } from "./biquote.ts";
-import { candles, log, must, type DB } from "./db.ts";
+import { rangeChunks, storeRange, type RangeChunk } from "./biquote.ts";
+import { candles, log, markSource, must, type DB } from "./db.ts";
 
 export const ENGINE_VERSION = "2.0.1";
 const SYMBOL = "XAUUSD";
@@ -44,6 +44,8 @@ interface JobState {
   versions?: Record<string, number>;
   archiveEnd?: Record<string, number>;
   liveDone?: boolean;
+  liveChunks?: RangeChunk[];
+  liveChunkIndex?: number;
   notes?: string[];
   trades?: number;
   counts?: Record<string, number>;
@@ -168,22 +170,32 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     }
     if (state.chunksDone >= state.chunksTotal) {
       const archiveEnd = Math.min(...Object.values(state.archiveEnd));
-      if (state.to! > archiveEnd && !state.liveDone) {
-        for (const { tf } of frames(state)) {
-          try {
-            await storeWindow(db, SYMBOL, tf);
-          } catch (error) {
-            state.notes!.push(`Live candles for ${tf} could not be downloaded: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        }
-        state.liveDone = true;
-      }
       if (state.to! > archiveEnd) {
+        // AlgoSpecial ends before the requested period. Backfill each timeframe in bounded
+        // BiQuote ranges instead of asking its small rolling live window for the whole period.
+        if (!state.liveChunks) {
+          state.liveChunks = frames(state).flatMap(({ tf, from }) => {
+            const tfArchiveEnd = state.archiveEnd?.[tf] ?? archiveEnd;
+            return rangeChunks(tf, Math.max(state.from!, tfArchiveEnd), state.to!);
+          });
+          state.liveChunkIndex = 0;
+        }
+        while ((state.liveChunkIndex ?? 0) < state.liveChunks.length && Date.now() < budget.deadline - 3000) {
+          const chunk = state.liveChunks[state.liveChunkIndex ?? 0];
+          const result = await storeRange(db, SYMBOL, chunk);
+          await markSource(db, "biquote.io", null);
+          if (result.received === 0) state.notes!.push(`BiQuote returned no ${chunk.tf} candles for ${chunk.from} to ${chunk.to}; this range will be included in the coverage check.`);
+          state.liveChunkIndex = (state.liveChunkIndex ?? 0) + 1;
+          const completed = state.chunksDone + state.liveChunkIndex;
+          const total = state.chunksTotal + state.liveChunks.length;
+          await save(db, job, { state, progress: Math.min(20, Math.round((completed / Math.max(total, 1)) * 20)) });
+        }
+        if ((state.liveChunkIndex ?? 0) < state.liveChunks.length) return true;
+
         const lines: string[] = [];
         const gaps: string[] = [];
         for (const tf of state.tfs!) {
           const tfArchiveEnd = state.archiveEnd?.[tf] ?? archiveEnd;
-          // Ignore a sub-day tail at the archive boundary: it can be a weekend/market-close gap, not missing history.
           if (state.to! - tfArchiveEnd < DAY) {
             lines.push(`${tf} archive boundary within 1 day of period end; partial-day coverage check skipped`);
             continue;
@@ -192,9 +204,9 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
           lines.push(`${tf} ${Math.round(share * 100)}%`);
           if (share < 0.7) gaps.push(`${tf} ${Math.round(share * 100)}%`);
         }
-        state.notes!.push(`After the historical archive, candles come from biquote.io (MetaTrader 5) and are stored as the machine runs. Coverage of expected candles: ${lines.join(", ")}.`);
+        state.notes!.push(`After the AlgoSpecial archive, historical ranges were requested from biquote.io using its documented from/to OHLC endpoint. Coverage of expected candles: ${lines.join(", ")}.`);
         if (gaps.length) {
-          const message = `Backtest stopped: historical candle coverage is too low for a reliable result (${gaps.join(", ")}; minimum 70%). Collect more market data or choose a period inside the verified archive.`;
+          const message = `Backtest stopped: historical candle coverage is too low for a reliable result (${gaps.join(", ")}; minimum 70%). The provider did not supply enough candles for one or more requested ranges.`;
           await save(db, job, { status: "failed", error: message, state, progress: 20 });
           await log(db, "backtester", "warning", message, { job: job.id });
           return false;

@@ -47,7 +47,7 @@ const TEXT: Record<string, Record<Lang, string>> = {
   },
   help: {
     en: "To receive signals, log in on the website, open Dashboard → XAUUSD and press Connect Telegram.\n\n/status shows your subscription.",
-    so: "Si aad signals u hesho, ku gal website-ka, fur Dashboard → XAUUSD oo riix Ku xir Telegram.\n\n/status wuxuu muujiyaa rukunkaaga.",
+    so: "Si aad signals u hesho, ku gal website-ka, fur Dashboard → XAUUSD oo riix Ku xir Telegram.\n\n/status wuxuu muujiyaa rukunkaaga.\n/backtest wuxuu bilaabaa backtesting (Admin).",
     ar: "لتلقي الإشارات، سجّل الدخول في الموقع وافتح لوحة التحكم ← XAUUSD واضغط ربط تيليجرام.\n\n/status يعرض اشتراكك.",
   },
   notLinked: {
@@ -103,7 +103,7 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   if (!link) { await send(chat, "⛔ Admin Telegram link lama xaqiijin. Amarkan Admin oo keliya ayaa isticmaali kara."); return; }
   const { data: profile } = await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle();
   if (!profile || !["admin","super_admin"].includes(String(profile.role))) { await send(chat, "⛔ Amarkan waxaa heli kara Admin iyo Super Admin oo keliya."); return; }
-  await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
+  await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }, { command: "backtest", description: "Run an admin backtest (XAUUSD/BTCUSD)" }] });
   const now=Date.now(), isBtc=symbol==="BTCUSD";
   const {data:scanner}=await db.from("worker_heartbeats").select("status,last_seen,info").eq("worker",isBtc?"crypto_signal_scanner":"signal_scanner").maybeSingle();
   const info=(scanner?.info??{}) as Record<string,any>;
@@ -157,14 +157,101 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   await send(chat,lines.join("\n"),refreshKeyboard);
 }
 
+
+type BacktestSymbol = "XAUUSD" | "BTCUSD";
+async function backtestAdmin(chat:number,tgId:number){
+  if(!SERVICE_ROLE_KEY){await send(chat,"⚠️ Backtest service unavailable.");return null;}
+  const db=createClient(SUPABASE_URL,SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+  const {data:link}=await db.from("telegram_links").select("user_id").eq("telegram_user_id",tgId).eq("chat_id",chat).maybeSingle();
+  if(!link){await send(chat,"⛔ Admin Telegram link lama xaqiijin. Marka hore ku xir Telegram-ka akoonka Admin-ka.");return null;}
+  const {data:profile}=await db.from("profiles").select("role").eq("id",link.user_id).maybeSingle();
+  if(!profile||!["admin","super_admin"].includes(String(profile.role))){await send(chat,"⛔ Admin iyo Super Admin oo keliya ayaa backtest samayn kara.");return null;}
+  return {db,userId:link.user_id};
+}
+async function startAdminBacktest(chat:number,tgId:number){
+  const auth=await backtestAdmin(chat,tgId);if(!auth)return;
+  if(TOKEN&&SECRET)await tg("setWebhook",{url:PUBLIC_URL,secret_token:SECRET,allowed_updates:["message","callback_query"],drop_pending_updates:false});
+  await tg("setMyCommands",{commands:[{command:"start",description:"Link your account"},{command:"status",description:"Subscription status"},{command:"btc",description:"BTCUSD machine status (admins)"},{command:"xauusd",description:"XAUUSD machine status (admins)"},{command:"backtest",description:"Run an admin backtest (XAUUSD/BTCUSD)"}]});
+  await send(chat,"🧪 <b>ADMIN · BACKTEST CONTROL</b>\nChoose market:",{inline_keyboard:[[{text:"🥇 XAUUSD",callback_data:"bt:market:XAUUSD"},{text:"🪙 BTCUSD",callback_data:"bt:market:BTCUSD"}]]});
+}
+async function backtestCalendar(chat:number,mode:"from"|"to",symbol:BacktestSymbol,strategy:string,month:string,from?:string){
+  const [y,m]=month.split("-").map(Number),firstDow=new Date(Date.UTC(y,m-1,1)).getUTCDay(),days=new Date(Date.UTC(y,m,0)).getUTCDate();
+  const nav=mode==="from"?"bt:calf:"+symbol+":"+strategy+":":"bt:calt:"+symbol+":"+strategy+":"+from+":";
+  const pick=(d:string)=>mode==="from"?"bt:pickf:"+symbol+":"+strategy+":"+d:"bt:pikt:"+symbol+":"+strategy+":"+from+":"+d;
+  const rows:{text:string;callback_data:string}[][]=[
+    [{text:"‹",callback_data:nav+new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7)},{text:month+" UTC",callback_data:"bt:noop"},{text:"›",callback_data:nav+new Date(Date.UTC(y,m,1)).toISOString().slice(0,7)}],
+    ["Su","Mo","Tu","We","Th","Fr","Sa"].map(text=>({text,callback_data:"bt:noop"})),
+  ];
+  let week:{text:string;callback_data:string}[]=[];
+  for(let i=0;i<firstDow;i++)week.push({text:" ",callback_data:"bt:noop"});
+  for(let d=1;d<=days;d++){const date=y+"-"+String(m).padStart(2,"0")+"-"+String(d).padStart(2,"0");week.push({text:String(d),callback_data:pick(date)});if(week.length===7){rows.push(week);week=[];}}
+  if(week.length){while(week.length<7)week.push({text:" ",callback_data:"bt:noop"});rows.push(week);}
+  rows.push([{text:"Cancel",callback_data:"bt:cancel"}]);
+  await send(chat,mode==="from"?"🗓 <b>"+symbol+" BACKTEST</b>\nSelect FROM date (UTC).":"🗓 <b>"+symbol+" BACKTEST</b>\nFROM: <b>"+from+"</b>\nSelect TO date (UTC).",{inline_keyboard:rows});
+}
+async function backtestConfirm(chat:number,symbol:BacktestSymbol,strategy:string,from:string,to:string){
+  const label=strategy==="all"?"All enabled XAUUSD strategies":strategy==="crypto_trend"?"Crypto Trend Pullback (M5 + M15)":strategy;
+  await send(chat,["🧪 <b>BACKTEST CONFIRMATION</b>","Market: <b>"+symbol+"</b>","From: <b>"+from+"</b> UTC","To: <b>"+to+"</b> UTC (inclusive)","Strategy: <b>"+esc(label)+"</b>",symbol==="BTCUSD"?"Data: Coinbase Exchange BTC-USD · research only":"Data: XAUUSD historical feed · M5","","Press START to queue."].join("\n"),{inline_keyboard:[[{text:"▶ START BACKTEST",callback_data:"bt:run:"+symbol+":"+strategy+":"+from+":"+to}],[{text:"Cancel",callback_data:"bt:cancel"}]]});
+}
+async function sendBacktestResult(chat:number,db:ReturnType<typeof createClient>,id:string){
+  const {data:job}=await db.from("backtest_jobs").select("id,symbol,date_from,date_to,status,progress,error,strategy_keys,timeframes").eq("id",id).maybeSingle();
+  if(!job){await send(chat,"⚠️ Backtest job lama helin.");return;}
+  if(job.status!=="done"&&job.status!=="failed"){await send(chat,"🧪 <b>"+job.symbol+" · BACKTEST</b>\nPeriod: "+job.date_from+" → "+job.date_to+"\nStatus: <b>"+esc(job.status)+"</b>\nProgress: <b>"+Number(job.progress??0).toFixed(0)+"%</b>\nWeli wuu socdaa.",{inline_keyboard:[[{text:"↻ Refresh Results",callback_data:"bt:res:"+job.id}]]});return;}
+  if(job.status==="failed"){await send(chat,"❌ <b>"+job.symbol+" · BACKTEST FAILED</b>\n"+job.date_from+" → "+job.date_to+"\n"+esc(String(job.error??"Backtest failed.")));return;}
+  const {data:row}=await db.from("backtest_results").select("metrics").eq("job_id",id).maybeSingle();
+  if(!row?.metrics){await send(chat,"⚠️ Backtest waa dhammaaday, laakiin metrics lama helin.");return;}
+  const metrics=row.metrics as Record<string,any>,s=(metrics.summary??metrics) as Record<string,any>;
+  const n=(v:unknown,d=2)=>Number.isFinite(Number(v))?Number(v).toFixed(d):"—",total=Number(s.total_r??metrics.total_r??0);
+  const lines=["📊 <b>"+job.symbol+" · BACKTEST RESULTS</b>","Period: "+job.date_from+" → "+job.date_to,"Strategy: "+esc((job.strategy_keys??[]).join(", ")),"Timeframes: "+esc((job.timeframes??[]).join(", ")),"","<b>Total trades:</b> "+n(s.trades??metrics.trades,0),"<b>Wins / Losses:</b> "+n(s.wins,0)+" / "+n(s.losses,0),"<b>Win rate:</b> "+n(s.win_rate??metrics.win_rate,1)+"%","<b>Net result:</b> "+(total>=0?"+":"")+n(total)+"R","<b>Profit factor:</b> "+n(s.profit_factor??metrics.profit_factor),"<b>Max drawdown:</b> "+n(s.max_drawdown_r??metrics.max_drawdown_r)+"R","<b>Expectancy:</b> "+n(s.expectancy_r??metrics.expectancy_r)+"R"];
+  const streams=metrics.streams&&typeof metrics.streams==="object"?Object.entries(metrics.streams as Record<string,any>):[];
+  if(streams.length>1){lines.push("","<b>By strategy:</b>");for(const [name,v] of streams.slice(0,8))lines.push("• "+esc(name)+": "+n(v.trades,0)+" trades · "+n(v.win_rate,1)+"% · "+(Number(v.total_r??0)>=0?"+":"")+n(v.total_r)+"R");}
+  lines.push("","Natiijooyinka R ayay ku salaysan yihiin. Past performance ma dammaanad qaado mustaqbalka.");await send(chat,lines.join("\n"));
+}
+async function handleBacktestCallback(chat:number,tgId:number,data:string){
+  const auth=await backtestAdmin(chat,tgId);if(!auth)return;const db=auth.db,userId=auth.userId,p=data.split(":");
+  if(data==="bt:cancel"){await send(chat,"Backtest setup waa la joojiyey.");return;}if(data==="bt:noop")return;
+  if(p[1]==="market"&&p.length===3){
+    const symbol=p[2] as BacktestSymbol;if(symbol!=="XAUUSD"&&symbol!=="BTCUSD")return;
+    if(symbol==="BTCUSD"){await send(chat,"🪙 <b>BTCUSD · STRATEGY</b>\nCoinbase research strategy:",{inline_keyboard:[[{text:"Crypto Trend Pullback · M5 + M15",callback_data:"bt:strategy:BTCUSD:crypto_trend"}]]});return;}
+    const {data:items,error}=await db.from("strategies").select("key,name").eq("enabled",true).eq("implemented",true).neq("key","crypto_trend").order("sort");
+    if(error||!items?.length){await send(chat,"⚠️ XAUUSD strategies lama helin.");return;}
+    const rows:any[][]=[[{text:"All enabled strategies",callback_data:"bt:strategy:XAUUSD:all"}]];
+    for(const item of items as {key:string;name:string}[])if(item.key!=="technical"&&item.key!=="news")rows.push([{text:item.name,callback_data:"bt:strategy:XAUUSD:"+item.key}]);
+    await send(chat,"🥇 <b>XAUUSD · STRATEGY</b>\nDooro strategy:",{inline_keyboard:rows});return;
+  }
+  if(p[1]==="strategy"&&p.length===4){const symbol=p[2] as BacktestSymbol,strategy=p[3];if((symbol==="BTCUSD"&&strategy!=="crypto_trend")||(symbol==="XAUUSD"&&strategy!=="all"&&!/^[a-z0-9_]+$/.test(strategy)))return;await backtestCalendar(chat,"from",symbol,strategy,new Date().toISOString().slice(0,7));return;}
+  if(p[1]==="calf"&&p.length===5){await backtestCalendar(chat,"from",p[2] as BacktestSymbol,p[3],p[4]);return;}
+  if(p[1]==="calt"&&p.length===6){await backtestCalendar(chat,"to",p[2] as BacktestSymbol,p[3],p[5],p[4]);return;}
+  if(p[1]==="pickf"&&p.length===5){const from=p[4];if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||from>new Date().toISOString().slice(0,10)){await send(chat,"FROM date ma saxna ama waa mustaqbal.");return;}await backtestCalendar(chat,"to",p[2] as BacktestSymbol,p[3],from.slice(0,7),from);return;}
+  if(p[1]==="pikt"&&p.length===6){const from=p[4],to=p[5];if(!/^\d{4}-\d{2}-\d{2}$/.test(to)||to<from||to>new Date().toISOString().slice(0,10)){await send(chat,"TO waa inuu ka dambeeyaa FROM, mana noqon karo mustaqbal.");return;}await backtestConfirm(chat,p[2] as BacktestSymbol,p[3],from,to);return;}
+  if(p[1]==="run"&&p.length===6){
+    const symbol=p[2] as BacktestSymbol,strategy=p[3],from=p[4],to=p[5];
+    if((symbol!=="XAUUSD"&&symbol!=="BTCUSD")||!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to||to>new Date().toISOString().slice(0,10)){await send(chat,"⛔ Market ama dates sax ma aha.");return;}
+    const {count:active,error:activeError}=await db.from("backtest_jobs").select("id",{count:"exact",head:true}).in("status",["queued","running","paused"]);
+    if(activeError){await send(chat,"⚠️ Queue lama hubin karin.");return;}if((active??0)>=10){await send(chat,"⏳ Backtest queue waa buuxaa. Sug mid kale inuu dhammaado.");return;}
+    let keys:string[]=[];
+    if(symbol==="BTCUSD"){if(strategy!=="crypto_trend"){await send(chat,"⛔ BTCUSD waxa uu taageeraa Crypto Trend Pullback oo keliya.");return;}keys=["crypto_trend"];}
+    else if(strategy==="all"){const {data,error}=await db.from("strategies").select("key").eq("enabled",true).eq("implemented",true).neq("key","crypto_trend").order("sort");if(error){await send(chat,"⚠️ Strategies lama akhrin karin.");return;}keys=(data??[]).map((r:{key:string})=>r.key);}
+    else{const {data,error}=await db.from("strategies").select("key").eq("key",strategy).eq("enabled",true).eq("implemented",true).maybeSingle();if(error||!data||["crypto_trend","technical","news"].includes(strategy)){await send(chat,"⛔ Strategy-ga lama oggola ama lama hirgelin.");return;}keys=[data.key];}
+    if(!keys.length){await send(chat,"⛔ Ma jiro strategy la tijaabin karo.");return;}
+    let sourceId:string|null=null;if(symbol==="XAUUSD"){const {data:source}=await db.from("market_data_sources").select("id").eq("kind","historical").eq("enabled",true).order("priority").limit(1).maybeSingle();sourceId=source?.id??null;}
+    const {data:job,error}=await db.from("backtest_jobs").insert({name:"Telegram admin · "+symbol+" · "+keys.join("+")+" · "+from+" to "+to,symbol,strategy_keys:keys,timeframes:symbol==="BTCUSD"?["M5","M15"]:["M5"],date_from:from,date_to:to,params:{},data_source_id:sourceId,status:"queued",progress:0,created_by:userId}).select("id").single();
+    if(error||!job){await send(chat,"⚠️ Backtest lama la gelin: "+esc(error?.message??"database error"));return;}
+    await send(chat,"✅ <b>BACKTEST QUEUED</b>\nMarket: <b>"+symbol+"</b>\nPeriod: "+from+" → "+to+"\nStrategies: "+esc(keys.join(", "))+"\nJob: <code>"+job.id+"</code>\nBacktester-ka ayaa qaadan doona marka uu helo slot.",{inline_keyboard:[[{text:"↻ View Progress / Results",callback_data:"bt:res:"+job.id}]]});return;
+  }
+  if(p[1]==="res"&&p.length===3&&/^[0-9a-f-]{36}$/i.test(p[2]))await sendBacktestResult(chat,db,p[2]);
+}
+
 async function handleTelegram(request: Request) {
   if (!SECRET || !sameText(request.headers.get("x-telegram-bot-api-secret-token") ?? "", SECRET)) return json({ ok: false }, 401);
   const update = (await request.json().catch(() => null)) as Update | null;
   const callback = update?.callback_query;
   if (callback) {
     if (!callback.from || callback.from.is_bot || !callback.message?.chat || callback.message.chat.type !== "private") return json({ ok: true });
-    const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(callback.data ?? "");
-    if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Refresh action is not available." }); return json({ ok: true }); }
+    const data = callback.data ?? "";
+    if (data.startsWith("bt:")) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Backtest menu updated." }); await handleBacktestCallback(callback.message.chat.id, callback.from.id, data); return json({ ok: true }); }
+    const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(data);
+    if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Action is not available." }); return json({ ok: true }); }
     await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });
     await adminMachineReport(callback.message.chat.id, callback.from.id, match[1] as "BTCUSD" | "XAUUSD");
     return json({ ok: true });
@@ -174,7 +261,7 @@ async function handleTelegram(request: Request) {
   const l = lang(message.from.language_code);
   const chat = message.chat.id;
   const words = (message.text ?? "").trim();
-  if (words.startsWith("/")) await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
+  if (words.startsWith("/")) await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }, { command: "backtest", description: "Run an admin backtest (XAUUSD/BTCUSD)" }] });
   const db = createClient(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 
   const start = /^\/start(?:@\w+)?(?:\s+(\S+))?$/.exec(words);
@@ -191,6 +278,8 @@ async function handleTelegram(request: Request) {
     else if (!status.linked) await send(chat, text("notLinked", l));
     else if (status.active && status.ends_at) await send(chat, `${text("active", l)} <b>${esc(new Date(status.ends_at).toUTCString().slice(5, 22))} UTC</b>`);
     else await send(chat, text("inactive", l));
+  } else if (/^\/backtest(?:@\w+)?$/i.test(words)) {
+    await startAdminBacktest(chat, message.from.id);
   } else if (/^\/btc(?:@\w+)?$/i.test(words)) {
     await adminMachineReport(chat, message.from.id, "BTCUSD");
   } else if (/^\/xauusd(?:@\w+)?$/i.test(words)) {
@@ -224,9 +313,9 @@ async function handleAdmin(request: Request) {
     if (!me.ok || !me.result?.username) return json({ ok: false, code: "telegram" });
     const saved = await db.rpc("admin_set_bot_secret", { p_hash: await sha256(SECRET) });
     if (saved.error) return json({ ok: false, code: "database" });
-    const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message"], drop_pending_updates: true });
+    const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message", "callback_query"], drop_pending_updates: false });
     if (!hook.ok) return json({ ok: false, code: "telegram", detail: hook.description ?? null });
-    await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
+    await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }, { command: "backtest", description: "Run an admin backtest (XAUUSD/BTCUSD)" }] });
     const setting = await db.from("settings").upsert({ key: "telegram_bot", value: { username: me.result.username }, updated_at: new Date().toISOString() });
     if (setting.error) return json({ ok: false, code: "database" });
     return json({ ok: true, username: me.result.username });

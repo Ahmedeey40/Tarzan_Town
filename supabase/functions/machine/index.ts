@@ -543,7 +543,7 @@ async function tick(secret: string) {
   // Existing BTC research trades must keep monitoring even if global switches pause new entries.
   // The per-setup switches only stop new setups; an already OPEN trade is still tracked to TP/SL.
   const btcCanOpen = controls.master && controls.auto && controls.scanner && controls.signals;
-  const btcRuntimeSettings = btcCanOpen ? btc : { ...btc, day_trade_enabled: false, scalp_enabled: false };
+  const btcRuntimeSettings = { ...btc, allow_new_setups: btcCanOpen };
   try {
     result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine, btcRuntimeSettings, secret);
   } catch (error) {

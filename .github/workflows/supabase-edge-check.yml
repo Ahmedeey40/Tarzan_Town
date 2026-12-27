@@ -23,5 +23,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+      - name: Install npm dependencies for Deno npm: imports
+        run: npm install --ignore-scripts --no-audit --no-fund
       - name: Type-check machine and Telegram Edge Functions
         run: deno check --no-lock supabase/functions/machine/index.ts supabase/functions/telegram-bot/index.ts

@@ -178,6 +178,7 @@ async function handleTelegram(request: Request) {
   const l = lang(message.from.language_code);
   const chat = message.chat.id;
   const words = (message.text ?? "").trim();
+  if (words.startsWith("/")) await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
   const db = createClient(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 
   const start = /^\/start(?:@\w+)?(?:\s+(\S+))?$/.exec(words);

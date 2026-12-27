@@ -3,6 +3,7 @@ import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, str
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
 import { storeCryptoWindows } from "./lib/coinbase.ts";
 import { runCryptoBackfill } from "./lib/crypto_backfill.ts";
+import { scanCryptoResearch } from "./lib/crypto_scanner.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import { runSegment, newState } from "./engine/backtest.ts";
 import type { NewsEvent } from "./engine/types.ts";
@@ -535,12 +536,27 @@ async function tick(secret: string) {
   const phase = marketPhase(engine.market_hours, new Date(started));
   const result: Record<string, unknown> = { version: ENGINE_VERSION, market: phase };
   result.market_data = await marketData(db, new Date(started));
-  // Crypto is backtest-only. Candidate scanning, customer signals, Telegram and execution stay OFF.
-  await heartbeat(db, "crypto_signal_scanner", "off", {
-    reason: "Crypto is configured for private BTCUSD backtesting only; scanner and all delivery are disabled.",
-    at: new Date().toISOString(), symbols: ["BTCUSD"], customer_delivery: false, telegram_delivery: false, execution: false,
-  });
-  result.crypto_signal_scanner = { status: "off", reason: "backtest_only" };
+  // BTCUSD is a private New York-session research scanner. It can send TEST SIGNALs to admins only.
+  // It never creates customer trading_signals, never delivers to members, and never executes orders.
+  if (!(controls.master && controls.auto && controls.scanner && controls.signals)) {
+    await heartbeat(db, "crypto_signal_scanner", "off", {
+      reason: "Machine master/auto/scanner/signals control is OFF.",
+      at: new Date().toISOString(), symbols: ["BTCUSD"], customer_delivery: false, member_telegram_delivery: false, execution: false,
+    });
+    result.crypto_signal_scanner = { status: "off", reason: "controls_off" };
+  } else {
+    try {
+      result.crypto_signal_scanner = await scanCryptoResearch(db, Date.now(), engine, secret);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await log(db, "crypto_signal_scanner", "error", message).catch(() => {});
+      await heartbeat(db, "crypto_signal_scanner", "error", {
+        error: message, at: new Date().toISOString(), symbol: "BTCUSD", session: "New York",
+        customer_delivery: false, member_telegram_delivery: false, execution: false,
+      }).catch(() => {});
+      result.crypto_signal_scanner = { status: "error", error: message };
+    }
+  }
   const calendar = await syncNewsCalendar(db, Date.now());
   result.news_calendar = calendar;
   if (phase !== "open") {

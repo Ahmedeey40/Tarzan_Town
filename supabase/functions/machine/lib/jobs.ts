@@ -328,7 +328,7 @@ export async function nextJob(db: DB): Promise<JobRow | null> {
 export async function failJob(db: DB, job: JobRow, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   // A rate limit is temporary: keep the job and try again next minute.
-  if (/rate limit/i.test(message)) {
+  if (/rate limit|biquote (?:429|5\\d\\d)|timed? ?out|fetch failed|connection reset/i.test(message)) {
     await log(db, "backtester", "warning", message, { job: job.id });
     return;
   }

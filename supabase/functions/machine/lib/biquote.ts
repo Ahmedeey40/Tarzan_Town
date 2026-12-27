@@ -56,7 +56,7 @@ export async function storeWindow(db: DB, symbol: string, tf: TF): Promise<{ rec
     .map((b) => ({ symbol, tf, source: SOURCE, t: new Date(Date.parse(b.openTime)).toISOString(), o: b.open, h: b.high, l: b.low, c: b.close, v: b.tickVolume ?? 0, sp: 0 }));
   // The archive (AlgoSpecial) stays the reference where both exist: existing candles are never overwritten.
   for (let k = 0; k < rows.length; k += 1000) {
-    await must(db.from("market_candles").upsert(rows.slice(k, k + 1000), { onConflict: "symbol,tf,t", ignoreDuplicates: true }), "store live candles");
+    await must(db.from("market_candles").upsert(rows.slice(k, k + 1000), { onConflict: "symbol,tf,t", ignoreDuplicates: symbol !== "BTCUSD" }), "store live candles");
   }
   const newest = rows.reduce<string | null>((best, r) => (!best || r.t > best ? r.t : best), null);
   return { received: rows.length, newest };
@@ -83,7 +83,7 @@ export async function storeRange(db: DB, symbol: string, chunk: RangeChunk): Pro
     .map((b) => ({ symbol, tf: chunk.tf, source: SOURCE, t: new Date(Date.parse(b.openTime)).toISOString(), o: b.open, h: b.high, l: b.low, c: b.close, v: b.tickVolume ?? 0, sp: 0 }))
     .filter((r) => Date.parse(r.t) >= fromMs && Date.parse(r.t) < toMs);
   for (let k = 0; k < rows.length; k += 1000) {
-    await must(db.from("market_candles").upsert(rows.slice(k, k + 1000), { onConflict: "symbol,tf,t", ignoreDuplicates: true }), "store historical biquote candles");
+    await must(db.from("market_candles").upsert(rows.slice(k, k + 1000), { onConflict: "symbol,tf,t", ignoreDuplicates: symbol !== "BTCUSD" }), "store historical biquote candles");
   }
   const dayFrom = chunk.from.slice(0, 10);
   const dayTo = new Date(Math.max(fromMs, toMs - 1)).toISOString().slice(0, 10);

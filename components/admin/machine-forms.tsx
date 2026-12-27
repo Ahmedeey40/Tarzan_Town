@@ -237,7 +237,7 @@ export function JobForm({ strategies, labels }: {
   const submit = () => run(() => createBacktestJob(job));
   const timeframeOptions = crypto ? ["M5", "M15"] : job.strategy_keys.length === 1 && job.strategy_keys[0] === "bbr_fvg" ? ["M5"] : TIMEFRAMES;
   const years = Array.from({ length: Math.min(10, Number(today.slice(0, 4)) - 2016) }, (_, i) => String(Number(today.slice(0, 4)) - i));
-  const quickDays = [7, 30, 45];
+  const quickDays = [7, 30, 44];
   return (
     <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="space-y-4">
       <label className="block"><span className="label">{labels.name}</span><input required minLength={2} maxLength={120} value={job.name} onChange={(event) => setJob({ ...job, name: event.target.value })} className="input" /></label>
@@ -286,7 +286,7 @@ export function JobForm({ strategies, labels }: {
         </div>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className="block"><span className="label">{labels.from}</span><input type="date" required value={job.date_from} min={crypto ? daysAgo(45) : undefined} max={job.date_to} onChange={(event) => setJob({ ...job, date_from: event.target.value })} className="input" /></label>
+        <label className="block"><span className="label">{labels.from}</span><input type="date" required value={job.date_from} min={crypto ? daysAgo(44) : undefined} max={job.date_to} onChange={(event) => setJob({ ...job, date_from: event.target.value })} className="input" /></label>
         <label className="block"><span className="label">{labels.to}</span><input type="date" required value={job.date_to} min={job.date_from} max={today} onChange={(event) => setJob({ ...job, date_to: event.target.value })} className="input" /></label>
       </div>
       <p className="text-xs text-muted">{labels.adminSettingsNote}</p>

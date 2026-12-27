@@ -175,6 +175,8 @@ async function handleMachine(request: Request) {
   if (authError || authorized !== true) return json({ ok: false }, 401);
 
   const body = (await request.json().catch(() => ({}))) as { action?: string; signal_id?: string; event_key?: string; state_key?: string; message?: string };
+  const { data: setting } = await db.from("machine_settings").select("value").eq("key", "controls").maybeSingle();
+  const controls = (setting?.value ?? {}) as Record<string, boolean>;
   if (body.action === "machine_alert") {
     if (!/^[A-Za-z0-9:._+-]{1,240}$/.test(body.event_key ?? "") || !/^[A-Za-z0-9_+:-]{1,160}$/.test(body.state_key ?? "") || typeof body.message !== "string" || body.message.length < 5 || body.message.length > 3500) return json({ ok: false, code: "bad_request" }, 400);
     if (controls.telegram_machine_alerts !== true) return json({ ok: true, skipped: "machine_alerts_off", sent: 0 });
@@ -200,8 +202,6 @@ async function handleMachine(request: Request) {
     return json({ ok: false, code: "bad_request" }, 400);
   }
 
-  const { data: setting } = await db.from("machine_settings").select("value").eq("key", "controls").maybeSingle();
-  const controls = (setting?.value ?? {}) as Record<string, boolean>;
   if (!(controls.master && controls.auto && controls.signals && controls.telegram)) {
     return json({ ok: true, skipped: "controls_off", sent: 0 });
   }

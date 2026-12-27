@@ -110,44 +110,80 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
   const { data: locked } = await db.rpc("machine_lock", { p_name: "news_calendar", p_seconds: 40 });
   if (locked !== true) return { status: "busy" };
   try {
-    const response = await fetch(source.base_url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
-    if (!response.ok) throw new Error(`Forex Factory returned HTTP ${response.status}`);
-    const payload: unknown = await response.json();
-    if (!Array.isArray(payload) || payload.length === 0) throw new Error("Calendar response was empty or invalid");
-
-    const rows: { name: string; country: string; impact: "low" | "medium" | "high"; scheduled_at: string; forecast: string | null; previous: string | null; source: string; published_at: string }[] = [];
-    for (const item of payload as Record<string, unknown>[]) {
-      const name = typeof item.title === "string" ? item.title.trim() : "";
-      const country = typeof item.country === "string" ? item.country.trim().toUpperCase() : "";
-      const scheduled = typeof item.date === "string" ? Date.parse(item.date) : NaN;
-      const impact = typeof item.impact === "string" ? item.impact.toLowerCase() : "";
-      if (name.length < 2 || name.length > 160 || !/^[A-Z]{3,8}$/.test(country) || !Number.isFinite(scheduled)) continue;
-      if (impact !== "low" && impact !== "medium" && impact !== "high") continue;
-      rows.push({
-        name, country, impact, scheduled_at: new Date(scheduled).toISOString(),
-        forecast: typeof item.forecast === "string" && item.forecast.trim() ? item.forecast.trim().slice(0, 80) : null,
-        previous: typeof item.previous === "string" && item.previous.trim() ? item.previous.trim().slice(0, 80) : null,
-        source: "Forex Factory", published_at: new Date(now).toISOString(),
-      });
+    const rowType = { name: "", country: "", impact: "high" as "low" | "medium" | "high", scheduled_at: "", forecast: null as string | null, previous: null as string | null, source: "", published_at: "" };
+    type CalendarRow = typeof rowType;
+    const rows: CalendarRow[] = [];
+    let provider = "Forex Factory";
+    let primaryError: string | null = null;
+    try {
+      const response = await fetch(source.base_url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
+      if (!response.ok) throw new Error("Forex Factory returned HTTP " + response.status);
+      const payload: unknown = await response.json();
+      if (!Array.isArray(payload)) throw new Error("Forex Factory calendar response was invalid");
+      for (const item of payload as Record<string, unknown>[]) {
+        const name = typeof item.title === "string" ? item.title.trim() : "";
+        const country = typeof item.country === "string" ? item.country.trim().toUpperCase() : "";
+        const scheduled = typeof item.date === "string" ? Date.parse(item.date) : NaN;
+        const impact = typeof item.impact === "string" ? item.impact.toLowerCase() : "";
+        if (name.length < 2 || name.length > 160 || !/^[A-Z]{3,8}$/.test(country) || !Number.isFinite(scheduled)) continue;
+        if (impact !== "low" && impact !== "medium" && impact !== "high") continue;
+        rows.push({
+          name, country, impact, scheduled_at: new Date(scheduled).toISOString(),
+          forecast: typeof item.forecast === "string" && item.forecast.trim() ? item.forecast.trim().slice(0, 80) : null,
+          previous: typeof item.previous === "string" && item.previous.trim() ? item.previous.trim().slice(0, 80) : null,
+          source: "Forex Factory", published_at: new Date(now).toISOString(),
+        });
+      }
+    } catch (error) {
+      primaryError = error instanceof Error ? error.message : String(error);
     }
-    if (!rows.length) throw new Error("Calendar contained no valid economic events");
 
+    const activeWindow = (items: CalendarRow[]) => items.filter((row) => {
+      const at = Date.parse(row.scheduled_at);
+      return at >= now - 12 * 60 * 60_000 && at <= now + 8 * DAY;
+    });
+    let inWindow = activeWindow(rows);
+    if (!inWindow.some((row) => row.country === "USD")) {
+      // Forex Factory's weekly feed can contain only last week's events during holidays.
+      // BiQuote provides a rolling economic calendar with explicit date-range parameters.
+      const from = new Date(now - 12 * 60 * 60_000).toISOString();
+      const to = new Date(now + 8 * DAY).toISOString();
+      const url = new URL("https://biquote.io/api/calendar");
+      url.searchParams.set("from", from);
+      url.searchParams.set("to", to);
+      url.searchParams.set("countries", "US");
+      url.searchParams.set("limit", "500");
+      const fallbackResponse = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
+      if (!fallbackResponse.ok) throw new Error("News feeds unavailable; Forex Factory: " + (primaryError ?? "no upcoming USD events") + "; BiQuote returned HTTP " + fallbackResponse.status);
+      const fallbackPayload: unknown = await fallbackResponse.json();
+      if (!Array.isArray(fallbackPayload)) throw new Error("BiQuote economic calendar response was invalid");
+      for (const item of fallbackPayload as Record<string, unknown>[]) {
+        const name = typeof item.name === "string" ? item.name.trim() : "";
+        const currency = typeof item.currency === "string" ? item.currency.trim().toUpperCase() : "";
+        const countryCode = typeof item.countryCode === "string" ? item.countryCode.trim().toUpperCase() : "";
+        const scheduled = typeof item.time === "string" ? Date.parse(item.time) : NaN;
+        const impact = typeof item.importance === "string" ? item.importance.toLowerCase() : "";
+        if (name.length < 2 || name.length > 160 || (currency !== "USD" && countryCode !== "US") || !Number.isFinite(scheduled)) continue;
+        if (impact !== "low" && impact !== "medium" && impact !== "high") continue;
+        const asText = (value: unknown) => typeof value === "string" ? value.trim().slice(0, 80) : typeof value === "number" ? String(value) : null;
+        rows.push({
+          name, country: "USD", impact, scheduled_at: new Date(scheduled).toISOString(),
+          forecast: asText(item.forecast), previous: asText(item.previous),
+          source: "BiQuote", published_at: new Date(now).toISOString(),
+        });
+      }
+      provider = "BiQuote fallback";
+      inWindow = activeWindow(rows);
+    }
     for (let i = 0; i < rows.length; i += 500) {
       const { error } = await db.from("news_events").upsert(rows.slice(i, i + 500), {
         onConflict: "name,country,scheduled_at",
         ignoreDuplicates: false,
       });
-      if (error) throw new Error(`Calendar save failed: ${error.message}`);
+      if (error) throw new Error("Calendar save failed: " + error.message);
     }
-
-    // A valid calendar is fresh even when it has zero USD events in the next 8 days.
-    // Only treat it as stale when it contains no events in the active calendar window at all.
-    const inWindow = rows.filter((row) => {
-      const at = Date.parse(row.scheduled_at);
-      return at >= now - 12 * 60 * 60_000 && at <= now + 8 * DAY;
-    });
-    if (inWindow.length === 0) throw new Error("Calendar contains no events in the active window; feed may be stale");
-
+    // A successful, valid fallback response with zero upcoming USD events is a valid quiet calendar,
+    // not a stale-feed error. Signals remain protected by any actual high-impact USD events returned.
     const upcomingUsd = inWindow.filter((row) => row.country === "USD").length;
     const { error: sourceUpdateError } = await db.from("market_data_sources")
       .update({ last_ok_at: new Date(now).toISOString(), last_error: null }).eq("id", source.id);

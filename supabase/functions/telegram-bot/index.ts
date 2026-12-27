@@ -94,7 +94,7 @@ function sameText(a: string, b: string) {
   return diff === 0;
 }
 
-type Update = { message?: { text?: string; chat?: { id: number; type?: string }; from?: { id: number; username?: string; language_code?: string; is_bot?: boolean } }; callback_query?: { id: string; data?: string; from?: { id: number; is_bot?: boolean }; message?: { chat?: { id: number; type?: string } } } };
+type Update = { message?: { text?: string; chat?: { id: number; type?: string }; from?: { id: number; username?: string; language_code?: string; is_bot?: boolean } }; callback_query?: { id: string; data?: string; from?: { id: number; is_bot?: boolean }; message?: { message_id?: number; chat?: { id: number; type?: string } } } };
 
 async function adminMachineReport(chat: number, telegramUserId: number, symbol: "BTCUSD" | "XAUUSD", messageId?: number) {
   if (!SERVICE_ROLE_KEY) { await send(chat, "⚠️ Machine status service unavailable."); return; }
@@ -204,7 +204,8 @@ async function backtestConfirm(chat:number,symbol:BacktestSymbol,strategy:string
   const label=strategy==="all"?"All enabled XAUUSD strategies":strategy==="crypto_trend"?"Crypto Trend Pullback (M5 + M15)":strategy;
   await send(chat,["🧪 <b>BACKTEST CONFIRMATION</b>","Market: <b>"+symbol+"</b>","From: <b>"+from+"</b> UTC","To: <b>"+to+"</b> UTC (inclusive)","Strategy: <b>"+esc(label)+"</b>",symbol==="BTCUSD"?"Data: BiQuote BTCUSD · indicative OHLC":"Data: XAUUSD historical feed · M5","","Press START to queue."].join("\n"),{inline_keyboard:[[{text:"▶ START BACKTEST",callback_data:"bt:run:"+symbol+":"+strategy+":"+from+":"+to}],[{text:"Cancel",callback_data:"bt:cancel"}]]});
 }
-async function sendBacktestResult(chat:number,db:ReturnType<typeof createClient>,id:string,messageId?:number){
+async function sendBacktestResult(chat:number,// deno-lint-ignore no-explicit-any
+db:any,id:string,messageId?:number){
   const updateMessage=async(body:string,markup?:Record<string,unknown>)=>{
     if(messageId===undefined){await send(chat,body,markup);return;}
     const result=await tg("editMessageText",{chat_id:chat,message_id:messageId,text:body,parse_mode:"HTML",disable_web_page_preview:true,...(markup?{reply_markup:markup}:{})});

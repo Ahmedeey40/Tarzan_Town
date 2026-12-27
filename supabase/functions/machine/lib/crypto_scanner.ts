@@ -223,9 +223,11 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const leavingSix=previousWasSix && (progress!==6 || priorSignature!==signature);
   const previousSixDuration=leavingSix ? Math.max(0,Math.floor((now-Date.parse(previousSixSince!))/1000)) : null;
   const previousChecks=Array.isArray(priorInfo.checks)?priorInfo.checks as Check[]:[];
-  const lastSixDropReasons=leavingSix ? previousChecks.filter(v=>!v.ok).map(v=>`${v.label}: ${v.detail}`) : priorInfo.last_six_of_seven_drop_reasons??[];
+  const sixOutcome=leavingSix ? (complete ? "completed" : progress===6 ? "changed" : "dropped") : priorInfo.last_six_of_seven_outcome??null;
+  const lastSixDropReasons=leavingSix ? (complete ? [] : previousChecks.filter(v=>!v.ok).map(v=>`${v.label}: ${v.detail}`)) : priorInfo.last_six_of_seven_drop_reasons??[];
   if(leavingSix) {
-    await log(db,`btc_${kind}`,"warning",progress===6?"6/7 setup changed: blocker or direction changed":"6/7 setup dropped before entry",{
+    const event=complete ? "6/7 setup completed at 7/7" : progress===6 ? "6/7 setup changed: blocker or direction changed" : "6/7 setup dropped before entry";
+    await log(db,`btc_${kind}`,complete?"info":"warning",event,{
       symbol:"BTCUSD",timeframe:tf,previous_progress:priorProgress,new_progress:progress,
       six_of_seven_since:previousSixSince,duration_seconds:previousSixDuration,
       previous_direction:priorInfo.direction??"none",direction,
@@ -237,7 +239,8 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const baseInfo={progress,required:7,checks,last_bar:currentBar,direction,diagnostic_signature:signature,progress_since:progressSince,
     six_of_seven_since:sixSince,six_of_seven_duration_seconds:sixSince?Math.max(0,Math.floor((now-Date.parse(sixSince))/1000)):0,
     last_six_of_seven_duration_seconds:previousSixDuration??priorInfo.last_six_of_seven_duration_seconds??null,
-    last_six_of_seven_drop_at:leavingSix?nowIso:priorInfo.last_six_of_seven_drop_at??null,
+    last_six_of_seven_outcome:sixOutcome,
+    last_six_of_seven_drop_at:leavingSix&&!complete?nowIso:priorInfo.last_six_of_seven_drop_at??null,
     last_six_of_seven_drop_reasons:lastSixDropReasons};
   if(priorInfo.last_bar===currentBar) {
     const info={...baseInfo,status:complete?"ready_waiting_next_candle":"building"};

@@ -18,6 +18,7 @@ export interface Summary {
   profit_factor: number | null;
   total_r: number;
   expectancy_r: number;
+  risk_reward_ratio: number | null;
   max_drawdown_r: number;
   wins: number;
   losses: number;
@@ -90,6 +91,7 @@ export function summarize(trades: TradeLike[]): Summary {
     profit_factor: pain > 0 ? round(gross / pain) : gross > 0 ? null : 0,
     total_r: round(equity),
     expectancy_r: n ? round(equity / n, 3) : 0,
+    risk_reward_ratio: losses ? round((wins ? gross / wins : 0) / (pain / losses), 2) : null,
     max_drawdown_r: round(drawdown),
     wins, losses, breakeven: even,
     longest_losing_streak: worst,

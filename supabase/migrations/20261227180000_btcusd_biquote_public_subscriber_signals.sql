@@ -8,6 +8,10 @@ UPDATE public.market_instruments
 SET venue = 'biquote', enabled = true, updated_at = now()
 WHERE symbol = 'BTCUSD' AND asset_class = 'crypto';
 
+UPDATE public.market_instruments
+SET enabled = false, updated_at = now()
+WHERE asset_class = 'crypto' AND symbol <> 'BTCUSD';
+
 ALTER TABLE public.btc_research_trades DROP CONSTRAINT IF EXISTS btc_research_trades_source_check;
 ALTER TABLE public.btc_research_trades ADD CONSTRAINT btc_research_trades_source_check
   CHECK (source IN ('coinbase_exchange', 'biquote'));
@@ -46,6 +50,7 @@ UPDATE public.machine_settings
 SET value = value || jsonb_build_object(
   'visibility', 'public',
   'customer_delivery_enabled', true,
+  'member_telegram_enabled', false,
   'execution_enabled', false
 ), updated_at = now()
 WHERE key = 'btc';

@@ -386,7 +386,10 @@ async function syncNewsHistory(db: DB, now: number) {
       last_full_sync: finished ? nowIso : (previousInfo.last_full_sync ?? null),
       series_total: series.length, series_processed: batch.length,
       events_imported: rows.length, skipped_series: skipped, errors,
-      checked_at: nowIso, history_from: "2017-01-19",
+      checked_at: nowIso, history_filter_floor: "2017-01-19",
+      oldest_returned: rows.length ? rows.reduce((min, row) => row.scheduled_at < min ? row.scheduled_at : min, rows[0].scheduled_at) : null,
+      newest_returned: rows.length ? rows.reduce((max, row) => row.scheduled_at > max ? row.scheduled_at : max, rows[0].scheduled_at) : null,
+      provider_window: "BiQuote calendar/history retention is rolling; older historical release events are not returned by this endpoint.",
     };
     const status = finished ? (errors.length ? "warning" : "ok") : "partial";
     await heartbeat(db, "news_history_backfill", status, nextInfo);

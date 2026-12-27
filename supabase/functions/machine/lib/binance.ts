@@ -17,8 +17,19 @@ function dueCryptoFrames(now: Date): TF[] {
   return out;
 }
 
-interface Kline {
-  0: number; 1: string; 2: string; 3: string; 4: string; 5: string; 6: number;
+type Kline = [number, string, string, string, string, string, number, ...unknown[]];
+
+export function parseKlineRows(payload: unknown, symbol: string, tf: TF, nowMs: number) {
+  if (!Array.isArray(payload)) throw new Error("Invalid Binance kline payload");
+  return (payload as Kline[]).filter((k) =>
+    Array.isArray(k) && Number.isFinite(Number(k[0])) && Number.isFinite(Number(k[6])) && Number(k[6]) < nowMs &&
+    [k[1],k[2],k[3],k[4],k[5]].every((v)=>Number.isFinite(Number(v))) &&
+    Number(k[2]) >= Number(k[3]) && Number(k[2]) >= Math.max(Number(k[1]),Number(k[4])) &&
+    Number(k[3]) <= Math.min(Number(k[1]),Number(k[4]))
+  ).map((k)=>({
+    symbol, tf, t:new Date(Number(k[0])).toISOString(),
+    o:Number(k[1]), h:Number(k[2]), l:Number(k[3]), c:Number(k[4]), v:Number(k[5]), sp:0, source:SOURCE,
+  }));
 }
 
 export async function storeCryptoWindows(db: DB, now: Date): Promise<Record<string, unknown>> {
@@ -46,16 +57,7 @@ export async function storeCryptoWindows(db: DB, now: Date): Promise<Record<stri
         const response = await fetch(url, { headers:{accept:"application/json"}, signal:AbortSignal.timeout(12_000) });
         if (!response.ok) throw new Error(`Binance HTTP ${response.status}`);
         const payload: unknown = await response.json();
-        if (!Array.isArray(payload)) throw new Error("Invalid Binance kline payload");
-        const rows = (payload as Kline[]).filter((k) =>
-          Array.isArray(k) && Number.isFinite(Number(k[0])) && Number.isFinite(Number(k[6])) && Number(k[6]) < now.getTime() &&
-          [k[1],k[2],k[3],k[4],k[5]].every((v)=>Number.isFinite(Number(v))) &&
-          Number(k[2]) >= Number(k[3]) && Number(k[2]) >= Math.max(Number(k[1]),Number(k[4])) &&
-          Number(k[3]) <= Math.min(Number(k[1]),Number(k[4]))
-        ).map((k)=>({
-          symbol:instrument.symbol, tf, t:new Date(Number(k[0])).toISOString(),
-          o:Number(k[1]), h:Number(k[2]), l:Number(k[3]), c:Number(k[4]), v:Number(k[5]), sp:0, source:SOURCE,
-        }));
+        const rows = parseKlineRows(payload, instrument.symbol, tf, now.getTime());
         for(let offset=0;offset<rows.length;offset+=500) {
           await must(db.from("market_candles").upsert(rows.slice(offset,offset+500),{onConflict:"symbol,tf,t",ignoreDuplicates:true}),"store Binance crypto candles");
         }

@@ -96,6 +96,76 @@ function sameText(a: string, b: string) {
 
 type Update = { message?: { text?: string; chat?: { id: number; type?: string }; from?: { id: number; username?: string; language_code?: string; is_bot?: boolean } } };
 
+async function adminMachineReport(chat: number, telegramUserId: number, symbol: "BTCUSD" | "XAUUSD") {
+  if (!SERVICE_ROLE_KEY) { await send(chat, "⚠️ Machine status service unavailable."); return; }
+  const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: link } = await db.from("telegram_links").select("user_id").eq("telegram_user_id", telegramUserId).eq("chat_id", chat).maybeSingle();
+  if (!link) { await send(chat, "⛔ Admin Telegram link lama xaqiijin. Amarkan Admin oo keliya ayaa isticmaali kara."); return; }
+  const { data: profile } = await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle();
+  if (!profile || !["admin","super_admin"].includes(String(profile.role))) { await send(chat, "⛔ Amarkan waxaa heli kara Admin iyo Super Admin oo keliya."); return; }
+  const now=Date.now(), isBtc=symbol==="BTCUSD";
+  const {data:setting}=await db.from("machine_settings").select("value").eq("key","controls").maybeSingle();
+  const controls=(setting?.value??{}) as Record<string,boolean>;
+  const workers=isBtc?["crypto_signal_scanner","crypto_market_data"]:["signal_scanner","market_data","news_calendar"];
+  const {data:beats}=await db.from("worker_heartbeats").select("worker,status,last_seen,info").in("worker",workers);
+  const beat=(name:string)=>(beats??[]).find((b:any)=>b.worker===name) as any;
+  const scanner=beat(isBtc?"crypto_signal_scanner":"signal_scanner"), market=beat(isBtc?"crypto_market_data":"market_data");
+  const frames=isBtc?["M15","H1","H4"]:["M5","H1","H4"];
+  const candles=await Promise.all(frames.map(async tf=>{
+    const {data}=await db.from("market_candles").select("t").eq("symbol",symbol).eq("tf",tf).order("t",{ascending:false}).limit(1).maybeSingle();
+    const ms=tf==="M5"?300000:tf==="M15"?900000:tf==="H1"?3600000:14400000;
+    const close=data?.t?Date.parse(data.t)+ms:0;
+    return {tf,t:data?.t??null,fresh:Boolean(close&&close<=now&&now-close<=(isBtc?ms*2:600000))};
+  }));
+  const age=(b:any)=>b?.last_seen?Math.max(0,Math.round((now-Date.parse(b.last_seen))/60000))+"m ago":"unknown";
+  const info=(scanner?.info??{}) as Record<string,any>;
+  const lines=[
+    isBtc?"🪙 <b>BTCUSD · PRIVATE RESEARCH</b>":"🥇 <b>XAUUSD · MACHINE STATUS</b>",
+    `🕐 ${new Intl.DateTimeFormat("en-GB",{timeZone:"Africa/Mogadishu",hour:"2-digit",minute:"2-digit",hour12:true}).format(new Date(now))} Somalia`,
+    `⚙️ Master ${controls.master?"ON":"OFF"} · Auto ${controls.auto?"ON":"OFF"} · Scanner ${controls.scanner?"ON":"OFF"}`,
+    `📡 Data worker: ${esc(market?.status??"no heartbeat")} · ${age(market)}`,
+    `🔎 Scanner: ${esc(scanner?.status??"no heartbeat")} · ${age(scanner)}`,
+    "", "<b>MARKET DATA</b>",
+    ...candles.map(c=>`${c.fresh?"🟢":"🔴"} ${c.tf}: ${c.t?esc(new Date(c.t).toISOString()):"missing"} · ${c.fresh?"fresh/closed":"stale or missing"}`)
+  ];
+  if(isBtc){
+    const [{count},{data:instrument}]=await Promise.all([
+      db.from("crypto_signal_candidates").select("id",{count:"exact",head:true}).eq("symbol","BTCUSD"),
+      db.from("market_instruments").select("enabled,venue").eq("asset_class","crypto").eq("symbol","BTCUSD").maybeSingle()
+    ]);
+    lines.push("","<b>CRYPTO TREND · SETUP CHECKS</b>");
+    const checks=Array.isArray(info.setup_checks)?info.setup_checks as {label:string;ok:boolean;detail:string}[]:[];
+    if(checks.length) lines.push(...checks.map(c=>`${c.ok?"🟢":"⏳"} ${esc(c.label)} — ${esc(c.detail)}`));
+    else lines.push("⏳ Detailed indicator checks will appear after the next full scan.");
+    lines.push("",`Coinbase BTC-USD: ${instrument?.enabled&&instrument.venue==="coinbase_exchange"?"ON":"OFF / invalid"}`,
+      `Research candidates: ${count??0}`,`Last closed M15: ${esc(String(info.last_bar??"not reported"))}`,
+      "Customer signals: OFF · Member Telegram: OFF · Execution: OFF",
+      "<i>Private research only. This report does not create signals.</i>");
+  } else {
+    const [{data:strategy},{data:newsBeat},{count:signalCount}]=await Promise.all([
+      db.from("strategies").select("enabled,implemented,current_version").eq("key","bbr_fvg").maybeSingle(),
+      db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","news_calendar").maybeSingle(),
+      db.from("trading_signals").select("id",{count:"exact",head:true}).eq("symbol","XAUUSD")
+    ]);
+    const blockedSession=["Europe/London","America/New_York"].some(zone=>{
+      const p=new Intl.DateTimeFormat("en-US",{timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(now));
+      const m=Number(p.find(v=>v.type==="hour")?.value??0)*60+Number(p.find(v=>v.type==="minute")?.value??0);
+      return m>=480&&m<1020;
+    });
+    const newsReady=(newsBeat?.status==="ok"&&now-Date.parse(newsBeat.last_seen)<900000);
+    lines.push("","<b>BBR + FVG · M5 SETUP</b>",
+      `${strategy?.enabled&&strategy.implemented?"🟢":"🔴"} Strategy enabled/implemented: ${strategy?.enabled&&strategy.implemented?"YES":"NO"}`,
+      `${blockedSession?"⏳":"🟢"} London/New York time filter: ${blockedSession?"blocked during session":"outside blocked hours"}`,
+      `${candles.every(c=>c.fresh)?"🟢":"🔴"} M5/H1/H4 candles: ${candles.every(c=>c.fresh)?"fresh":"missing/stale"}`,
+      `${newsReady?"🟢":"⏳"} News calendar: ${newsReady?"recently updated":"not confirmed fresh"}`,
+      `🔎 Latest scan result: ${esc(String(info.result??scanner?.status??"unknown"))}`,
+      `🧩 BBR/FVG pattern: ${info.setup_candle?"detected":"not detected on latest scan"}`,
+      `📈 XAUUSD signal records: ${signalCount??0}`,
+      "<i>Read-only status. No trade or signal is created by this command.</i>");
+  }
+  await send(chat,lines.join("\n"));
+}
+
 async function handleTelegram(request: Request) {
   if (!SECRET || !sameText(request.headers.get("x-telegram-bot-api-secret-token") ?? "", SECRET)) return json({ ok: false }, 401);
   const update = (await request.json().catch(() => null)) as Update | null;
@@ -120,6 +190,10 @@ async function handleTelegram(request: Request) {
     else if (!status.linked) await send(chat, text("notLinked", l));
     else if (status.active && status.ends_at) await send(chat, `${text("active", l)} <b>${esc(new Date(status.ends_at).toUTCString().slice(5, 22))} UTC</b>`);
     else await send(chat, text("inactive", l));
+  } else if (/^\/btc(?:@\w+)?$/i.test(words)) {
+    await adminMachineReport(chat, message.from.id, "BTCUSD");
+  } else if (/^\/xauusd(?:@\w+)?$/i.test(words)) {
+    await adminMachineReport(chat, message.from.id, "XAUUSD");
   } else {
     await send(chat, text("help", l));
   }
@@ -151,7 +225,7 @@ async function handleAdmin(request: Request) {
     if (saved.error) return json({ ok: false, code: "database" });
     const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message"], drop_pending_updates: true });
     if (!hook.ok) return json({ ok: false, code: "telegram", detail: hook.description ?? null });
-    await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }] });
+    await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
     const setting = await db.from("settings").upsert({ key: "telegram_bot", value: { username: me.result.username }, updated_at: new Date().toISOString() });
     if (setting.error) return json({ ok: false, code: "database" });
     return json({ ok: true, username: me.result.username });

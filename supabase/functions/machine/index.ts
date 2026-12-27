@@ -253,7 +253,7 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
   try {
     const [{ data: latest }, { data: previous }] = await Promise.all([
       db.from("market_candles").select("t").eq("symbol", "XAUUSD").eq("tf", SIGNAL_TF).order("t", { ascending: false }).limit(1).maybeSingle(),
-      db.from("worker_heartbeats").select("info").eq("worker", "signal_scanner").maybeSingle(),
+      db.from("worker_heartbeats").select("info,last_seen").eq("worker", "signal_scanner").maybeSingle(),
     ]);
     if (!latest?.t) { await heartbeat(db, "signal_scanner", "warning", { reason: "no_m5_data" }); return { status: "no_data" }; }
     const lastOpen = Date.parse(latest.t);
@@ -333,7 +333,10 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
     }
 
     // Find entries filled since the last completed scanner candle, whether still open or closed.
-    const previousClose = lastScanned ? Date.parse(lastScanned) + 5 * 60_000 : lastOpen;
+    const previousOpen = lastScanned ? Date.parse(lastScanned) : NaN;
+    const gapBars = Number.isFinite(previousOpen) ? (lastOpen - previousOpen) / (5 * 60_000) : Infinity;
+    // Never emit a delayed entry from an old session after the market was closed or scanner paused.
+    const previousClose = gapBars >= 0 && gapBars <= 2 ? previousOpen + 5 * 60_000 : lastOpen;
     const positions = [
       ...run.state.open,
       ...run.trades.map((trade) => trade.position),

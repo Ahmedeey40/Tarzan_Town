@@ -236,7 +236,7 @@ async function scanCryptoResearchUnlocked(db: DB, now: number, engine: EngineSet
     await heartbeat(db,"crypto_signal_scanner","ok",{
       symbol:"BTCUSD",provider:"Coinbase Exchange BTC-USD",mode:"private_research",
       day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried,
-      customer_delivery:false,member_telegram_delivery:false,execution:false,at:new Date(now).toISOString(),
+      customer_delivery:false,admin_telegram_delivery:"admin_only_via_machine_alerts",member_telegram_delivery:false,execution:false,at:new Date(now).toISOString(),
     });
     return {status:"ok",day_trade:day,scalp,monitoring:{day_trade:dayMonitor,scalp:scalpMonitor},close_alerts_retried:closeAlertsRetried};
 

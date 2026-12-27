@@ -26,14 +26,25 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
   const i = entry.t.length - 1;
   const s = closedIndex(entry, setup)[i], x = closedIndex(entry, context)[i];
   const minimum = kind === "day_trade" ? { entry: 60, setup: 50, context: 20 } : { entry: 80, setup: 60, context: 40 };
-  if (i < minimum.entry || s < minimum.setup || x < minimum.context) return null;
+  if (i < minimum.entry || s < minimum.setup || x < minimum.context) return { checks: [] as Check[], setup: null as Setup | null, direction: "unconfirmed", evidence: [] as { timeframe: string; direction: string }[] };
   const E = analyse(entry, atrPeriod), H = analyse(setup, atrPeriod), C = analyse(context, atrPeriod);
   const atr = E.atr[i], fast = E.ema20[i], slow = E.ema50[i], rsi = E.rsi[i], macd = E.macd[i];
   const hf = H.ema20[s], hs = H.ema50[s], cf = C.ema20[x], cs = C.ema50[x];
   const valid = [atr, fast, slow, rsi, macd, hf, hs, cf, cs].every(Number.isFinite) && atr > 0;
   const rMin = Number(params.rsi_min ?? 48), rMax = Number(params.rsi_max ?? 68);
-  const dir = valid && fast > slow && hf > hs && cf > cs && macd > 0 && rsi >= rMin && rsi <= rMax ? 1
-    : valid && fast < slow && hf < hs && cf < cs && macd < 0 && rsi >= 100-rMax && rsi <= 100-rMin ? -1 : 0;
+  const entryTrend = valid ? (fast > slow ? 1 : fast < slow ? -1 : 0) : 0;
+  const setupTrend = valid ? (hf > hs ? 1 : hf < hs ? -1 : 0) : 0;
+  const contextTrend = valid ? (cf > cs ? 1 : cf < cs ? -1 : 0) : 0;
+  const biasDir = entryTrend !== 0 && entryTrend === setupTrend && setupTrend === contextTrend ? entryTrend : 0;
+  const momentumDir = valid && macd > 0 && rsi >= rMin && rsi <= rMax ? 1
+    : valid && macd < 0 && rsi >= 100-rMax && rsi <= 100-rMin ? -1 : 0;
+  const dir = biasDir !== 0 && momentumDir === biasDir ? biasDir : 0;
+  const evidence = [
+    { timeframe: entry.tf, direction: entryTrend === 1 ? "buy" : entryTrend === -1 ? "sell" : "neutral" },
+    { timeframe: setup.tf, direction: setupTrend === 1 ? "buy" : setupTrend === -1 ? "sell" : "neutral" },
+    { timeframe: context.tf, direction: contextTrend === 1 ? "buy" : contextTrend === -1 ? "sell" : "neutral" },
+  ];
+  const direction = biasDir === 1 ? "buy" : biasDir === -1 ? "sell" : "unconfirmed";
   const lookback = kind === "day_trade" ? 5 : 4;
   let touched = false;
   for (let k = Math.max(1, i-lookback+1); dir && k <= i; k++) {
@@ -63,14 +74,14 @@ function aligned(entry: Candles, setup: Candles, context: Candles, params: Recor
   const checks: Check[] = [
     {label:"Historical candles ready",ok:true,detail:`${entry.tf}/${setup.tf}/${context.tf} data ready`},
     {label:"Indicators valid",ok:valid,detail:valid?"ATR, EMA, RSI and MACD ready":"Indicator values missing"},
-    {label:"Multi-timeframe trend",ok:dir!==0,detail:dir===1?"BUY alignment":dir===-1?"SELL alignment":"Trend alignment missing"},
-    {label:"Momentum confirmation",ok:dir!==0,detail:valid?`RSI ${rsi.toFixed(1)} · MACD ${macd.toFixed(3)}`:"Not available"},
+    {label:"Multi-timeframe trend",ok:biasDir!==0,detail:biasDir===1?`${entry.tf} BUY · ${setup.tf} BUY · ${context.tf} BUY`:biasDir===-1?`${entry.tf} SELL · ${setup.tf} SELL · ${context.tf} SELL`:`${entry.tf} ${evidence[0].direction.toUpperCase()} · ${setup.tf} ${evidence[1].direction.toUpperCase()} · ${context.tf} ${evidence[2].direction.toUpperCase()} — alignment missing`},
+    {label:"Momentum confirmation",ok:momentumDir!==0 && momentumDir===biasDir,detail:valid?`${momentumDir===1?"BUY":momentumDir===-1?"SELL":"NEUTRAL"} · RSI ${rsi.toFixed(1)} · MACD ${macd.toFixed(3)}`:"Not available"},
     {label:"EMA20 pullback",ok:touched,detail:touched?"Pullback confirmed":"Waiting for pullback"},
     {label:"Closed candle confirmation",ok:candle,detail:candle?"Directional candle closed":"Waiting for confirmation"},
     {label:"Stop and target validation",ok:riskValid && targetValid,detail:riskValid && targetValid?`Risk ${riskAtr.toFixed(2)} ATR · Target ${rr.toFixed(2)}R`:"Risk/structure does not support a valid target"},
   ];
-  if (!checks.every(v=>v.ok)) return { checks, setup: null as Setup | null };
-  return { checks, setup: { kind, tf: entry.tf as "M15"|"M5", direction: dir===1?"buy":"sell", entry: entryPrice, sl: stop,
+  if (!checks.every(v=>v.ok)) return { checks, setup: null as Setup | null, direction, evidence };
+  return { checks, direction, evidence, setup: { kind, tf: entry.tf as "M15"|"M5", direction: dir===1?"buy":"sell", entry: entryPrice, sl: stop,
     tp: entryPrice + dir*rr*risk, risk, rr, candle: new Date(entry.t[i]).toISOString(), checks } as Setup };
 }
 
@@ -201,13 +212,13 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const complete=checks.length===7 && checks.every(v=>v.ok);
   const currentBar=new Date(latest).toISOString();
   if(priorInfo.last_bar===currentBar) {
-    const info={status:complete?"ready_waiting_next_candle":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar};
+    const info={status:complete?"ready_waiting_next_candle":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar,direction:evaluated?.direction??"unconfirmed",evidence:evaluated?.evidence??[]};
     await heartbeat(db,`btc_${kind}`,info.status==="ready_waiting_next_candle"?"ready":"scanning",info);
     return info;
   }
   let opened:unknown={status:"no_valid_setup"};
   if(evaluated?.setup) opened=await openTrade(db,secret,evaluated.setup);
-  const info={status:complete?"ready":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar,direction:evaluated?.setup?.direction??"none",trade:opened};
+  const info={status:complete?"ready":"building",progress:checks.filter(v=>v.ok).length,required:7,checks,last_bar:currentBar,direction:evaluated?.direction??"unconfirmed",evidence:evaluated?.evidence??[],trade:opened};
   await heartbeat(db,`btc_${kind}`,complete?"ready":"scanning",info);
   return info;
 }

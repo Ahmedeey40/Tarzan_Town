@@ -129,8 +129,8 @@ async function retryClosedTradeAlerts(db: DB, secret: string, now: number) {
     const r=Number(trade.result_r??(outcome==="TP_HIT"?trade.rr:-1));
     const won=outcome==="TP_HIT";
     const message=won
-      ? ["🎉 <b>BTCUSD "+kind+" · TARGET HIT</b>","",String(trade.direction).toUpperCase()+" · +"+r.toFixed(2)+"R","Entry: $"+Number(trade.entry).toFixed(2),"Exit: $"+Number(trade.exit_price).toFixed(2),"","Nice result. The setup is closed and the scanner is looking for the next valid opportunity."].join("\\n")
-      : ["💪 <b>BTCUSD "+kind+" · STOP LOSS HIT</b>","",String(trade.direction).toUpperCase()+" · -1.00R","Entry: $"+Number(trade.entry).toFixed(2),"Exit: $"+Number(trade.exit_price).toFixed(2),"","One trade does not define the process. The setup is closed; the scanner will wait for the next valid opportunity."].join("\\n");
+      ? ["🎉 <b>BTCUSD "+kind+" · TARGET HIT</b>","",String(trade.direction).toUpperCase()+" · +"+r.toFixed(2)+"R","Entry: $"+Number(trade.entry).toFixed(2),"Exit: $"+Number(trade.exit_price).toFixed(2),"","Nice result. The setup is closed and the scanner is looking for the next valid opportunity."].join("\n")
+      : ["💪 <b>BTCUSD "+kind+" · STOP LOSS HIT</b>","",String(trade.direction).toUpperCase()+" · -1.00R","Entry: $"+Number(trade.entry).toFixed(2),"Exit: $"+Number(trade.exit_price).toFixed(2),"","One trade does not define the process. The setup is closed; the scanner will wait for the next valid opportunity."].join("\n");
     await notify(secret,eventKey,"btc_trade_closed",message);
     retried++;
   }

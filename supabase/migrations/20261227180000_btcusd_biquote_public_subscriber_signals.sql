@@ -50,7 +50,7 @@ UPDATE public.machine_settings
 SET value = value || jsonb_build_object(
   'visibility', 'public',
   'customer_delivery_enabled', true,
-  'member_telegram_enabled', false,
+  'member_telegram_enabled', true,
   'execution_enabled', false
 ), updated_at = now()
 WHERE key = 'btc';

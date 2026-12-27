@@ -322,7 +322,9 @@ async function handleMachine(request: Request) {
     if (body.state_key.startsWith("btc_")) {
       const { data: btcRow } = await db.from("machine_settings").select("value").eq("key", "btc").maybeSingle();
       const btcFlags = (btcRow?.value ?? {}) as Record<string, unknown>;
-      if (btcFlags.admin_telegram_enabled === false) return json({ ok: true, skipped: "btc_admin_telegram_off", sent: 0 });
+      if (btcFlags.admin_telegram_enabled === false || controls.telegram_machine_alerts !== true || controls.master !== true) {
+        return json({ ok: true, skipped: "btc_admin_telegram_off", sent: 0 });
+      }
     } else if (controls.telegram_machine_alerts !== true) {
       return json({ ok: true, skipped: "machine_alerts_off", sent: 0 });
     }

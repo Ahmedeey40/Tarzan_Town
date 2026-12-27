@@ -2,6 +2,7 @@ name: Supabase Edge Function Type Check
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "supabase/functions/machine/**"
       - "supabase/functions/telegram-bot/**"

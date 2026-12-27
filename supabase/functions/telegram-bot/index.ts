@@ -81,7 +81,7 @@ async function tg<T = unknown>(method: string, body: Record<string, unknown> = {
     return { ok: false, description: "network" };
   }
 }
-const send = (chatId: number, body: string) => tg("sendMessage", { chat_id: chatId, text: body, parse_mode: "HTML", disable_web_page_preview: true });
+const send = (chatId: number, body: string, replyMarkup?: Record<string, unknown>) => tg("sendMessage", { chat_id: chatId, text: body, parse_mode: "HTML", disable_web_page_preview: true, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) });
 
 async function sha256(value: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -94,7 +94,7 @@ function sameText(a: string, b: string) {
   return diff === 0;
 }
 
-type Update = { message?: { text?: string; chat?: { id: number; type?: string }; from?: { id: number; username?: string; language_code?: string; is_bot?: boolean } } };
+type Update = { message?: { text?: string; chat?: { id: number; type?: string }; from?: { id: number; username?: string; language_code?: string; is_bot?: boolean } }; callback_query?: { id: string; data?: string; from?: { id: number; is_bot?: boolean }; message?: { chat?: { id: number; type?: string } } } };
 
 async function adminMachineReport(chat: number, telegramUserId: number, symbol: "BTCUSD" | "XAUUSD") {
   if (!SERVICE_ROLE_KEY) { await send(chat, "⚠️ Machine status service unavailable."); return; }
@@ -105,96 +105,54 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   if (!profile || !["admin","super_admin"].includes(String(profile.role))) { await send(chat, "⛔ Amarkan waxaa heli kara Admin iyo Super Admin oo keliya."); return; }
   await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }] });
   const now=Date.now(), isBtc=symbol==="BTCUSD";
-  const {data:setting}=await db.from("machine_settings").select("value").eq("key","controls").maybeSingle();
-  const controls=(setting?.value??{}) as Record<string,boolean>;
-  const workers=isBtc?["crypto_signal_scanner","crypto_market_data"]:["signal_scanner","market_data","news_calendar"];
-  const {data:beats}=await db.from("worker_heartbeats").select("worker,status,last_seen,info").in("worker",workers);
-  const beat=(name:string)=>(beats??[]).find((b:any)=>b.worker===name) as any;
-  const scanner=beat(isBtc?"crypto_signal_scanner":"signal_scanner"), market=beat(isBtc?"crypto_market_data":"market_data");
-  const xauMarketClosed=!isBtc && ["market_closed","market_break"].includes(String(scanner?.status??""));
-  const frames=isBtc?["M15","H1","H4"]:["M5","H1","H4"];
-  const candles=await Promise.all(frames.map(async tf=>{
-    const {data}=await db.from("market_candles").select("t").eq("symbol",symbol).eq("tf",tf).order("t",{ascending:false}).limit(1).maybeSingle();
-    const ms=tf==="M5"?300000:tf==="M15"?900000:tf==="H1"?3600000:14400000;
-    const close=data?.t?Date.parse(data.t)+ms:0;
-    return {tf,t:data?.t??null,fresh:Boolean(close&&close<=now&&now-close<=ms*2)};
-  }));
-  const age=(b:any)=>b?.last_seen?Math.max(0,Math.round((now-Date.parse(b.last_seen))/60000))+"m ago":"unknown";
+  const {data:scanner}=await db.from("worker_heartbeats").select("status,last_seen,info").eq("worker",isBtc?"crypto_signal_scanner":"signal_scanner").maybeSingle();
   const info=(scanner?.info??{}) as Record<string,any>;
-  const localTime = new Intl.DateTimeFormat("en-GB",{timeZone:"Africa/Mogadishu",hour:"2-digit",minute:"2-digit",hour12:true}).format(new Date(now));
-  const lines=isBtc?[
-    "🪙 <b>BTCUSD · STATUS</b>",
-    `🕐 ${localTime} Somalia`,
-    `⚙️ Machine ${controls.master?"ON":"OFF"} · Auto ${controls.auto?"ON":"OFF"} · Scanner ${controls.scanner?"ON":"OFF"}`,
-    `📡 Data: ${esc(market?.status??"unknown")} · ${age(market)}`,
-    `🔎 Scanner: ${esc(scanner?.status??"unknown")} · ${age(scanner)}`,
-    "",
-    "<b>MARKET</b>",
-    ...candles.map(c=>`${c.fresh?"🟢":"🔴"} ${c.tf} ${c.fresh?"FRESH":c.t?"STALE":"MISSING"}`)
-  ]:[
-    "🥇 <b>XAUUSD · MACHINE STATUS</b>",
-    `🕐 ${localTime} Somalia`,
-    `⚙️ Master ${controls.master?"ON":"OFF"} · Auto ${controls.auto?"ON":"OFF"} · Scanner ${controls.scanner?"ON":"OFF"}`,
-    `📡 Data worker: ${esc(market?.status??"no heartbeat")} · ${age(market)}`,
-    `🔎 Scanner: ${esc(scanner?.status??"no heartbeat")} · ${age(scanner)}`,
-    "", "<b>MARKET DATA</b>",
-    ...candles.map(c=>`${c.fresh?"🟢":xauMarketClosed&&c.t?"🟡":"🔴"} ${c.tf}: ${c.t?esc(new Date(c.t).toISOString()):"missing"} · ${c.fresh?"fresh/closed":xauMarketClosed&&c.t?"market closed; last stored candle":"stale or missing"}`)
-  ];
-  if(isBtc){
-    const {count}=await db.from("crypto_signal_candidates").select("id",{count:"exact",head:true}).eq("symbol","BTCUSD");
-    const checks=Array.isArray(info.setup_checks)?info.setup_checks as {label:string;ok:boolean;detail:string}[]:[];
-    const blockers=checks.filter(c=>!c.ok);
-    lines.push("","<b>SETUP</b>");
-    if(blockers.length) lines.push(...blockers.map(c=>`⏳ ${esc(c.label)}: ${esc(c.detail)}`));
-    else if(checks.length) lines.push("🟢 Setup conditions met");
-    else lines.push("⏳ Waiting for next complete scan");
-    lines.push(`📊 Research candidates: ${count??0}`);
+  const refreshKeyboard = { inline_keyboard: [[{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }]] };
+  const lines: string[] = [isBtc ? "🪙 <b>BTCUSD · SETUP</b>" : "🥇 <b>XAUUSD · SETUP</b>"];
+  if (isBtc) {
+    const raw = Array.isArray(info.setup_checks) ? info.setup_checks as {label:string;ok:boolean;detail:string}[] : [];
+    const wanted = ["Trend + EMA20/50 alignment","RSI + MACD confirmation","EMA20 pullback","Closed candle confirmation","SL distance / risk validation"];
+    const checks = wanted.map(label => raw.find(c => c.label === label) ?? {label,ok:false,detail:"Not confirmed yet"});
+    const ready = checks.filter(c => c.ok).length;
+    lines.push(`<b>${ready}/5</b> ${ready===5 ? "✅ READY" : "⏳ IN PROGRESS"}`);
+    if (ready < 5) lines.push("", "<b>Remaining</b>", ...checks.filter(c=>!c.ok).map(c=>`⏳ ${esc(c.label)}`));
   } else {
-    const [{data:strategy},{data:newsBeat},{data:newsSettings},{count:signalCount}]=await Promise.all([
-      db.from("strategies").select("enabled,implemented,current_version").eq("key","bbr_fvg").maybeSingle(),
-      db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","news_calendar").maybeSingle(),
-      db.from("machine_settings").select("value").eq("key","news").maybeSingle(),
-      db.from("trading_signals").select("id",{count:"exact",head:true}).eq("symbol","XAUUSD")
-    ]);
-    const blockedSession=["Europe/London","America/New_York"].some(zone=>{
-      const p=new Intl.DateTimeFormat("en-US",{timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(now));
-      const m=Number(p.find(v=>v.type==="hour")?.value??0)*60+Number(p.find(v=>v.type==="minute")?.value??0);
-      return m>=480&&m<1020;
-    });
-    const newsMode=String((newsSettings?.value as Record<string,unknown>|null)?.mode??"protection");
-    const newsReady=newsMode==="adaptive"||(newsBeat?.status==="ok"&&now-Date.parse(newsBeat.last_seen)<900000);
-    lines.push("","<b>BBR + FVG · M5 SETUP</b>",
-      `${strategy?.enabled&&strategy.implemented?"🟢":"🔴"} Strategy enabled/implemented: ${strategy?.enabled&&strategy.implemented?"YES":"NO"}`,
-      `${blockedSession?"⏳":"🟢"} London/New York time filter: ${blockedSession?"blocked during session":"outside blocked hours"}`,
-      `${candles.every(c=>c.fresh)?"🟢":xauMarketClosed&&candles.every(c=>c.t)?"🟡":"🔴"} M5/H1/H4 candles: ${candles.every(c=>c.fresh)?"fresh":xauMarketClosed&&candles.every(c=>c.t)?"market closed; latest history retained":"missing/stale"}`,
-      `${newsReady?"🟢":"⏳"} News calendar: ${newsReady?"recently updated":"not confirmed fresh"}`,
-      `🔎 Latest scan result: ${esc(String(info.result??scanner?.status??"unknown"))}`,
-      `🧩 BBR/FVG pattern: ${xauMarketClosed?"not evaluated; market closed":info.setup_candle?"detected":"not detected on latest completed scan"}`,
-      `📈 XAUUSD signal records: ${signalCount??0}`,
-      "<i>Read-only status. No trade or signal is created by this command.</i>");
-    const stages = Array.isArray(info.setup_checks) ? info.setup_checks as {dir:number;trend:boolean;breaker:boolean;fvg:boolean;wickRejection:boolean;rangeBreak:boolean;waitingBreakout:boolean;waitingRetest:boolean}[] : [];
-    if (!xauMarketClosed && stages.length) {
-      lines.push("", "<b>LIVE BBR/FVG STAGES</b>");
-      for (const stage of stages) {
-        const side = stage.dir === 1 ? "BUY" : "SELL";
-        const checks = [
-          ["Trend bias", stage.trend], ["Breaker block", stage.breaker], ["FVG near breaker", stage.fvg],
-          ["Wick rejection", stage.wickRejection], ["Range breakout", stage.rangeBreak],
-        ] as [string, boolean][];
-        lines.push(`<b>${side}</b>`, ...checks.map(([label,ok]) => `${ok?"🟢":"⏳"} ${label}`));
-        if (stage.waitingBreakout) lines.push("⏳ Range break is still pending");
-        if (stage.waitingRetest) lines.push("🟢 Break confirmed · waiting for retest");
-      }
-    } else if (!xauMarketClosed) {
-      lines.push("", "⏳ Detailed BBR/FVG stages will appear after the next completed M5 scan.");
+    const raw = Array.isArray(info.setup_checks) ? info.setup_checks as {dir:number;trend:boolean;breaker:boolean;fvg:boolean;wickRejection:boolean;rangeBreak:boolean;waitingBreakout?:boolean;waitingRetest?:boolean}[] : [];
+    const candidates = raw.map(stage => {
+      const checks = [
+        {label:"Trend",ok:stage.trend},{label:"Breaker block",ok:stage.breaker},{label:"FVG confluence",ok:stage.fvg},
+        {label:"Wick rejection",ok:stage.wickRejection},{label:"Range breakout",ok:stage.rangeBreak},
+      ];
+      return {side:stage.dir===1?"BUY":"SELL",checks,ready:checks.filter(c=>c.ok).length};
+    }).sort((a,b)=>b.ready-a.ready);
+    if (scanner?.status === "market_closed") {
+      lines.push("<b>⏸ MARKET CLOSED</b>", "Setup progress will resume when the market reopens.");
+    } else {
+      const best = candidates[0];
+      const checks = best?.checks ?? [
+        {label:"Trend",ok:false},{label:"Breaker block",ok:false},{label:"FVG confluence",ok:false},
+        {label:"Wick rejection",ok:false},{label:"Range breakout",ok:false},
+      ];
+      const ready = best?.ready ?? 0;
+      lines.push(`<b>${best?.side ?? "SETUP"} · ${ready}/5</b> ${ready===5 ? "✅ READY" : "⏳ IN PROGRESS"}`);
+      if (ready < 5) lines.push("", "<b>Remaining</b>", ...checks.filter(c=>!c.ok).map(c=>`⏳ ${esc(c.label)}`));
     }
   }
-  await send(chat,lines.join("\n"));
+  await send(chat,lines.join("\n"),refreshKeyboard);
 }
 
 async function handleTelegram(request: Request) {
   if (!SECRET || !sameText(request.headers.get("x-telegram-bot-api-secret-token") ?? "", SECRET)) return json({ ok: false }, 401);
   const update = (await request.json().catch(() => null)) as Update | null;
+  const callback = update?.callback_query;
+  if (callback) {
+    if (!callback.from || callback.from.is_bot || !callback.message?.chat || callback.message.chat.type !== "private") return json({ ok: true });
+    const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(callback.data ?? "");
+    if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Refresh action is not available." }); return json({ ok: true }); }
+    await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });
+    await adminMachineReport(callback.message.chat.id, callback.from.id, match[1] as "BTCUSD" | "XAUUSD");
+    return json({ ok: true });
+  }
   const message = update?.message;
   if (!message?.from || message.from.is_bot || !message.chat || message.chat.type !== "private") return json({ ok: true });
   const l = lang(message.from.language_code);
@@ -281,9 +239,17 @@ async function handleMachine(request: Request) {
   if (body.action === "machine_alert") {
     if (!/^[A-Za-z0-9:._+-]{1,240}$/.test(body.event_key ?? "") || !/^[A-Za-z0-9_+:-]{1,160}$/.test(body.state_key ?? "") || typeof body.message !== "string" || body.message.length < 5 || body.message.length > 3500) return json({ ok: false, code: "bad_request" }, 400);
     if (controls.telegram_machine_alerts !== true) return json({ ok: true, skipped: "machine_alerts_off", sent: 0 });
+    let alertMessage = body.message;
+    if (body.state_key === "btc_test_signal") {
+      const direction = /BTCUSD\s+(BUY|SELL)/i.exec(body.message)?.[1]?.toUpperCase() ?? "BTCUSD";
+      const entry = /<b>Entry:<\/b>\s*([^\n]+)/i.exec(body.message)?.[1]?.trim();
+      const sl = /<b>SL:<\/b>\s*([^\n]+)/i.exec(body.message)?.[1]?.trim();
+      const tp = /<b>TP:<\/b>\s*([^\n]+)/i.exec(body.message)?.[1]?.trim();
+      if (entry && sl && tp) alertMessage = [`<b>🧪 BTCUSD ${direction} · 5/5</b>`, `<b>Entry:</b> ${esc(entry.replace(/^\$/, ""))}`, `<b>SL:</b> ${esc(sl.replace(/^\$/, ""))}`, `<b>TP:</b> ${esc(tp.replace(/^\$/, ""))}`].join("\n");
+    }
     const { data: prior } = await db.from("machine_alert_events").select("status").eq("event_key", body.event_key).maybeSingle();
     if (prior?.status === "sent") return json({ ok: true, skipped: "duplicate", sent: 0 });
-    const saved = await db.from("machine_alert_events").upsert({ event_key: body.event_key, state_key: body.state_key, message: body.message, status: "pending" }, { onConflict: "event_key" });
+    const saved = await db.from("machine_alert_events").upsert({ event_key: body.event_key, state_key: body.state_key, message: alertMessage, status: "pending" }, { onConflict: "event_key" });
     if (saved.error) return json({ ok: false, code: "event_save_failed" }, 500);
     const { data: admins, error: adminError } = await db.from("profiles").select("id").in("role", ["admin", "super_admin"]);
     if (adminError) return json({ ok: false, code: "admin_lookup_failed" }, 500);
@@ -293,7 +259,7 @@ async function handleMachine(request: Request) {
     if (linkError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
     if (!links?.length) return json({ ok: false, code: "no_admin_telegram" }, 503);
     let sent = 0, failed = 0;
-    for (const link of links as {user_id:string;chat_id:number}[]) { const delivery = await send(Number(link.chat_id), body.message); if (delivery.ok) sent++; else failed++; }
+    for (const link of links as {user_id:string;chat_id:number}[]) { const delivery = await send(Number(link.chat_id), alertMessage); if (delivery.ok) sent++; else failed++; }
     const status = sent > 0 && failed === 0 ? "sent" : "failed";
     const { error: updateError } = await db.from("machine_alert_events").update({ status, sent_count: sent, failed_count: failed, sent_at: status === "sent" ? new Date().toISOString() : null, error: failed ? "One or more admin Telegram deliveries failed" : null }).eq("event_key", body.event_key);
     if (updateError) return json({ ok: false, code: "event_update_failed" }, 500);
@@ -332,18 +298,10 @@ async function handleMachine(request: Request) {
   const details = (analysis?.details ?? {}) as { strategy?: string; timeframe?: string; rr?: number; reasons?: string[]; session?: string; order_type?: string };
   const fmt = (value: number | string | null) => value === null ? "—" : Number(value).toFixed(2);
   const message = [
-    `<b>🟡 XAUUSD ${String(signal.direction).toUpperCase()} LIMIT SIGNAL</b>`,
-    "",
+    `<b>🟡 XAUUSD ${String(signal.direction).toUpperCase()} · 5/5</b>`,
     `<b>Entry:</b> ${fmt(signal.entry)}`,
-    `<b>Stop Loss:</b> ${fmt(signal.sl)}`,
-    `<b>Take Profit:</b> ${fmt(signal.tp1)}`,
-    `<b>Risk / Reward:</b> 1:${Number(details.rr ?? 3).toFixed(2)}`,
-    "",
-    `<b>Strategy:</b> BBR + FVG (${esc(details.timeframe ?? "M5")})`,
-    `<b>Session:</b> ${esc(details.session ?? "off")}`,
-    ...(Array.isArray(details.reasons) && details.reasons.length ? ["", "<b>Setup checks:</b>", ...details.reasons.map((reason) => `• ${esc(String(reason))}`)] : []),
-    "",
-    "<i>Signal alert only — no trade is executed by the machine. Manage risk independently.</i>",
+    `<b>SL:</b> ${fmt(signal.sl)}`,
+    `<b>TP:</b> ${fmt(signal.tp1)}`,
   ].join("\n");
 
   let sent = 0, failed = 0, skipped = 0;

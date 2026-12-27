@@ -1,5 +1,5 @@
 import { cryptoTrendSetup } from "../engine/strategies/crypto_trend.ts";
-import type { Ctx } from "../engine/context.ts";
+import { minutesToWeeklyClose, type Ctx } from "../engine/context.ts";
 import type { Candles } from "../engine/types.ts";
 import { assert } from "./assert.ts";
 
@@ -43,4 +43,9 @@ Deno.test("Crypto trend strategy rejects mixed timeframe trends", () => {
   ctx.C.ema20[ctx.cx] = 99;
   ctx.C.ema50[ctx.cx] = 100;
   assert(cryptoTrendSetup(ctx, {}) === null, "mixed H4 trend must reject the setup");
+});
+
+Deno.test("24/7 crypto simulation does not force a weekly market close", () => {
+  const settings = { market_hours: { close_day: -1, close_time: "23:59" } } as Ctx["settings"];
+  assert(minutesToWeeklyClose(settings, 5, 23 * 60 + 50) === Infinity, "continuous market must not be closed before weekend");
 });

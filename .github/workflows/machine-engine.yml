@@ -16,6 +16,6 @@ jobs:
         with:
           deno-version: v2.x
       - name: Type-check machine entrypoint
-        run: deno check supabase/functions/machine/index.ts
+        run: deno check --node-modules-dir=none supabase/functions/machine/index.ts
       - name: Run machine strategy and data parser tests
-        run: deno test supabase/functions/machine/tests/bbr_fvg.test.ts supabase/functions/machine/tests/binance.test.ts
+        run: deno test --node-modules-dir=none supabase/functions/machine/tests/bbr_fvg.test.ts supabase/functions/machine/tests/binance.test.ts

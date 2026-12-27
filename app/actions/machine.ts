@@ -113,7 +113,7 @@ const userBacktestSchema = z.object({
   date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 }).refine((job) => job.date_to >= job.date_from, { path: ["date_to"] })
-  .refine((job) => !job.strategy_keys.includes("bbr_fvg") || job.timeframes.includes("M5"), { path: ["timeframes"] })
+  .refine((job) => !job.strategy_keys.includes("bbr_fvg") || (job.timeframes.length === 1 && job.timeframes[0] === "M5"), { path: ["timeframes"] })
   .refine((job) => !job.strategy_keys.includes("crypto_trend"), { path: ["strategy_keys"] })
   .refine((job) => job.strategy_keys.some((key) => ["ict", "smc", "amd", "sr", "price_action", "bbr_fvg"].includes(key)), { path: ["strategy_keys"] });
 

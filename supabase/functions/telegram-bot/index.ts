@@ -290,7 +290,7 @@ async function handleMachine(request: Request) {
   }
 
   const [{ data: signal, error: signalError }, { data: analysis }] = await Promise.all([
-    db.from("trading_signals").select("id,symbol,direction,entry,sl,tp1,created_at,status").eq("id", body.signal_id).maybeSingle(),
+    db.from("trading_signals").select("id,symbol,direction,entry,sl,tp1,tp2,tp3,created_at,status").eq("id", body.signal_id).maybeSingle(),
     db.from("signal_analysis").select("details").eq("signal_id", body.signal_id).maybeSingle(),
   ]);
   if (signalError || !signal || signal.symbol !== "XAUUSD" || signal.status !== "active") {
@@ -298,26 +298,46 @@ async function handleMachine(request: Request) {
   }
 
   const now = new Date().toISOString();
-  const [{ data: admins }, { data: subscriptions }] = await Promise.all([
+  const [{ data: admins, error: adminError }, { data: subscriptions, error: subscriptionError }] = await Promise.all([
     db.from("profiles").select("id").in("role", ["admin", "super_admin"]),
-    db.from("subscriptions").select("user_id").eq("status", "active").lte("starts_at", now).gt("ends_at", now),
+    db.from("subscriptions").select("user_id,plan_id").eq("status", "active").lte("starts_at", now).gt("ends_at", now),
   ]);
+  if (adminError || subscriptionError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
+  const planIds = [...new Set((subscriptions ?? []).map((row: { plan_id: string }) => row.plan_id).filter(Boolean))];
+  const { data: machinePlans, error: plansError } = planIds.length
+    ? await db.from("machine_plans").select("id").in("id", planIds)
+    : { data: [], error: null };
+  if (plansError) return json({ ok: false, code: "machine_plan_lookup_failed" }, 500);
+  const machinePlanIds = new Set((machinePlans ?? []).map((row: { id: string }) => row.id));
+  const machineSubscriberIds = (subscriptions ?? [])
+    .filter((row: { user_id: string; plan_id: string }) => machinePlanIds.has(row.plan_id))
+    .map((row: { user_id: string }) => row.user_id);
+  // Admins receive operational signals; customers receive them only with an active XAUUSD machine plan.
   const eligible = new Set<string>([
     ...((admins ?? []) as { id: string }[]).map((row) => row.id),
-    ...((subscriptions ?? []) as { user_id: string }[]).map((row) => row.user_id),
+    ...machineSubscriberIds,
   ]);
   if (!eligible.size) return json({ ok: true, sent: 0, skipped: "no_eligible_recipients" });
 
   const { data: links, error: linksError } = await db.from("telegram_links").select("user_id,chat_id").in("user_id", [...eligible]);
   if (linksError) return json({ ok: false, code: "recipient_lookup_failed" }, 500);
 
-  const details = (analysis?.details ?? {}) as { strategy?: string; timeframe?: string; rr?: number; reasons?: string[]; session?: string; order_type?: string };
-  const fmt = (value: number | string | null) => value === null ? "—" : Number(value).toFixed(2);
+  const details = (analysis?.details ?? {}) as {
+    strategy?: string; strategies?: string[]; timeframe?: string; rr?: number;
+    reasons?: string[]; session?: string; order_type?: string;
+  };
+  const fmt = (value: number | string | null | undefined) => value == null ? "—" : Number(value).toFixed(2);
+  const strategyLabel = Array.isArray(details.strategies) && details.strategies.length
+    ? details.strategies.join(" + ")
+    : details.strategy ?? "XAUUSD strategy";
   const message = [
-    `<b>🟡 XAUUSD ${String(signal.direction).toUpperCase()} · 5/5</b>`,
+    `<b>🟡 XAUUSD ${String(signal.direction).toUpperCase()} · ${strategyLabel} · ${details.timeframe ?? "M5"}</b>`,
     `<b>Entry:</b> ${fmt(signal.entry)}`,
     `<b>SL:</b> ${fmt(signal.sl)}`,
-    `<b>TP:</b> ${fmt(signal.tp1)}`,
+    `<b>TP1:</b> ${fmt(signal.tp1)}`,
+    ...(signal.tp2 == null ? [] : [`<b>TP2:</b> ${fmt(signal.tp2)}`]),
+    ...(signal.tp3 == null ? [] : [`<b>TP3:</b> ${fmt(signal.tp3)}`]),
+    ...(typeof details.rr === "number" && Number.isFinite(details.rr) ? [`<b>RR:</b> 1:${details.rr.toFixed(2)}`] : []),
   ].join("\n");
 
   let sent = 0, failed = 0, skipped = 0;

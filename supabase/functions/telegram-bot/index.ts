@@ -96,7 +96,7 @@ function sameText(a: string, b: string) {
 
 type Update = { message?: { text?: string; chat?: { id: number; type?: string }; from?: { id: number; username?: string; language_code?: string; is_bot?: boolean } }; callback_query?: { id: string; data?: string; from?: { id: number; is_bot?: boolean }; message?: { chat?: { id: number; type?: string } } } };
 
-async function adminMachineReport(chat: number, telegramUserId: number, symbol: "BTCUSD" | "XAUUSD") {
+async function adminMachineReport(chat: number, telegramUserId: number, symbol: "BTCUSD" | "XAUUSD", messageId?: number) {
   if (!SERVICE_ROLE_KEY) { await send(chat, "⚠️ Machine status service unavailable."); return; }
   const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: link } = await db.from("telegram_links").select("user_id").eq("telegram_user_id", telegramUserId).eq("chat_id", chat).maybeSingle();
@@ -154,7 +154,10 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
       if (ready < 5) lines.push("", "<b>Remaining</b>", ...checks.filter(c=>!c.ok).map(c=>`⏳ ${esc(c.label)}`));
     }
   }
-  await send(chat,lines.join("\n"),refreshKeyboard);
+  const reportText=lines.join("\n");
+  if(messageId===undefined){await send(chat,reportText,refreshKeyboard);return;}
+  const edited=await tg("editMessageText",{chat_id:chat,message_id:messageId,text:reportText,parse_mode:"HTML",disable_web_page_preview:true,reply_markup:refreshKeyboard});
+  if(!edited.ok && !String(edited.description??"").toLowerCase().includes("message is not modified")) console.error("machine report refresh edit failed",edited.description??"unknown");
 }
 
 
@@ -258,7 +261,7 @@ async function handleTelegram(request: Request) {
     const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(data);
     if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Action is not available." }); return json({ ok: true }); }
     await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });
-    await adminMachineReport(callback.message.chat.id, callback.from.id, match[1] as "BTCUSD" | "XAUUSD");
+    await adminMachineReport(callback.message.chat.id, callback.from.id, match[1] as "BTCUSD" | "XAUUSD", callback.message.message_id);
     return json({ ok: true });
   }
   const message = update?.message;

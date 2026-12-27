@@ -262,7 +262,8 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       await heartbeat(db, "signal_scanner", "stale", { last_bar: latest.t, close_at: new Date(closeAt).toISOString() });
       return { status: "stale" };
     }
-    const lastScanned = (previous?.info as Record<string, unknown> | null)?.last_bar;
+    const previousInfo = (previous?.info ?? {}) as Record<string, unknown>;
+    const lastScanned = typeof previousInfo.last_bar === "string" ? previousInfo.last_bar : null;
     if (lastScanned === latest.t) return { status: "idle", last_bar: latest.t };
 
     const [{ data: strategy }, strategyState] = await Promise.all([
@@ -274,7 +275,8 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       return { status: "strategy_off" };
     }
 
-    // BBR + FVG is an M5 strategy; H1/H4 are loaded as the engine's required closed context frames.
+    // Replay the same shared engine from its warm-up history so pending limit orders
+    // survive between cron ticks and an Entry is confirmed only when sim.step fills it.
     const from = now - 14 * DAY;
     const [entry, setup, context] = await Promise.all([
       loadCandles(db, "XAUUSD", "M5", from, now + 1),
@@ -285,15 +287,18 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       await heartbeat(db, "signal_scanner", "warning", { reason: "insufficient_history", bars: { M5: entry.t.length, H1: setup.t.length, H4: context.t.length }, last_bar: latest.t });
       return { status: "insufficient_history" };
     }
+    if (new Date(entry.t[entry.t.length - 1]).toISOString() !== new Date(lastOpen).toISOString()) {
+      await heartbeat(db, "signal_scanner", "warning", { reason: "latest_candle_mismatch", last_bar: latest.t });
+      return { status: "data_mismatch" };
+    }
 
-    // News protection is fail-closed: stale/missing calendar data blocks new signals.
     if (engine.news.mode !== "adaptive" && !calendarReady) {
       await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_unavailable", last_bar: latest.t });
       return { status: "news_unavailable" };
     }
     const newsRows = await db.from("news_events").select("name, country, impact, scheduled_at")
-      .gte("scheduled_at", new Date(now - 2 * 60 * 60_000).toISOString())
-      .lte("scheduled_at", new Date(now + 2 * 60 * 60_000).toISOString()).limit(100);
+      .gte("scheduled_at", new Date(now - 14 * DAY).toISOString())
+      .lte("scheduled_at", new Date(now + 2 * 60 * 60_000).toISOString()).limit(500);
     if (newsRows.error && engine.news.mode !== "adaptive") {
       await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_query_failed", last_bar: latest.t });
       return { status: "news_unavailable" };
@@ -302,73 +307,93 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       name: row.name, country: row.country, impact: row.impact.toLowerCase() as NewsEvent["impact"], at: Date.parse(row.scheduled_at),
     })).filter((event) => Number.isFinite(event.at) && ["low", "medium", "high"].includes(event.impact));
 
-    const recent = await db.from("trading_signals").select("id", { count: "exact", head: true })
-      .eq("symbol", "XAUUSD").gte("created_at", new Date(now - DAY).toISOString());
-    const dailyCount = recent.count ?? 0;
-    if (engine.risk.max_signals_per_day && dailyCount >= engine.risk.max_signals_per_day) {
-      await heartbeat(db, "signal_scanner", "ok", { reason: "daily_signal_limit", daily_count: dailyCount, last_bar: latest.t });
-      return { status: "daily_limit" };
-    }
-
-    const lastIndex = entry.t.length - 1;
-    if (new Date(entry.t[lastIndex]).toISOString() !== new Date(lastOpen).toISOString()) {
-      await heartbeat(db, "signal_scanner", "warning", { reason: "latest_candle_mismatch", last_bar: latest.t });
-      return { status: "data_mismatch" };
-    }
     const run = runSegment({
-      entry, setup, context, from: lastOpen, to: lastOpen + 1,
+      entry, setup, context, from: entry.t[0], to: lastOpen + 1,
       strategies: ["bbr_fvg"], params: strategyState.params, settings: engine, news,
       costs: { spread: null, minSpread: engine.trade.min_spread, slippage: engine.trade.slippage, commission: engine.trade.commission },
       maxHoldHours: engine.trade.max_hold_intraday_hours, final: false, state: newState(),
     });
-    const candidate = run.state.open.find((position) => position.stream === "bbr_fvg" && position.createdAt === closeAt);
-    if (!candidate) {
-      await heartbeat(db, "signal_scanner", "ok", { result: "no_setup", last_bar: latest.t, setups: run.state.counts["bbr_fvg:setups"] ?? 0 });
-      return { status: "no_setup", last_bar: latest.t };
-    }
 
-    const dedupeKey = `XAUUSD:bbr_fvg:M5:${latest.t}`;
-    const inserted = await db.from("trading_signals").upsert({
-      symbol: "XAUUSD", direction: candidate.dir === 1 ? "buy" : "sell",
-      entry: candidate.entry, sl: candidate.sl, tp1: candidate.tp1, tp2: null, tp3: null,
-      status: "active", created_at: new Date(closeAt).toISOString(), dedupe_key: dedupeKey,
-    }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id").maybeSingle();
-    if (inserted.error) throw new Error(`save signal: ${inserted.error.message}`);
-    let signalId = inserted.data?.id as string | undefined;
-    if (!signalId) {
-      // Recover safely if a prior run saved the signal but failed before saving analysis or notifying Telegram.
-      const { data: existing } = await db.from("trading_signals").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
-      signalId = existing?.id as string | undefined;
-    }
-    if (!signalId) {
-      await heartbeat(db, "signal_scanner", "ok", { result: "duplicate", last_bar: latest.t });
-      return { status: "duplicate" };
-    }
-    const risk = Math.abs(candidate.entry - candidate.sl);
-    const analysis = await db.from("signal_analysis").upsert({
-      signal_id: signalId,
-      details: {
-        strategy: "bbr_fvg", strategy_version: strategy.current_version, timeframe: "M5",
-        order_type: "limit", direction: candidate.dir === 1 ? "buy" : "sell",
-        risk_distance: risk, rr: risk > 0 ? Math.abs(candidate.tp1 - candidate.entry) / risk : null,
-        reasons: candidate.reasons, session: candidate.session, expires_at: new Date(candidate.expiresAt).toISOString(),
-        decision_at: new Date(closeAt).toISOString(), candle_open: latest.t,
-      },
-    }, { onConflict: "signal_id" });
-    if (analysis.error) throw new Error(`save signal analysis: ${analysis.error.message}`);
-
-    let telegram: unknown = "off";
-    if (controls.telegram) {
+    // Setup notification is deliberately separate from a customer Entry Signal.
+    const newSetup = run.state.open.find((position) => position.stream === "bbr_fvg" && position.createdAt === closeAt);
+    let setupAlert: unknown = "not_new";
+    if (newSetup) {
       const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-machine-secret": secret },
-        body: JSON.stringify({ action: "signal", signal_id: signalId }),
+        body: JSON.stringify({
+          action: "machine_alert",
+          event_key: `setup:XAUUSD:bbr_fvg:M5:${latest.t}`,
+          state_key: "xauusd_setup_found",
+          message: `🔎 <b>XAUUSD SETUP FOUND — ENTRY WAITING</b>\nDirection: <b>${newSetup.dir === 1 ? "BUY" : "SELL"}</b>\nPlanned Entry: <b>${newSetup.entry.toFixed(3)}</b>\nStop Loss: <b>${newSetup.sl.toFixed(3)}</b>\nTake Profit: <b>${newSetup.tp1.toFixed(3)}</b>\nStrategy: BBR + FVG · M5\n\nThis is a setup alert only. No customer signal is sent until the entry is actually filled.`,
+        }),
         signal: AbortSignal.timeout(20_000),
       });
-      telegram = await response.json().catch(() => ({ ok: false, status: response.status }));
+      setupAlert = await response.json().catch(() => ({ ok: false, status: response.status }));
     }
-    await heartbeat(db, "signal_scanner", "ok", { result: "signal_created", signal_id: signalId, last_bar: latest.t, telegram });
-    return { status: "signal_created", signal_id: signalId, telegram };
+
+    // Find entries filled since the last completed scanner candle, whether still open or closed.
+    const previousClose = lastScanned ? Date.parse(lastScanned) + 5 * 60_000 : lastOpen;
+    const positions = [
+      ...run.state.open,
+      ...run.trades.map((trade) => trade.position),
+    ];
+    const newlyFilled = positions
+      .filter((position) => position.stream === "bbr_fvg" && position.filledAt !== null &&
+        position.filledAt >= previousClose && position.filledAt <= closeAt)
+      .filter((position, index, all) => all.findIndex((other) => other.createdAt === position.createdAt) === index);
+
+    const createdSignals: string[] = [];
+    let telegram: unknown = "off";
+    for (const candidate of newlyFilled) {
+      const recent = await db.from("trading_signals").select("id", { count: "exact", head: true })
+        .eq("symbol", "XAUUSD").gte("created_at", new Date(now - DAY).toISOString());
+      if (engine.risk.max_signals_per_day && (recent.count ?? 0) >= engine.risk.max_signals_per_day) continue;
+      const filledAt = candidate.filledAt!;
+      const dedupeKey = `XAUUSD:bbr_fvg:M5:entry:${new Date(candidate.createdAt).toISOString()}`;
+      const inserted = await db.from("trading_signals").upsert({
+        symbol: "XAUUSD", direction: candidate.dir === 1 ? "buy" : "sell",
+        entry: candidate.fill, sl: candidate.sl0, tp1: candidate.tp1, tp2: null, tp3: null,
+        status: "active", created_at: new Date(filledAt).toISOString(), dedupe_key: dedupeKey,
+      }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id").maybeSingle();
+      if (inserted.error) throw new Error(`save entry signal: ${inserted.error.message}`);
+      let signalId = inserted.data?.id as string | undefined;
+      if (!signalId) {
+        const { data: existing } = await db.from("trading_signals").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
+        signalId = existing?.id as string | undefined;
+      }
+      if (!signalId) continue;
+      const risk = Math.abs(candidate.fill - candidate.sl0);
+      const analysis = await db.from("signal_analysis").upsert({
+        signal_id: signalId,
+        details: {
+          strategy: "bbr_fvg", strategy_version: strategy.current_version, timeframe: "M5",
+          order_type: "limit", direction: candidate.dir === 1 ? "buy" : "sell",
+          risk_distance: risk, rr: risk > 0 ? Math.abs(candidate.tp1 - candidate.fill) / risk : null,
+          reasons: candidate.reasons, session: candidate.session,
+          setup_created_at: new Date(candidate.createdAt).toISOString(),
+          entry_filled_at: new Date(filledAt).toISOString(), entry_confirmed: true,
+        },
+      }, { onConflict: "signal_id" });
+      if (analysis.error) throw new Error(`save entry analysis: ${analysis.error.message}`);
+      if (controls.telegram) {
+        const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`, {
+          method: "POST", headers: { "content-type": "application/json", "x-machine-secret": secret },
+          body: JSON.stringify({ action: "signal", signal_id: signalId }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        telegram = await response.json().catch(() => ({ ok: false, status: response.status }));
+      }
+      createdSignals.push(signalId);
+    }
+
+    const result = createdSignals.length ? "entry_confirmed" : newSetup ? "setup_found_waiting_entry" : "no_new_setup_or_entry";
+    await heartbeat(db, "signal_scanner", "ok", {
+      result, signal_ids: createdSignals, setup_candle: newSetup ? latest.t : null,
+      last_bar: latest.t, setups_seen: run.state.counts["bbr_fvg:setups"] ?? 0,
+      setup_alert: setupAlert, telegram,
+    });
+    return { status: result, signal_ids: createdSignals, setup_alert: setupAlert, telegram, last_bar: latest.t };
   } finally {
     await db.rpc("machine_unlock", { p_name: "signal_scanner" });
   }

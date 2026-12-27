@@ -21,3 +21,16 @@ Deno.test("Binance parser rejects non-array API errors", () => {
   catch { threw = true; }
   assert(threw, "an API error object must not be treated as candle data");
 });
+
+Deno.test("Binance public API connectivity returns real BTCUSDT candles", async () => {
+  const url = new URL("https://data-api.binance.vision/api/v3/klines");
+  url.searchParams.set("symbol", "BTCUSDT");
+  url.searchParams.set("interval", "5m");
+  url.searchParams.set("limit", "3");
+  const response = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+  assert(response.ok, `Binance public API HTTP ${response.status}`);
+  const payload: unknown = await response.json();
+  const rows = parseKlineRows(payload, "BTCUSDT", "M5", Date.now());
+  assert(rows.length > 0, "Binance returned no fully closed BTCUSDT M5 candles");
+  assert(rows.every((row) => row.symbol === "BTCUSDT" && row.source === "binance_public"), "provider metadata mismatch");
+});

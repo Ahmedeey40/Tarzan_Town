@@ -211,7 +211,7 @@ async function scanSetup(db: DB, secret: string, engine: EngineSettings, kind: S
   const currentBar=new Date(latest).toISOString();
   const trendDetail=checks.find(v=>v.label==="Multi-timeframe trend")?.detail??"";
   const direction=evaluated?.setup?.direction??(trendDetail.startsWith("BUY")?"buy":trendDetail.startsWith("SELL")?"sell":"none");
-  const signature=JSON.stringify({direction,checks:checks.map(v=>[v.label,v.ok])});
+  const signature=JSON.stringify({direction,checks:checks.map(v=>[v.label,v.ok,v.label==="Stop Loss / Target validation"?[v.detail.includes("SL FAIL"),v.detail.includes("TP FAIL")]:null])});
   const priorProgress=Number(priorInfo.progress??-1);
   const priorSignature=String(priorInfo.diagnostic_signature??"");
   const sameState=priorProgress===progress && priorSignature===signature;

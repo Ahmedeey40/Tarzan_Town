@@ -56,7 +56,7 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
             "شغّل الاختبارات على استراتيجيات XAUUSD المفعّلة والمنفذة. لا يلزم اشتراك للاختبار؛ الإشارات المباشرة للمشتركين النشطين فقط."
           )}</p>
         </div>
-        <Link href="/dashboard/machine" className="btn-ghost btn-sm">{label("← Machine dashboard", "← Dashboard-ka mashiinka", "← لوحة الآلة")}</Link>
+        <Link href="/dashboard" className="btn-ghost btn-sm">{label("← Dashboard", "← Dashboard", "← لوحة التحكم")}</Link>
       </div>
 
       {searchParams.queued === "1" && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{label("Backtest queued. The worker will download any missing supported history, then run the test.", "Backtest waa la safay. Worker-ku wuxuu soo dejin doonaa xogta maqan ee la heli karo kadibna tijaabada ayuu bilaabayaa.", "تمت إضافة الاختبار إلى قائمة الانتظار. سيجلب العامل البيانات التاريخية المتاحة ثم يبدأ الاختبار.")}</p>}

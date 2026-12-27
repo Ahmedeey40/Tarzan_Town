@@ -1,12 +1,14 @@
 // The XAUUSD Trading Machine engine, as a Supabase Edge Function.
 import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
+import { historyEnd } from "./lib/algospecial.ts";
 import { storeCryptoWindows } from "./lib/coinbase.ts";
 import { runCryptoBackfill } from "./lib/crypto_backfill.ts";
 import { scanCryptoResearch } from "./lib/crypto_scanner.ts";
 import { setupDiagnostics as bbrSetupDiagnostics } from "./engine/strategies/bbr_fvg.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import { runSegment, newState } from "./engine/backtest.ts";
+import { STRATEGIES } from "./engine/strategies/index.ts";
 import type { NewsEvent } from "./engine/types.ts";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -260,25 +262,33 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
     if (!latest?.t) { await heartbeat(db, "signal_scanner", "warning", { reason: "no_m5_data" }); return { status: "no_data" }; }
     const lastOpen = Date.parse(latest.t);
     const closeAt = lastOpen + 5 * 60_000;
-    if (!Number.isFinite(lastOpen) || closeAt > now || now - closeAt > engine.risk.stale_data_seconds * 1000) {
-      await heartbeat(db, "signal_scanner", "stale", { last_bar: latest.t, close_at: new Date(closeAt).toISOString() });
+    const maxBarAge = Math.max(engine.risk.stale_data_seconds * 1000, 10 * 60_000);
+    if (!Number.isFinite(lastOpen) || closeAt > now || now - closeAt > maxBarAge) {
+      await heartbeat(db, "signal_scanner", "stale", { last_bar: latest.t, close_at: new Date(closeAt).toISOString(), max_bar_age_ms: maxBarAge });
       return { status: "stale" };
     }
     const previousInfo = (previous?.info ?? {}) as Record<string, unknown>;
     const lastScanned = typeof previousInfo.last_bar === "string" ? previousInfo.last_bar : null;
     if (lastScanned === latest.t) return { status: "idle", last_bar: latest.t };
 
-    const [{ data: strategy }, strategyState] = await Promise.all([
-      db.from("strategies").select("enabled, implemented, current_version").eq("key", "bbr_fvg").maybeSingle(),
+    const [{ data: configuredStrategies, error: strategyError }, strategyState] = await Promise.all([
+      db.from("strategies").select("key,enabled,implemented,current_version,sort")
+        .eq("enabled", true).eq("implemented", true).order("sort"),
       strategyParams(db),
     ]);
-    if (!strategy?.enabled || !strategy.implemented) {
-      await heartbeat(db, "signal_scanner", "off", { reason: "bbr_fvg_disabled", last_bar: latest.t });
-      return { status: "strategy_off" };
+    if (strategyError) throw new Error("load enabled strategies: " + strategyError.message);
+    const builtKeys = new Set(STRATEGIES.filter((item) => item.key !== "crypto_trend").map((item) => item.key));
+    const strategyKeys = (configuredStrategies ?? [])
+      .map((item: { key: string }) => item.key)
+      .filter((key: string) => key !== "crypto_trend" && builtKeys.has(key));
+    const hasPrimary = STRATEGIES.some((item) => strategyKeys.includes(item.key) && item.primary && Boolean(item.setup));
+    if (!hasPrimary) {
+      await heartbeat(db, "signal_scanner", "off", { reason: "no_enabled_primary_strategy", enabled_strategies: strategyKeys, last_bar: latest.t });
+      return { status: "no_enabled_primary_strategy", enabled_strategies: strategyKeys };
     }
 
-    // Replay the same shared engine from its warm-up history so pending limit orders
-    // survive between cron ticks and an Entry is confirmed only when sim.step fills it.
+    // The live scanner evaluates every enabled, implemented XAUUSD strategy through the same
+    // shared engine used by backtests. Non-primary strategies (e.g. Technical) act as filters.
     const from = now - 14 * DAY;
     const [entry, setup, context] = await Promise.all([
       loadCandles(db, "XAUUSD", "M5", from, now + 1),
@@ -286,14 +296,13 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       loadCandles(db, "XAUUSD", "H4", from, now + 1),
     ]);
     if (entry.t.length < 200 || setup.t.length < 20 || context.t.length < 10) {
-      await heartbeat(db, "signal_scanner", "warning", { reason: "insufficient_history", bars: { M5: entry.t.length, H1: setup.t.length, H4: context.t.length }, last_bar: latest.t });
+      await heartbeat(db, "signal_scanner", "warning", { reason: "insufficient_history", bars: { M5: entry.t.length, H1: setup.t.length, H4: context.t.length }, last_bar: latest.t, enabled_strategies: strategyKeys });
       return { status: "insufficient_history" };
     }
     if (new Date(entry.t[entry.t.length - 1]).toISOString() !== new Date(lastOpen).toISOString()) {
       await heartbeat(db, "signal_scanner", "warning", { reason: "latest_candle_mismatch", last_bar: latest.t });
       return { status: "data_mismatch" };
     }
-    const setupChecks = bbrSetupDiagnostics(entry);
 
     if (engine.news.mode !== "adaptive" && !calendarReady) {
       await heartbeat(db, "signal_scanner", "warning", { reason: "news_calendar_unavailable", last_bar: latest.t });
@@ -312,94 +321,144 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
 
     const run = runSegment({
       entry, setup, context, from: entry.t[0], to: lastOpen + 1,
-      strategies: ["bbr_fvg"], params: strategyState.params, settings: engine, news,
+      strategies: strategyKeys, params: strategyState.params, settings: engine, news,
       costs: { spread: null, minSpread: engine.trade.min_spread, slippage: engine.trade.slippage, commission: engine.trade.commission },
       maxHoldHours: engine.trade.max_hold_intraday_hours, final: false, state: newState(),
     });
 
-    // Setup notification is deliberately separate from a customer Entry Signal.
-    const newSetup = run.state.open.find((position) => position.stream === "bbr_fvg" && position.createdAt === closeAt);
-    let setupAlert: unknown = "not_new";
-    if (newSetup) {
-      const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-machine-secret": secret },
-        body: JSON.stringify({
-          action: "machine_alert",
-          event_key: `setup:XAUUSD:bbr_fvg:M5:${latest.t}`,
-          state_key: "xauusd_setup_found",
-          message: `🔎 <b>XAUUSD SETUP FOUND — ENTRY WAITING</b>\nDirection: <b>${newSetup.dir === 1 ? "BUY" : "SELL"}</b>\nPlanned Entry: <b>${newSetup.entry.toFixed(3)}</b>\nStop Loss: <b>${newSetup.sl.toFixed(3)}</b>\nTake Profit: <b>${newSetup.tp1.toFixed(3)}</b>\nStrategy: BBR + FVG · M5\n\nThis is a setup alert only. No customer signal is sent until the entry is actually filled.`,
-        }),
-        signal: AbortSignal.timeout(20_000),
-      });
-      setupAlert = await response.json().catch(() => ({ ok: false, status: response.status }));
+    const newSetups = run.state.open.filter((position) => position.createdAt === closeAt);
+    const setupAlerts: unknown[] = [];
+    if (controls.telegram_machine_alerts) {
+      for (const newSetup of newSetups) {
+        const streamKey = newSetup.stream.replace(/[^a-z0-9_]/gi, "_");
+        try {
+          const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-machine-secret": secret },
+            body: JSON.stringify({
+              action: "machine_alert",
+              event_key: `setup:XAUUSD:${streamKey}:${newSetup.timeframe}:${latest.t}`,
+              state_key: "xauusd_setup_found",
+              message: `🔎 <b>XAUUSD SETUP FOUND — ENTRY WAITING</b>\nStrategy: <b>${newSetup.strategies.join(" + ")}</b>\nSetup: <b>${newSetup.stream}</b> · ${newSetup.timeframe}\nDirection: <b>${newSetup.dir === 1 ? "BUY" : "SELL"}</b>\nPlanned Entry: <b>${newSetup.entry.toFixed(3)}</b>\nStop Loss: <b>${newSetup.sl.toFixed(3)}</b>\nTake Profit: <b>${newSetup.tp1.toFixed(3)}</b>\n\nSetup alert only. No customer signal is sent until the entry is filled.`,
+            }),
+            signal: AbortSignal.timeout(20_000),
+          });
+          setupAlerts.push(await response.json().catch(() => ({ ok: false, status: response.status })));
+        } catch (error) {
+          setupAlerts.push({ ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
     }
 
-    // Find entries filled since the last completed scanner candle, whether still open or closed.
     const previousOpen = lastScanned ? Date.parse(lastScanned) : NaN;
     const gapBars = Number.isFinite(previousOpen) ? (lastOpen - previousOpen) / (5 * 60_000) : Infinity;
     // Never emit a delayed entry from an old session after the market was closed or scanner paused.
     const previousClose = gapBars >= 0 && gapBars <= 2 ? previousOpen + 5 * 60_000 : lastOpen;
-    const positions = [
-      ...run.state.open,
-      ...run.trades.map((trade) => trade.position),
-    ];
+    const positions = [...run.state.open, ...run.trades.map((trade) => trade.position)];
     const newlyFilled = positions
-      .filter((position) => position.stream === "bbr_fvg" && position.filledAt !== null &&
-        position.filledAt >= previousClose && position.filledAt <= closeAt)
-      .filter((position, index, all) => all.findIndex((other) => other.createdAt === position.createdAt) === index);
+      .filter((position) => position.filledAt !== null && position.filledAt >= previousClose && position.filledAt <= closeAt)
+      .filter((position, index, all) => all.findIndex((other) => other.stream === position.stream && other.createdAt === position.createdAt) === index);
+
+    const recent = await db.from("trading_signals").select("id")
+      .eq("symbol", "XAUUSD").gte("created_at", new Date(now - DAY).toISOString());
+    if (recent.error) throw new Error("load recent XAUUSD signals: " + recent.error.message);
+    const recentIds = (recent.data ?? []).map((row: { id: string }) => row.id);
+    const recentAnalyses = recentIds.length
+      ? await db.from("signal_analysis").select("details").in("signal_id", recentIds)
+      : { data: [], error: null };
+    if (recentAnalyses.error) throw new Error("load recent signal strategies: " + recentAnalyses.error.message);
+    const dailyCounts = new Map<string, number>();
+    for (const row of recentAnalyses.data ?? []) {
+      const details = (row.details ?? {}) as Record<string, unknown>;
+      const stream = typeof details.strategy === "string" ? details.strategy : "";
+      if (stream) dailyCounts.set(stream, (dailyCounts.get(stream) ?? 0) + 1);
+    }
 
     const createdSignals: string[] = [];
-    let telegram: unknown = "off";
+    const telegram: unknown[] = [];
     for (const candidate of newlyFilled) {
-      const recent = await db.from("trading_signals").select("id", { count: "exact", head: true })
-        .eq("symbol", "XAUUSD").gte("created_at", new Date(now - DAY).toISOString());
-      if (engine.risk.max_signals_per_day && (recent.count ?? 0) >= engine.risk.max_signals_per_day) continue;
-      const filledAt = candidate.filledAt!;
-      const dedupeKey = `XAUUSD:bbr_fvg:M5:entry:${new Date(candidate.createdAt).toISOString()}`;
-      const inserted = await db.from("trading_signals").upsert({
-        symbol: "XAUUSD", direction: candidate.dir === 1 ? "buy" : "sell",
-        entry: candidate.fill, sl: candidate.sl0, tp1: candidate.tp1, tp2: null, tp3: null,
-        status: "active", created_at: new Date(filledAt).toISOString(), dedupe_key: dedupeKey,
-      }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id").maybeSingle();
-      if (inserted.error) throw new Error(`save entry signal: ${inserted.error.message}`);
-      let signalId = inserted.data?.id as string | undefined;
+      const stream = candidate.stream;
+      const dedupeKey = `XAUUSD:${stream}:${candidate.timeframe}:entry:${new Date(candidate.createdAt).toISOString()}`;
+      const { data: existing, error: existingError } = await db.from("trading_signals").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
+      if (existingError) throw new Error("check duplicate signal: " + existingError.message);
+      let signalId = existing?.id as string | undefined;
+
       if (!signalId) {
-        const { data: existing } = await db.from("trading_signals").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
-        signalId = existing?.id as string | undefined;
+        const limit = engine.risk.max_signals_per_day;
+        if (limit && (dailyCounts.get(stream) ?? 0) >= limit) continue;
+        const filledAt = candidate.filledAt!;
+        const inserted = await db.from("trading_signals").insert({
+          symbol: "XAUUSD",
+          direction: candidate.dir === 1 ? "buy" : "sell",
+          entry: candidate.fill,
+          sl: candidate.sl0,
+          tp1: candidate.tp1,
+          tp2: candidate.tp2 ?? null,
+          tp3: candidate.tp3 ?? null,
+          status: "active",
+          created_at: new Date(filledAt).toISOString(),
+          dedupe_key: dedupeKey,
+        }).select("id").single();
+        if (inserted.error) {
+          if (inserted.error.code === "23505") {
+            const { data: duplicate } = await db.from("trading_signals").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
+            signalId = duplicate?.id as string | undefined;
+          } else {
+            throw new Error("save entry signal: " + inserted.error.message);
+          }
+        } else {
+          signalId = inserted.data?.id as string | undefined;
+          dailyCounts.set(stream, (dailyCounts.get(stream) ?? 0) + 1);
+        }
       }
       if (!signalId) continue;
+
       const risk = Math.abs(candidate.fill - candidate.sl0);
       const analysis = await db.from("signal_analysis").upsert({
         signal_id: signalId,
         details: {
-          strategy: "bbr_fvg", strategy_version: strategy.current_version, timeframe: "M5",
-          order_type: "limit", direction: candidate.dir === 1 ? "buy" : "sell",
-          risk_distance: risk, rr: risk > 0 ? Math.abs(candidate.tp1 - candidate.fill) / risk : null,
-          reasons: candidate.reasons, session: candidate.session,
+          strategy: stream,
+          strategies: candidate.strategies,
+          strategy_version: strategyState.versions[stream] ?? null,
+          strategy_versions: Object.fromEntries(candidate.strategies.map((key) => [key, strategyState.versions[key] ?? null])),
+          timeframe: candidate.timeframe,
+          order_type: candidate.type,
+          direction: candidate.dir === 1 ? "buy" : "sell",
+          risk_distance: risk,
+          rr: risk > 0 ? Math.abs(candidate.tp1 - candidate.fill) / risk : null,
+          reasons: candidate.reasons,
+          session: candidate.session,
           setup_created_at: new Date(candidate.createdAt).toISOString(),
-          entry_filled_at: new Date(filledAt).toISOString(), entry_confirmed: true,
+          entry_filled_at: new Date(candidate.filledAt!).toISOString(),
+          entry_confirmed: true,
         },
       }, { onConflict: "signal_id" });
-      if (analysis.error) throw new Error(`save entry analysis: ${analysis.error.message}`);
+      if (analysis.error) throw new Error("save entry analysis: " + analysis.error.message);
+
       if (controls.telegram) {
-        const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`, {
-          method: "POST", headers: { "content-type": "application/json", "x-machine-secret": secret },
-          body: JSON.stringify({ action: "signal", signal_id: signalId }),
-          signal: AbortSignal.timeout(20_000),
-        });
-        telegram = await response.json().catch(() => ({ ok: false, status: response.status }));
+        try {
+          const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`, {
+            method: "POST", headers: { "content-type": "application/json", "x-machine-secret": secret },
+            body: JSON.stringify({ action: "signal", signal_id: signalId }),
+            signal: AbortSignal.timeout(20_000),
+          });
+          telegram.push({ signal_id: signalId, ...(await response.json().catch(() => ({ ok: false, status: response.status }))) });
+        } catch (error) {
+          telegram.push({ signal_id: signalId, ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
       }
       createdSignals.push(signalId);
     }
 
-    const result = createdSignals.length ? "entry_confirmed" : newSetup ? "setup_found_waiting_entry" : "no_new_setup_or_entry";
+    const result = createdSignals.length ? "entry_confirmed" : newSetups.length ? "setup_found_waiting_entry" : "no_new_setup_or_entry";
+    const setupCounts = Object.fromEntries(Object.entries(run.state.counts).filter(([key]) => key.endsWith(":setups")));
+    const setupChecks = strategyKeys.includes("bbr_fvg") ? bbrSetupDiagnostics(entry) : null;
     await heartbeat(db, "signal_scanner", "ok", {
-      result, signal_ids: createdSignals, setup_candle: newSetup ? latest.t : null,
-      last_bar: latest.t, setups_seen: run.state.counts["bbr_fvg:setups"] ?? 0,
-      setup_alert: setupAlert, setup_checks: setupChecks, telegram,
+      result, signal_ids: createdSignals, setup_candle: newSetups.length ? latest.t : null,
+      last_bar: latest.t, enabled_strategies: strategyKeys, setups_seen: setupCounts,
+      setup_alerts: setupAlerts, setup_checks: setupChecks, telegram,
     });
-    return { status: result, signal_ids: createdSignals, setup_alert: setupAlert, telegram, last_bar: latest.t };
+    return { status: result, signal_ids: createdSignals, setup_alerts: setupAlerts, telegram, enabled_strategies: strategyKeys, last_bar: latest.t };
   } finally {
     await db.rpc("machine_unlock", { p_name: "signal_scanner" });
   }

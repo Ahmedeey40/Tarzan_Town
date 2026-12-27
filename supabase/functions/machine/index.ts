@@ -1,6 +1,6 @@
 // The XAUUSD Trading Machine engine, as a Supabase Edge Function.
 import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
-import { dueTimeframes, storeWindow } from "./lib/biquote.ts";
+import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import { runSegment, newState } from "./engine/backtest.ts";
 import type { NewsEvent } from "./engine/types.ts";
@@ -41,7 +41,15 @@ async function marketData(db: DB, now: Date) {
     const stored: Record<string, number> = {};
     for (const tf of dueTimeframes(now)) stored[tf] = (await storeWindow(db, "XAUUSD", tf)).received;
     await markSource(db, "biquote.io", null);
-    await heartbeat(db, "market_data", "ok", { stored, at: now.toISOString() });
+    let historyBackfill: Record<string, number> = {};
+    try {
+      historyBackfill = await ensureScannerHistory(db, now);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await heartbeat(db, "history_backfill", "warning", { error: message, at: now.toISOString() });
+      await log(db, "history_backfill", "warning", message).catch(() => {});
+    }
+    await heartbeat(db, "market_data", "ok", { stored, history_backfill: historyBackfill, at: now.toISOString() });
     return "ok";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -51,6 +59,30 @@ async function marketData(db: DB, now: Date) {
   } finally {
     await db.rpc("machine_unlock", { p_name: "market_data" });
   }
+}
+
+
+/** Gradually fill the scanner's M5/H1/H4 warm-up history from bounded BiQuote ranges. */
+async function ensureScannerHistory(db: DB, now: Date) {
+  const summary: Record<string, number> = {};
+  for (const tf of ["M5", "H1", "H4"] as const) {
+    const chunks = rangeChunks(tf, now.getTime() - 14 * DAY, now.getTime());
+    const missing: typeof chunks = [];
+    for (const chunk of chunks) {
+      const { data: found, error } = await db.from("market_chunks").select("day_from")
+        .eq("symbol", "XAUUSD").eq("tf", tf).eq("source", "biquote")
+        .eq("day_from", chunk.from.slice(0, 10)).maybeSingle();
+      if (error) throw new Error("history marker lookup " + tf + ": " + error.message);
+      if (!found) missing.push(chunk);
+    }
+    // One range per timeframe per tick keeps cron work bounded and resumes on the next tick.
+    const chunk = missing[0];
+    if (!chunk) { summary[tf] = 0; continue; }
+    const result = await storeRange(db, "XAUUSD", chunk);
+    summary[tf] = result.received;
+  }
+  await heartbeat(db, "history_backfill", "ok", { at: now.toISOString(), stored: summary, window_days: 14 });
+  return summary;
 }
 
 

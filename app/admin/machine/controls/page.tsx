@@ -1,4 +1,5 @@
-import { BtcSettingsPanel, ControlsPanel, SettingForm } from "@/components/admin/machine-forms";
+import { ControlsPanel, SettingForm } from "@/components/admin/machine-forms";
+import { BtcSettingsPanel } from "@/components/admin/machine/btc-settings-panel";
 import { PageTitle, Panel } from "@/components/admin/machine-ui";
 import { machineAdmin } from "@/lib/machine/admin-data";
 import { getT } from "@/lib/locale";

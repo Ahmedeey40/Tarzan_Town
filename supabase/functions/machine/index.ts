@@ -220,7 +220,7 @@ async function syncNewsCalendar(db: DB, now: number): Promise<{ status: "fresh" 
           actual: asText(item.actual), forecast: asText(item.forecast), previous: asText(item.previous),
           revised_previous: asText(item.revisedPrevious ?? item.revised_previous),
           event_id: asText(item.eventId ?? item.event_id),
-          time_mode: asText(item.timeMode ?? item.time_mode) ?? "unknown",
+          time_mode: String(item.timeMode ?? item.time_mode ?? "unknown").toLowerCase(),
           source: "BiQuote", published_at: nowIso,
         });
       }

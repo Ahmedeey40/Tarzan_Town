@@ -6,6 +6,34 @@ import { must, type DB } from "./db.ts";
 export const SOURCE = "biquote";
 const BASE = () => Deno.env.get("BIQUOTE_BASE") ?? "https://biquote.io";
 const INTERVAL: Record<TF, string> = { M1: "1m", M5: "5m", M15: "15m", M30: "30m", H1: "1h", H4: "4h", D1: "1d" };
+const RANGE_MS: Record<TF, number> = {
+  M1: 12 * 60 * 60_000,
+  M5: 3 * 86_400_000,
+  M15: 10 * 86_400_000,
+  M30: 20 * 86_400_000,
+  H1: 30 * 86_400_000,
+  H4: 30 * 86_400_000,
+  D1: 30 * 86_400_000,
+};
+
+export interface RangeChunk {
+  tf: TF;
+  from: string;
+  to: string;
+}
+
+/** Stable UTC-aligned date ranges for historical OHLC requests. */
+export function rangeChunks(tf: TF, from: number, to: number): RangeChunk[] {
+  const size = RANGE_MS[tf];
+  const out: RangeChunk[] = [];
+  for (let start = Math.floor(from / size) * size; start < to; start += size) {
+    const end = Math.min(start + size, to);
+    const rangeFrom = Math.max(start, from);
+    if (end > rangeFrom) out.push({ tf, from: new Date(rangeFrom).toISOString(), to: new Date(end).toISOString() });
+  }
+  return out;
+}
+
 
 interface Bar {
   openTime: string;
@@ -33,6 +61,37 @@ export async function storeWindow(db: DB, symbol: string, tf: TF): Promise<{ rec
   const newest = rows.reduce<string | null>((best, r) => (!best || r.t > best ? r.t : best), null);
   return { received: rows.length, newest };
 }
+
+/**
+ * Fetch a bounded historical range using BiQuote's documented from/to parameters.
+ * The live endpoint is a rolling window and cannot fill multi-week backtest gaps by itself.
+ */
+export async function storeRange(db: DB, symbol: string, chunk: RangeChunk): Promise<{ received: number; newest: string | null }> {
+  const url = new URL(`${BASE()}/api/${encodeURIComponent(symbol)}/ohlc`);
+  url.searchParams.set("interval", INTERVAL[chunk.tf]);
+  url.searchParams.set("from", chunk.from);
+  url.searchParams.set("to", chunk.to);
+  url.searchParams.set("limit", "1000");
+  const response = await fetch(url, { headers: { "user-agent": "TarzanTown-XAUUSD-Machine/1 (historical range)" }, signal: AbortSignal.timeout(20_000) });
+  if (response.status === 429) throw new Error(`biquote rate limit for ${chunk.tf}; retry after ${response.headers.get("retry-after") ?? "60"} seconds`);
+  if (!response.ok) throw new Error(`biquote ${response.status} for ${chunk.tf} range ${chunk.from} to ${chunk.to}`);
+  const body = await response.json() as { bars?: Bar[] };
+  if (!Array.isArray(body.bars)) throw new Error(`biquote returned an invalid ${chunk.tf} historical response`);
+  const fromMs = Date.parse(chunk.from), toMs = Date.parse(chunk.to);
+  const rows = body.bars
+    .filter((b) => !b.isOpen && [b.open, b.high, b.low, b.close].every(Number.isFinite) && b.high >= b.low && Number.isFinite(Date.parse(b.openTime)))
+    .map((b) => ({ symbol, tf: chunk.tf, source: SOURCE, t: new Date(Date.parse(b.openTime)).toISOString(), o: b.open, h: b.high, l: b.low, c: b.close, v: b.tickVolume ?? 0, sp: 0 }))
+    .filter((r) => Date.parse(r.t) >= fromMs && Date.parse(r.t) < toMs);
+  for (let k = 0; k < rows.length; k += 1000) {
+    await must(db.from("market_candles").upsert(rows.slice(k, k + 1000), { onConflict: "symbol,tf,t", ignoreDuplicates: true }), "store historical biquote candles");
+  }
+  const dayFrom = chunk.from.slice(0, 10);
+  const dayTo = new Date(Math.max(fromMs, toMs - 1)).toISOString().slice(0, 10);
+  await must(db.from("market_chunks").upsert({ symbol, tf: chunk.tf, source: SOURCE, day_from: dayFrom, day_to: dayTo, rows: rows.length }, { onConflict: "symbol,tf,source,day_from" }), "store biquote range marker");
+  const newest = rows.reduce<string | null>((best, r) => (!best || r.t > best ? r.t : best), null);
+  return { received: rows.length, newest };
+}
+
 
 /** Which timeframes to refresh this minute: M1 every minute, M5–M30 every 5 minutes, H1–D1 every 15 minutes. */
 export function dueTimeframes(now: Date): TF[] {

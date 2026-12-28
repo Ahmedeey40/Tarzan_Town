@@ -79,3 +79,26 @@ expected to break.
 
 **TSC-2 changes rule 7 only:** opposite liquidity = unbroken **context timeframe** swings and the **previous week** high
 (sells: low). Everything else, the variants, the test plan and the acceptance rule stay exactly as above.
+
+## TSC-2 result and TSC-3 (2026-12-28, written before testing TSC-3)
+
+TSC-2 failed on the training period (2017–2021): all 8 variants negative (profit factor 0.27–0.80). Validation and
+out-of-sample were not used. Rejected.
+
+**TSC-3 rules (buy; sell is the mirror). No variants — one fixed rule set:**
+
+1. **Market condition (Dow structure).** On D1 and on H4 the last two confirmed swing highs are rising and the last two
+   confirmed swing lows are rising, and the last close is above the last confirmed swing low.
+2. **Pullback.** Within the last 10 entry candles there are at least 3 candles in a row each with a lower high than the
+   one before (a counter-move), and the lowest low of those 10 candles stayed above the last confirmed H4 swing low.
+3. **Confirmation.** The candle closes above the highest high of the previous 3 candles; the previous candle had not
+   already done so (first break only).
+4. **Stop.** Below the lowest low of the 10 candles and the signal candle, minus 0.1 × ATR (0.5–3 × ATR allowed).
+5. **Room.** The nearest major opposite liquidity (unbroken D1/H4 context swings, previous week high) is at least the
+   target away; otherwise NO TRADE.
+6. **Targets.** SCALP: M30 entries (H4 setup, D1 context), single 2R. NORMAL: H1 entries (H4, D1), single 3R.
+7. Costs ≤ 5% of risk, duplicates, invalidation, time limits and entry as in TSC-1.
+
+Test plan and acceptance: unchanged (train → validation → out-of-sample, both latter PF ≥ 1.10 and net R > 0, DD ≤ 25R,
+≥ 30 trades per segment). **Honest caveat:** TSC-3 borrows the shape of Machine 1's Trend Pullback, whose full-period
+results were already seen, so its later segments are not a fully blind test.

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { OctagonX, Plus, Trash2 } from "lucide-react";
 import {
   connectNowPayments, connectTelegramBot, createBacktestJob, deleteBacktestJob, emergencyStop, moveBacktestJob, reviewPayment, saveMachineSetting,
-  saveStrategyVersion, sendTelegramTest, setStrategyEnabled, startMachineBacktest, subscriptionAction, type Result,
+  saveStrategyVersion, sendTelegramTest, setMachineRunning, setStrategyEnabled, startMachineBacktest, subscriptionAction, type Result,
 } from "@/app/admin/machine/actions";
 import { TIMEFRAMES } from "@/lib/machine/settings";
 import { HISTORY_START } from "@/lib/machine/strategy-rules";
@@ -298,6 +298,19 @@ export function JobForm({ strategies, labels }: {
     </form>
   );
 }
+/** The one 24/7 switch on the machine overview. */
+export function MachineSwitch({ on, labels }: { on: boolean; labels: L }) {
+  const { pending, state, run } = useAction();
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {on
+        ? <button type="button" disabled={pending} onClick={() => { if (window.confirm(labels.confirmOff)) run(() => setMachineRunning(false)); }} className="btn-ghost btn-sm"><OctagonX size={14} /> {labels.off}</button>
+        : <button type="button" disabled={pending} onClick={() => run(() => setMachineRunning(true))} className="btn-primary btn-sm">{labels.on}</button>}
+      <Status state={state} />
+    </div>
+  );
+}
+
 /** Admin chooses only the period; the machine picks the strategies, timeframes and settings itself. */
 export function MachineBacktestForm({ labels }: { labels: L }) {
   const today = new Date().toISOString().slice(0, 10);

@@ -34,6 +34,23 @@ export async function saveMachineSetting(key: string, value: unknown): Promise<R
   return done("/admin/machine/controls", t("common.saved"));
 }
 
+/** One switch, SignalNest style: "Shid 24/7" turns the machine, its scanner and live signals on; "Dami" turns them off.
+ *  Telegram, alerts and backtests keep their own switches. */
+export async function setMachineRunning(on: boolean): Promise<Result> {
+  const { t } = getT();
+  const admin = await adminDb();
+  if (!admin) return fail(t("common.error"));
+  const { data: row, error: readError } = await admin.db.from("machine_settings").select("value").eq("key", "controls").maybeSingle();
+  if (readError) return fail(t("common.error"), readError);
+  const value = { ...DEFAULT_SETTINGS.controls, ...((row?.value ?? {}) as object), master: on, auto: on, scanner: on, signals: on };
+  const parsed = SETTING_SCHEMAS.controls.safeParse(value);
+  if (!parsed.success) return fail(t("common.error"));
+  const { error } = await admin.db.from("machine_settings").upsert({ key: "controls", value: parsed.data });
+  if (error) return fail(t("common.error"), error);
+  revalidatePath("/admin/machine/controls");
+  return done("/admin/machine", t("common.saved"));
+}
+
 export async function emergencyStop(): Promise<Result> {
   const { t } = getT();
   const admin = await adminDb();

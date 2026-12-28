@@ -10,7 +10,7 @@ Deno.serve(async (request) => {
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   const { data: ok } = await db.rpc("machine_cron_ok", { p_secret: request.headers.get("x-machine-secret") ?? "" });
   if (ok !== true) return json({ ok: false }, 401);
-  const { message, audience } = (await request.json().catch(() => ({}))) as { message?: string; audience?: string };
+  const { message, audience, machine } = (await request.json().catch(() => ({}))) as { message?: string; audience?: string; machine?: string };
   if (!message || message.length > 3500) return json({ ok: false, code: "bad_request" }, 400);
 
   const { data: admins, error } = await db.from("profiles").select("id").in("role", ["admin", "super_admin"]);
@@ -31,6 +31,11 @@ Deno.serve(async (request) => {
         : { data: [], error: null };
       if (productError) return json({ ok: false, code: "product_lookup_failed" }, 500);
       const machineProducts = new Set((products ?? []).map((p) => p.id as string));
+      // A machine's notes go only to that machine's subscribers (each machine is its own product).
+      if (machine) {
+        const { data: row } = await db.from("machines").select("product_id").eq("key", machine).maybeSingle();
+        if (row?.product_id) for (const id of [...machineProducts]) if (id !== row.product_id) machineProducts.delete(id);
+      }
       const machinePlans = new Set((plans ?? []).filter((p) => machineProducts.has(p.product_id as string)).map((p) => p.id as string));
       for (const s of subs ?? []) if (machinePlans.has(s.plan_id as string)) people.add(s.user_id as string);
     }

@@ -206,7 +206,7 @@ BEGIN
         url := 'https://eqfirqjocypheknktmos.supabase.co/functions/v1/machine-status',
         headers := jsonb_build_object('content-type', 'application/json',
           'x-machine-secret', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'machine_cron_secret')),
-        body := jsonb_build_object('message', msg, 'audience', 'members'));
+        body := jsonb_build_object('message', msg, 'audience', 'members', 'machine', s.machine_key));
     END LOOP;
     n := n + 1;
   END LOOP;

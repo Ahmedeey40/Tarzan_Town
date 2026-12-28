@@ -535,7 +535,11 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
     if (error) return json({ ok: false, code: "machine_product_lookup_failed" }, 500);
     for (const row of (data ?? []) as { id: string }[]) machineProductIds.add(row.id);
   }
-  const machinePlanIds = new Set(machinePlanRows.filter((row) => machineProductIds.has(row.product_id)).map((row) => row.id));
+  // Each machine is its own product: a signal goes only to subscribers of that machine's product (admins always).
+  const { data: machineRow, error: machineError } = await db.from("machines").select("product_id").eq("key", String(signal.machine_key ?? "trend")).maybeSingle();
+  if (machineError && !/machines/.test(String(machineError.message))) return json({ ok: false, code: "machine_lookup_failed" }, 500);
+  const machineProduct = (machineRow?.product_id as string | undefined) ?? null;
+  const machinePlanIds = new Set(machinePlanRows.filter((row) => machineProductIds.has(row.product_id) && (!machineProduct || row.product_id === machineProduct)).map((row) => row.id));
   const machineSubscriberIds = subscriptions
     .filter((row) => machinePlanIds.has(row.plan_id))
     .map((row) => row.user_id);

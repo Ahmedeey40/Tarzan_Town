@@ -24,3 +24,14 @@ Four variants: bias A/B × target 3R/4R. XAUUSD train 2017-01-19 → 2021-12-31 
 factor (≥ 30 trades, positive). It then runs once on validation 2022–2023 and out-of-sample 2024-01 → 2026-10.
 Acceptance: both net R > 0, PF ≥ 1.10, drawdown ≤ 25R, and at least 20 trades per segment (H4 trades less often).
 BTCUSD then runs the chosen variant unchanged (2021-03 → 2026-12) and must not lose.
+
+## Result (2026-12-28)
+
+Train 2017–2021 (XAUUSD H4): bias A 3R PF 0.90 (−4.3R), bias A 4R PF 0.98 (−0.7R), bias B 3R PF 1.04 (+1.4R),
+**bias B 4R PF 1.14 (+5.0R, 92 trades) — selected.**
+
+| H4S-1 bias B 4R | Validation 2022–2023 | Out-of-sample 2024-01 → 2026-10 |
+|---|---|---|
+| XAUUSD | 38 trades, PF 0.67, −6.6R | 59 trades, PF 1.30, +8.0R |
+
+Validation is negative: **H4S-1 is rejected for customer signals.**

@@ -20,7 +20,8 @@ SELECT 'structure', p.id,
     jsonb_build_object('version', 'TSC-2', 'result', 'rejected', 'reason', 'Training period 2017-2021 negative for all 8 variants (profit factor 0.27-0.80). Validation and out-of-sample were not used.'),
     jsonb_build_object('version', 'TSC-3', 'result', 'rejected', 'reason', 'Dow-structure trend + pullback + 3-candle break: training 2017-2021 SCALP PF 0.99 (-0.1R, 41 trades), NORMAL PF 0.77 (-5.9R, 38 trades). Validation and out-of-sample were not used.'),
     jsonb_build_object('version', 'SMC-LAB-1', 'result', 'rejected', 'reason', 'Five SMC models from the owner''s chart (sweep+MSS+FVG, OB+OTE, SFP, Asian sweep, breaker). Train: none had 30+ positive trades; follow-up of models 1 and 5 lost in validation 2022-2023 (-4.7R, -5.9R).'),
-    jsonb_build_object('version', 'PRS-1', 'result', 'rejected', 'reason', 'Premium/discount range structure, no indicators. Train 2017-2021 slightly positive (PF 1.06 / 1.02), validation 2022-2023 negative (-14.6R / -12.0R), out-of-sample 2024-2026 positive (+37.2R / +51.1R), BTCUSD negative (-34.5R / -27.1R).')),
+    jsonb_build_object('version', 'PRS-1', 'result', 'rejected', 'reason', 'Premium/discount range structure, no indicators. Train 2017-2021 slightly positive (PF 1.06 / 1.02), validation 2022-2023 negative (-14.6R / -12.0R), out-of-sample 2024-2026 positive (+37.2R / +51.1R), BTCUSD negative (-34.5R / -27.1R).'),
+    jsonb_build_object('version', 'H4S-1', 'result', 'rejected', 'reason', 'H4 swing structure, D1 bias, no indicators. Train 2017-2021 best variant PF 1.14 (+5.0R, 92 trades); validation 2022-2023 PF 0.67 (-6.6R); out-of-sample 2024-2026 PF 1.30 (+8.0R).')),
     'rules', 'docs/machine/strategy-tsc1.md'),
   '{"master": false, "xauusd": true, "btcusd": true, "scalp": true, "normal": true, "telegram": true}'::jsonb, 2
 FROM public.products p WHERE p.slug = 'structure-machine'

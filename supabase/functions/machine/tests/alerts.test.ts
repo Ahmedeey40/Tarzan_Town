@@ -5,12 +5,12 @@ const MIN = 60_000;
 const OPEN = Date.parse("2026-12-27T23:00:00Z"); // Sunday 18:00 New York
 
 /** Run the alert logic once a minute; `at(minute)` gives the machine state of that minute. */
-function run(minutes: number, at: (m: number) => { issues?: HealthIssue[]; condition?: MarketCondition; phase?: "open" | "closed" }, start: AlertMemory = EMPTY_MEMORY) {
+function run(minutes: number, at: (m: number) => { issues?: HealthIssue[]; condition?: MarketCondition; phase?: "open" | "closed" }, start: AlertMemory = EMPTY_MEMORY, marketNotes = false) {
   let memory = start;
   const sent: { minute: number; key: string; text: string }[] = [];
   for (let m = 0; m < minutes; m++) {
     const x = at(m);
-    const r = decideAlerts(memory, { phase: x.phase ?? "open", issues: x.issues ?? [], condition: x.condition ?? "normal", now: OPEN + m * MIN });
+    const r = decideAlerts(memory, { phase: x.phase ?? "open", issues: x.issues ?? [], condition: x.condition ?? "normal", now: OPEN + m * MIN, marketNotes });
     memory = readMemory(JSON.parse(JSON.stringify(r.memory))); // stored as JSON in worker_heartbeats.info
     for (const s of r.messages) sent.push({ minute: m, key: s.state_key, text: s.text });
   }
@@ -43,10 +43,15 @@ Deno.test("health messages keep at least 15 minutes apart", () => {
   assert(sent.length <= 180 / 15);
 });
 
-Deno.test("market notes need 15 minutes and come at most once an hour", () => {
-  const flicker = run(240, (m) => ({ condition: m % 10 < 5 ? "heavy" : "normal" }));
+Deno.test("market notes are off by default: the session messages carry the market picture", () => {
+  const { sent } = run(240, (m) => ({ condition: m >= 20 && m < 120 ? "heavy" : "range" }));
+  assertEquals(sent.length, 0);
+});
+
+Deno.test("market notes, when switched on, need 15 minutes and come at most once an hour", () => {
+  const flicker = run(240, (m) => ({ condition: m % 10 < 5 ? "heavy" : "normal" }), EMPTY_MEMORY, true);
   assertEquals(flicker.sent.length, 0);
-  const steady = run(240, (m) => ({ condition: m >= 20 && m < 50 ? "heavy" : m >= 50 && m < 70 ? "range" : "normal" }));
+  const steady = run(240, (m) => ({ condition: m >= 20 && m < 50 ? "heavy" : m >= 50 && m < 70 ? "range" : "normal" }), EMPTY_MEMORY, true);
   assertEquals(steady.sent.map((s) => [s.minute, s.key]), [[35, "market:heavy"], [95, "market:normal"]]);
 });
 
@@ -60,7 +65,7 @@ Deno.test("no alerts in the first 15 minutes after the open, and the close reset
 });
 
 Deno.test("missing data does not also send market notes", () => {
-  const { sent } = run(120, (m) => ({ issues: m >= 20 ? ["no_fresh_data"] : [], condition: "range" }));
+  const { sent } = run(120, (m) => ({ issues: m >= 20 ? ["no_fresh_data"] : [], condition: "range" }), EMPTY_MEMORY, true);
   assertEquals(sent.map((s) => [s.minute, s.key]), [[25, "no_fresh_data"]]);
 });
 

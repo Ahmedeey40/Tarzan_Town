@@ -11,7 +11,10 @@ export async function machineAdmin() {
     admin.db.from("worker_heartbeats").select("*").order("worker"),
   ]);
   const heartbeats = (workers.data ?? []) as { worker: string; status: string; last_seen: string; info: Record<string, unknown> }[];
-  const fresh = (beat: { last_seen: string }) => Date.now() - new Date(beat.last_seen).getTime() < 3 * 60 * 1000;
+  // The XAUUSD scanner writes only when a new M5 candle has closed (every 5 minutes), so it is offline only after two
+  // missed scans (11 minutes, as in the machine's own alerts). The news calendar refreshes every 30 minutes.
+  const window = (worker: string) => (worker === "signal_scanner" ? 11 : worker === "news_calendar" ? 35 : 3) * 60 * 1000;
+  const fresh = (beat: { worker?: string; last_seen: string }) => Date.now() - new Date(beat.last_seen).getTime() < window(beat.worker ?? "");
   return { ...admin, settings: readSettings(settings.data), heartbeats, fresh, online: (name: string) => heartbeats.some((beat) => beat.worker === name && fresh(beat)) };
 }
 

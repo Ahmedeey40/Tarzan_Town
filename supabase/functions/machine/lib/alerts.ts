@@ -9,8 +9,8 @@
  * - A machine problem is announced only after it has lasted CONFIRM_MS; "recovered" only after a
  *   warning was sent and the machine has been healthy for CONFIRM_MS. At most one health message
  *   every HEALTH_GAP_MS.
- * - Market conditions (heavy, range, unusual) are a separate short note: the condition must last
- *   MARKET_CONFIRM_MS, and at most one note every MARKET_GAP_MS.
+ * - Market conditions (heavy, range, unusual) are off by default: the session messages carry the market picture
+ *   (SignalNest style). With marketNotes on, a condition must last MARKET_CONFIRM_MS, at most one note every MARKET_GAP_MS.
  * - No alerts in the first OPEN_GRACE_MS after the market opens (data needs a few minutes).
  * - When the market closes everything resets quietly, so the next open does not "recover" anything.
  */
@@ -38,7 +38,7 @@ export type AlertMemory = {
   opened_at: number | null;
 };
 
-export type AlertInput = { phase: "open" | "break" | "closed"; issues: HealthIssue[]; condition: MarketCondition; now: number };
+export type AlertInput = { phase: "open" | "break" | "closed"; issues: HealthIssue[]; condition: MarketCondition; now: number; marketNotes?: boolean };
 export type AlertMessage = { state_key: string; text: string };
 
 export const EMPTY_MEMORY: AlertMemory = {
@@ -117,7 +117,7 @@ export function decideAlerts(previous: AlertMemory, input: AlertInput): { memory
   }
 
   // Market condition: a separate, slower note. Not while the data itself is missing.
-  if (!issues.includes("no_fresh_data") && !issues.includes("market_data_warning")) {
+  if (input.marketNotes === true && !issues.includes("no_fresh_data") && !issues.includes("market_data_warning")) {
     const cond = input.condition;
     if (cond === memory.market) {
       memory.market_pending = null; memory.market_pending_since = null;

@@ -31,3 +31,17 @@ acceptance: both net R > 0, PF ≥ 1.10, drawdown ≤ 25R, ≥ 30 trades per seg
 
 **Honest caveat:** PRS has the same shape as Machine 1's Trend Pullback (trend → pullback → break of the last 3 candles),
 whose full-period results were seen; only its trend and pullback definitions differ (price ranges instead of EMAs).
+
+## Result (2026-12-28)
+
+Train selection (2017–2021): PRS-A for both classifications (SCALP PF 1.06, +5.3R, 161 trades; NORMAL PF 1.02, +2.0R,
+165 trades). PRS-B: SCALP PF 1.00, NORMAL PF 0.87.
+
+| PRS-A | Validation 2022–2023 | Out-of-sample 2024-01 → 2026-10 |
+|---|---|---|
+| XAUUSD SCALP M30 2R | 146 trades, PF 0.84, −14.6R | 262 trades, PF 1.26, +37.2R |
+| XAUUSD NORMAL H1 3R | 109 trades, PF 0.84, −12.0R | 142 trades, PF 1.62, +51.1R |
+
+BTCUSD unchanged (2021-03 → 2026-12): SCALP −34.5R (PF 0.85), NORMAL −27.1R (PF 0.88).
+Validation is negative and BTCUSD loses: **PRS-1 is rejected for customer signals.** Its profit comes almost only from
+2025–2026; drawdowns 31–37R.

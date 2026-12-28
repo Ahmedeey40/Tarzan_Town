@@ -301,7 +301,7 @@ Deno.test("trend pullback: one fixed target, everything closes there, no break-e
 
 Deno.test("old strategies are gone: only Trend Pullback and the TSC research model are built", async () => {
   const { STRATEGIES } = await import("../engine/strategies/index.ts");
-  assertEquals(STRATEGIES.map((s) => s.key), ["trend_pullback", "tsc", "smc_lab", "prs"]);
+  assertEquals(STRATEGIES.map((s) => s.key), ["trend_pullback", "tsc", "smc_lab", "prs", "swing"]);
 });
 
 Deno.test("no look-ahead: Machine 2 research models (SMC lab 1-5) give the same settled trades with or without later data", () => {
@@ -327,5 +327,20 @@ Deno.test("no look-ahead: Machine 2 PRS (A and B) gives the same settled trades 
       const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.createdAt}|${t.position.dir}|${t.r}`);
       assertEquals(settled(part.trades), settled(full.trades), `room ${room} ${tf}`);
     }
+  }
+});
+
+Deno.test("no look-ahead: Machine 2 H4 swing (bias A and B) gives the same settled trades with or without later data", () => {
+  const cut = Date.parse("2017-09-01T00:00:00Z");
+  for (const bias of ["A", "B"]) {
+    const go = (data: ReturnType<typeof frames>) => runSegment({
+      entry: data.H4, setup: data.D1, context: data.D1, from: data.H4.t[0], to: Infinity, strategies: ["swing"], params: { swing: { bias } },
+      settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null } }, news: [],
+      costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 120, final: true, state: newState(),
+    });
+    const full = go(frames(m5));
+    const part = go(frames(slice(m5, 0, cut)));
+    const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 2 * 86_400_000).map((t) => `${t.position.createdAt}|${t.position.dir}|${t.r}`);
+    assertEquals(settled(part.trades), settled(full.trades), `bias ${bias}`);
   }
 });

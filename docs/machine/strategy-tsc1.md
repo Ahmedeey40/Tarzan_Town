@@ -69,3 +69,13 @@ Stops are checked before targets inside a candle (conservative); on the fill can
 
 **Acceptance (fixed in advance):** validation and out-of-sample both net R > 0 and profit factor ≥ 1.10, maximum drawdown
 ≤ 25R, at least 30 trades per segment for XAUUSD. A classification that fails is not activated.
+
+## TSC-1 result and TSC-2 (2026-12-28)
+
+TSC-1 failed the sample rule before any profit was looked at: XAUUSD NORMAL H1 produced 7 trades in 2017–2026 and SCALP
+M30 55. A count-only funnel (no results) showed rule 7 removed 94% of NORMAL setups (348 → 21): it treated the setup
+timeframe's last swing high and the previous day high as barriers, although in a continuation trade those are the levels
+expected to break.
+
+**TSC-2 changes rule 7 only:** opposite liquidity = unbroken **context timeframe** swings and the **previous week** high
+(sells: low). Everything else, the variants, the test plan and the acceptance rule stay exactly as above.

@@ -10,7 +10,7 @@ import { STRATEGY_RULES, TIMEFRAME_LADDER } from "@/lib/machine/strategy-rules";
 export const dynamic = "force-dynamic";
 
 type Summary = {
-  trades: number; win_rate: number; profit_factor: number | null; total_r: number; expectancy_r: number; risk_reward_ratio: number | null; max_drawdown_r: number;
+  trades: number; win_rate: number; profit_factor: number | null; total_r: number; expectancy_r: number; risk_reward_ratio: number | null; planned_rr?: number | null; max_drawdown_r: number;
   wins: number; losses: number; breakeven: number; longest_losing_streak: number; avg_hold_minutes: number; total_usd?: number | null;
   avg_win_r?: number; avg_loss_r?: number; longest_winning_streak?: number; tp1_hits?: number; tp2_hits?: number; tp3_hits?: number; sl_hits?: number;
 };
@@ -161,7 +161,7 @@ export default async function BacktestReport({ params, searchParams }: { params:
             {(metrics.equity[stream] ?? []).length >= 2 ? <EquityChart points={metrics.equity[stream]} label={t("m.equity")} /> : <Empty text={s.trades === 0 ? t("m.noTradesStream") : t("m.noResults")} />}
           </Panel>
           <Panel title={t("m.streams")} note={t("m.streamsNote")}>
-            <Table head={[t("m.stream"), t("m.trades"), t("m.winRate"), t("m.profitFactor"), t("m.totalR"), t("m.expectancy"), t("m.maxDd"), t("m.streak"), ""]}>
+            <Table head={[t("m.stream"), t("m.trades"), t("m.winRate"), t("m.profitFactor"), t("m.totalR"), lang === "so" ? "RR-ka strategy-ga" : lang === "ar" ? "عائد الاستراتيجية" : "Strategy RR", t("m.expectancy"), t("m.maxDd"), t("m.streak"), ""]}>
               {Object.entries(metrics.streams).map(([name, row]) => (
                 <tr key={name} className={name === stream ? "bg-white/[0.04]" : ""}>
                   <Td className="font-semibold text-white">{name}</Td>
@@ -169,6 +169,7 @@ export default async function BacktestReport({ params, searchParams }: { params:
                   <Td>{row.win_rate}%</Td>
                   <Td>{pf(row.profit_factor)}</Td>
                   <Td><Pill tone={rTone(row.total_r)}>{row.total_r.toFixed(2)}</Pill></Td>
+                  <Td className="font-mono text-xs">{row.planned_rr == null ? "—" : `1:${row.planned_rr.toFixed(2)}`}</Td>
                   <Td>{row.expectancy_r.toFixed(3)}</Td>
                   <Td>{row.max_drawdown_r.toFixed(2)}</Td>
                   <Td>{row.longest_losing_streak}</Td>
@@ -239,7 +240,7 @@ export default async function BacktestReport({ params, searchParams }: { params:
                   <Td className="font-mono text-xs">{Number(trade.entry).toFixed(job.symbol === "XAUUSD" ? 2 : 4)}</Td>
                   <Td className="font-mono text-xs">{Number(trade.sl).toFixed(job.symbol === "XAUUSD" ? 2 : 4)}</Td>
                   <Td className="font-mono text-xs">{[trade.tp1, trade.tp2, trade.tp3].map((v) => (v === null ? "—" : Number(v).toFixed(job.symbol === "XAUUSD" ? 2 : 4))).join(" / ")}</Td>
-                  <Td className="font-mono text-xs">{trade.tp2 === null ? "—" : `1:${(Math.abs(Number(trade.tp2) - Number(trade.entry)) / Math.max(Math.abs(Number(trade.entry) - Number(trade.sl)), 1e-9)).toFixed(2)}`}</Td>
+                  <Td className="font-mono text-xs">{(trade.tp3 ?? trade.tp2) === null ? "—" : `1:${(Math.abs(Number(trade.tp3 ?? trade.tp2) - Number(trade.entry)) / Math.max(Math.abs(Number(trade.entry) - Number(trade.sl)), 1e-9)).toFixed(2)}`}</Td>
                   <Td>
                     <span className="text-xs">{trade.outcome === "time" ? t("m.out_time") : trade.outcome === "open" ? t("m.out_open") : (trade.outcome ?? "").toUpperCase()}</span>
                     {trade.explanation && <span className="mt-1 block max-w-md text-xs leading-5 text-muted">{trade.explanation}</span>}

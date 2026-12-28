@@ -153,6 +153,13 @@ async function coverage(db: DB, symbol: string, tf: TF, from: number, to: number
 }
 
 /** Work on one job until the budget is used. Returns true if the job still has work. */
+/** RR to the strategy's final target (TP3, else TP2) for one stored trade. */
+function targetR(row: { entry: number; sl: number; tp2: number | null; tp3: number | null }): number | undefined {
+  const risk = Math.abs(Number(row.entry) - Number(row.sl));
+  const target = row.tp3 ?? row.tp2;
+  return risk > 0 && target !== null && target !== undefined ? Math.abs(Number(target) - Number(row.entry)) / risk : undefined;
+}
+
 export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cpuMs: number }, live: { settings: EngineSettings; params: Record<string, Params>; versions: Record<string, number> }) {
   let state = job.state ?? {};
   if (!state.phase) {
@@ -351,9 +358,9 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
   if (state.phase === "report") {
     const rows: TradeLike[] = [];
     for (let k = 0; ; k += 1000) {
-      const page = await must(db.from("backtest_trades").select("strategy, timeframe, direction, opened_at, closed_at, outcome, r_multiple, session, entry, sl").eq("job_id", job.id).order("opened_at").range(k, k + 999), "load trades") as
-        { strategy: string; timeframe: string; direction: "buy" | "sell"; opened_at: string; closed_at: string | null; outcome: string; r_multiple: number; session: string | null; entry: number; sl: number }[];
-      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session, risk: (job.symbol || SYMBOL) === SYMBOL ? Math.abs(Number(r.entry) - Number(r.sl)) : undefined });
+      const page = await must(db.from("backtest_trades").select("strategy, timeframe, direction, opened_at, closed_at, outcome, r_multiple, session, entry, sl, tp2, tp3").eq("job_id", job.id).order("opened_at").range(k, k + 999), "load trades") as
+        { strategy: string; timeframe: string; direction: "buy" | "sell"; opened_at: string; closed_at: string | null; outcome: string; r_multiple: number; session: string | null; entry: number; sl: number; tp2: number | null; tp3: number | null }[];
+      for (const r of page) rows.push({ stream: label(r.strategy, r.timeframe, state.tfs!), direction: r.direction, opened_at: r.opened_at, closed_at: r.closed_at, outcome: r.outcome, r_multiple: Number(r.r_multiple), session: r.session, risk: (job.symbol || SYMBOL) === SYMBOL ? Math.abs(Number(r.entry) - Number(r.sl)) : undefined, target_r: targetR(r) });
       if (page.length < 1000) break;
     }
     const metrics = report(rows, {

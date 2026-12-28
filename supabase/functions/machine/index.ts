@@ -613,7 +613,11 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
           order_type: candidate.type,
           direction: candidate.dir === 1 ? "buy" : "sell",
           risk_distance: risk,
-          rr: risk > 0 ? Math.abs(candidate.tp1 - candidate.fill) / risk : null,
+          // RR of the strategy's own final target (TP3, else TP2); TP1 is only the first partial at 1R.
+          rr: risk > 0 ? Math.abs((candidate.tp3 ?? candidate.tp2 ?? candidate.tp1) - candidate.fill) / risk : null,
+          rr_tp1: risk > 0 ? Math.abs(candidate.tp1 - candidate.fill) / risk : null,
+          rr_tp2: risk > 0 && candidate.tp2 != null ? Math.abs(candidate.tp2 - candidate.fill) / risk : null,
+          rr_tp3: risk > 0 && candidate.tp3 != null ? Math.abs(candidate.tp3 - candidate.fill) / risk : null,
           reasons: candidate.reasons,
           session: candidate.session,
           setup_created_at: new Date(candidate.createdAt).toISOString(),

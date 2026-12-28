@@ -10,6 +10,8 @@ export interface TradeLike {
   session: string | null;
   /** Distance from entry to stop in USD (per ounce), to show results in money as well as R. */
   risk?: number;
+  /** RR the strategy planned: distance to its final target (TP3, else TP2) divided by the risk. */
+  target_r?: number;
 }
 
 export interface Summary {
@@ -19,6 +21,8 @@ export interface Summary {
   total_r: number;
   expectancy_r: number;
   risk_reward_ratio: number | null;
+  /** Average RR the strategy offered to its final target (null when the trades carry no targets). */
+  planned_rr: number | null;
   max_drawdown_r: number;
   wins: number;
   losses: number;
@@ -57,8 +61,10 @@ export function summarize(trades: TradeLike[]): Summary {
   let winStreak = 0;
   let bestStreak = 0;
   const hits = { tp1: 0, tp2: 0, tp3: 0, sl: 0 };
+  let planned = 0, plannedN = 0;
   for (const trade of trades) {
     const r = trade.r_multiple;
+    if (typeof trade.target_r === "number" && Number.isFinite(trade.target_r)) { planned += trade.target_r; plannedN++; }
     if (trade.risk === undefined) hasPriceRisk = false;
     else usd += r * trade.risk;
     if (["tp1", "tp2", "tp3"].includes(trade.outcome)) hits.tp1++;
@@ -94,6 +100,7 @@ export function summarize(trades: TradeLike[]): Summary {
     total_r: round(equity),
     expectancy_r: n ? round(equity / n, 3) : 0,
     risk_reward_ratio: losses ? round((wins ? gross / wins : 0) / (pain / losses), 2) : null,
+    planned_rr: plannedN ? round(planned / plannedN, 2) : null,
     max_drawdown_r: round(drawdown),
     wins, losses, breakeven: even,
     longest_losing_streak: worst,

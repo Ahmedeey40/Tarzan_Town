@@ -96,3 +96,13 @@ Drift = close at T−10 − open 4 hours before T.
 - Protocol: train 2017-01-19 → 2021-12-31 selects the variant with the highest net R among those with ≥ 20 trades;
   then validation 2022–2023 and out-of-sample 2024 → end of data once. Acceptance in both: net R > 0, PF ≥ 1.10,
   max drawdown ≤ 25R, ≥ 20 trades. XAUUSD only.
+
+### NEWS-2 results (2026-12-28) — **rejected**
+
+XAUUSD train 2017–2021: C 90 trades, PF 0.67, −24.1R (selected, highest net R); F 90 trades, PF 0.65, −25.7R; S 143
+trades, PF 0.44, −75.2R. Selected C once: validation 2022–2023 40 trades, PF 1.14, +3.8R; out-of-sample 2024 → 2026-10
+52 trades, PF 0.80, −9.4R. All years: 182 trades, −29.7R (NFP −1.7R, CPI −18.6R, FOMC −9.4R). A trade placed 10 minutes
+before the release loses over time: the release decides the move, not the preparation before it. Machine 3 therefore
+sends PRE-NEWS notices (event, time, the event's history, the market's drift, "no validated trade") and a London-open
+news warning; a T−10 trade (Entry/SL/TP) goes to admins only as research, and to customers only if the admin turns the
+customer-trades switch on.

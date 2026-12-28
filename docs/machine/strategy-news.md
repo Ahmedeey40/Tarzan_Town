@@ -43,3 +43,27 @@ typical direction, because it often does not (positioning, other news, the marke
    release extreme) before testing; train 2017–2021, validation 2022–2023, out-of-sample 2024–2026, by event type and
    symbol, with realistic spread at release times.
 3. In parallel, the forward records (forecast, actual, reaction) build the evidence for a surprise-based rule.
+
+## NEWS-1 — first POST-NEWS reaction rule (fixed 2026-12-28, before any test)
+
+Events (official, free): `docs/machine/data/us_news_2017_2026.csv` — Nonfarm Payrolls and CPI (BLS release archives,
+08:30 New York) and scheduled FOMC statements (Federal Reserve calendars, 14:00 New York); unscheduled Fed meetings and
+notation votes are left out. 119 NFP, 117 CPI, 79 FOMC. No consensus forecasts (licensed), so the rule reads only the
+price reaction, never the surprise.
+
+Reaction candle R = the first 15 minutes after the release (the three M5 candles from T). ATR = ATR(14) of the M15
+candles closed before T (built from M5). Nothing after a decision time is used.
+
+- **Variant C (continuation):** R's body ≥ 1.5 × ATR and R closes in its outer 30% (buy: close ≥ low + 0.7 × range).
+  Enter at R's close (T+15) in R's direction.
+- **Variant B (break of the reaction range):** from T+15 to T+120 minutes, the first M5 close beyond R's high (buy) or
+  R's low (sell). Enter at that close in that direction; only the first break counts.
+- Both: stop at R's middle (low + 0.5 × range) minus 0.1 × ATR for buys (mirror for sells); one target 2R; time exit at
+  the earlier of 6 hours after entry and 16:45 New York, at that M5 close. If one M5 candle touches both the stop and the
+  target, the stop counts. One trade per event.
+- Costs: XAUUSD $0.40 spread + $0.10 slippage on entry and $0.10 on the exit; BTCUSD 0.04% spread + $10 slippage on entry
+  and $10 on the exit (wide news spreads).
+- Protocol: train 2017-01-19 → 2021-12-31 selects the variant with the highest net R among those with ≥ 20 trades
+  (pooled over the three events). Then validation 2022–2023 and out-of-sample 2024-01 → end of data, once. Acceptance
+  in both: net R > 0, profit factor ≥ 1.10, max drawdown ≤ 25R, ≥ 20 trades. BTCUSD runs the selected variant unchanged
+  (train 2021-03 → 2022, validation 2023, out-of-sample 2024–2026). Results by event type are reported, not selected on.

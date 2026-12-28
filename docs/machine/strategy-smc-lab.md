@@ -41,3 +41,21 @@ Asian range sweep, imbalance). Each model below combines a few of those concepts
 - The selected model is then run once on validation and out-of-sample. Acceptance: both net R > 0 and PF ≥ 1.10,
   max drawdown ≤ 25R, at least 30 trades per segment. BTCUSD then runs the same model unchanged (2021-03 → 2026-12).
 - Every model's train result is reported, selected or not.
+
+## Train result (2026-12-28) and the declared follow-up
+
+| Model | SCALP M30 train | NORMAL H1 train |
+|---|---|---|
+| 1 SWEEP-MSS-FVG | 7 trades, PF 3.77, +5.6R | 1 trade, −1.0R |
+| 2 OB-OTE | 5 trades, PF 1.33, +1.0R | 7 trades, PF 1.19, +1.0R |
+| 3 SFP-EXTERNAL | 37 trades, PF 0.70, −6.5R | 41 trades, PF 0.77, −6.3R |
+| 4 ASIA-SWEEP-MSS | 16 trades, PF 0.54, −3.7R | 10 trades, PF 0.25, −5.3R |
+| 5 BREAKER-RETEST | 13 trades, PF 1.40, +2.5R | 5 trades, PF 0.51, −1.9R |
+
+No model met the selection rule (≥ 30 positive train trades): the only one with 30+ trades (SFP) lost. The 5% cost rule
+removes most 2017–2021 gold setups (small stops versus the spread), so the training samples are small.
+
+**Follow-up declared before looking at any later segment:** the two positive SCALP models with the largest samples,
+1 (SWEEP-MSS-FVG) and 5 (BREAKER-RETEST), go unchanged to validation (2022–2023) and out-of-sample (2024–2026) with the
+same acceptance rule (each segment ≥ 30 trades, net R > 0, PF ≥ 1.10, drawdown ≤ 25R). Their train samples are small,
+which is stated with every result.

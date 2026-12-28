@@ -10,12 +10,12 @@ import { loadCsv, SETTINGS, slice } from "./helpers.ts";
 
 const DATA = Deno.env.get("XAU_CSV") ?? "/home/claude/enginework/xau_2017_m5.csv";
 const m5 = loadCsv(DATA);
-const frames: Record<string, Candles> = { M30: aggregate(m5, "M30"), H1: aggregate(m5, "H1"), H4: aggregate(m5, "H4") };
+const frames: Record<string, Candles> = { M5: m5, M30: aggregate(m5, "M30"), H1: aggregate(m5, "H1"), H4: aggregate(m5, "H4") };
 
 /** Just enough of the Supabase client for scanStream: candles stored once closed, signal inserts. */
 function fakeDb(clock: { now: number }) {
   const signals: Record<string, unknown>[] = [];
-  const closed = (tf: string) => { const c = frames[tf]; let n = 0; while (n < c.t.length && c.t[n] + c.ms <= clock.now) n++; return n; };
+  const closed = (tf: string) => { const c = frames[tf]; if (!c) return 0; let n = 0; while (n < c.t.length && c.t[n] + c.ms <= clock.now) n++; return n; };
   const query = (table: string) => {
     const filters: Record<string, unknown> = {};
     let insertRow: Record<string, unknown> | null = null;
@@ -26,7 +26,7 @@ function fakeDb(clock: { now: number }) {
       upsert: () => Promise.resolve({ error: null }),
       maybeSingle: () => {
         const tf = String(filters.tf); const n = closed(tf);
-        return Promise.resolve({ data: n ? { t: new Date(frames[tf].t[n - 1]).toISOString() } : null, error: null });
+        return Promise.resolve({ data: n ? { t: new Date(frames[tf].t[n - 1]).toISOString(), c: frames[tf].c[n - 1] } : null, error: null });
       },
       single: () => {
         if (table !== "trading_signals" || !insertRow) throw new Error("unexpected single()");

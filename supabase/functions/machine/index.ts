@@ -50,9 +50,10 @@ async function storeBtcWindows(db: DB, now: Date) {
     return { status: "source_off", provider: "BiQuote", symbols: 0, stored: 0 };
   }
   const minute = now.getUTCMinutes();
-  const frames: Array<"M5" | "M15" | "H1" | "H4"> = [];
+  const frames: Array<"M1" | "M5" | "M15" | "H1" | "H4"> = [];
   // Ask again 1-2 minutes after each close: the provider marks the just-closed candle complete with a short delay,
   // and the H1 signal stream must see its candle within minutes, not an hour later.
+  frames.push("M1"); // the live price for the "no chasing" check of new signals
   if (minute % 5 <= 2) frames.push("M5");
   if (minute % 15 <= 2) frames.push("M15", "H1", "H4");
   const stored: Record<string, number> = {};

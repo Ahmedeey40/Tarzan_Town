@@ -81,6 +81,20 @@ async function loadFrames(db: DB, stream: Stream, now: number) {
   return { entry: btc ? withBtcSpread(entry) : entry, setup, context: dailyFromHourly(hourly, now) };
 }
 
+/** Largest move from the entry (share of the risk, either way) at which a signal is still sent. */
+export const MAX_MOVE_R = 0.3;
+
+/** Close of the newest closed M1 candle (else M5) if it is at most 3 minutes old. */
+async function livePrice(db: DB, symbol: string, now: number): Promise<number | null> {
+  for (const tf of ["M1", "M5"] as const) {
+    const { data } = await db.from("market_candles").select("t,c").eq("symbol", symbol).eq("tf", tf).order("t", { ascending: false }).limit(1).maybeSingle();
+    if (!data?.t) continue;
+    const closeAt = Date.parse(data.t) + TF_MS[tf];
+    if (closeAt <= now && now - closeAt <= 3 * 60_000) return Number(data.c);
+  }
+  return null;
+}
+
 export interface ScanContext {
   admin: EngineSettings;
   /** XAUUSD only: high-impact USD news inside the protection window blocks new setups. */
@@ -119,10 +133,19 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
   });
   const rejected = Object.fromEntries(Object.entries(run.state.counts).filter(([k]) => k.startsWith("trend_pullback:")).map(([k, v]) => [k.slice(15), v]));
   const fresh = run.state.open.filter((p) => p.createdAt === closeAt);
+  // No chasing: the signal goes out only while price is still near the entry (within MAX_MOVE_R of the risk). The
+  // newest closed M1 (else M5) candle is the live price; without a fresh price nothing is sent.
+  const live = fresh.length ? await livePrice(db, stream.symbol, now) : null;
   const kind = classification(stream.tf)!;
   const created: string[] = [];
   const telegram: unknown[] = [];
+  const moved: unknown[] = [];
   for (const p of fresh) {
+    const move = live === null ? null : p.dir * (live - p.entry) / Math.abs(p.entry - p.sl0);
+    if (move === null || Math.abs(move) > MAX_MOVE_R) {
+      moved.push({ created_at: new Date(p.createdAt).toISOString(), dir: p.dir, entry: p.entry, price: live, move_r: move === null ? null : Math.round(move * 100) / 100 });
+      continue;
+    }
     const dedupeKey = `${stream.symbol}:trend_pullback:${stream.tf}:entry:${new Date(p.createdAt).toISOString()}`;
     const risk = Math.abs(p.entry - p.sl0);
     const cost = Math.max(entry.sp[entry.sp.length - 1] || 0, settings.trade.min_spread) + settings.trade.slippage;
@@ -167,7 +190,7 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
     }
   }
   return {
-    status: created.length ? "signal" : "no_setup", last_bar: latest.t, signal_ids: created, telegram,
-    open_positions: run.state.open.length, checks: rejected,
+    status: created.length ? "signal" : moved.length ? "moved" : "no_setup", last_bar: latest.t, signal_ids: created, telegram,
+    open_positions: run.state.open.length, checks: rejected, ...(moved.length ? { not_sent_price_moved: moved } : {}),
   };
 }

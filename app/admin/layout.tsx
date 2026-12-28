@@ -31,20 +31,29 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const groups: NavGroup[] = [
     { title: "", items: [{ href: "/admin", label: t("admin.overview"), icon: "overview" }, { href: "/admin/settings", label: t("admin.settings"), icon: "settings" }] },
     {
-      title: t("admin.machine"), accent: true,
+      // Each machine is its own product with its own admin section.
+      title: locale === "so" ? "Mashiinada" : locale === "ar" ? "الآلات" : "Machines", accent: true,
       items: [
-        { href: "/admin/machine", label: t("m.overview"), icon: "machine" },
-        { href: "/admin/machine/controls", label: t("m.controls"), icon: "controls" },
-        { href: "/admin/machine/strategies", label: t("m.strategies"), icon: "strategies" },
-        { href: "/admin/machine/backtests", label: t("m.backtests"), icon: "backtests" },
-        { href: "/admin/machine/news", label: t("m.news"), icon: "news" },
-        { href: "/admin/machine/sessions", label: t("m.sessions"), icon: "sessions" },
-        { href: "/admin/machine/signals", label: t("m.signals"), icon: "signals" },
+        { href: "/admin/machines", label: locale === "so" ? "Dhammaan mashiinada" : locale === "ar" ? "كل الآلات" : "All machines", icon: "machine" },
+        { href: "/admin/machines/trend", label: locale === "so" ? "Mashiinka 1 · Trend Pullback" : "Machine 1 · Trend Pullback", icon: "signals" },
+        { href: "/admin/machines/structure", label: locale === "so" ? "Mashiinka 2 · Structure V1" : "Machine 2 · Structure V1", icon: "strategies" },
+      ],
+    },
+    {
+      title: locale === "so" ? "Macaamiisha iyo lacagta" : locale === "ar" ? "العملاء والمدفوعات" : "Customers & payments",
+      items: [
         { href: "/admin/machine/subscriptions", label: t("m.subscriptions"), icon: "subscriptions" },
         { href: "/admin/machine/payments", label: t("m.payments"), icon: "payments" },
         { href: "/admin/plans", label: t("m.plans"), icon: "plans" },
         { href: "/admin/payment-methods", label: t("m.methods"), icon: "payment-methods" },
         { href: "/admin/machine/telegram", label: t("m.telegram"), icon: "telegram" },
+      ],
+    },
+    {
+      title: locale === "so" ? "Nidaamka" : locale === "ar" ? "النظام" : "System",
+      items: [
+        { href: "/admin/machine/news", label: t("m.news"), icon: "news" },
+        { href: "/admin/machine/sessions", label: t("m.sessions"), icon: "sessions" },
         { href: "/admin/data-sources", label: t("m.sources"), icon: "data-sources" },
         { href: "/admin/machine/system", label: t("m.system"), icon: "system" },
       ],

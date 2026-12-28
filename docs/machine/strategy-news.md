@@ -76,3 +76,23 @@ PF 0.80, −5.5R. By event over all years: NFP 56 trades −10.4R, CPI 54 trades
 BTCUSD, C unchanged: train 29 trades −11.9R, validation 9 trades +3.7R, out-of-sample 29 trades PF 1.15 +2.6R
 (too few trades and a negative train). 18 XAUUSD events had no data (before the data starts, Good Friday releases with
 closed markets, after the data ends). Machine 3 stays at NEWS-0: monitoring and records only, no trade signal.
+
+## NEWS-2 — PRE-NEWS trade at T−10 (fixed 2026-12-28, before any test)
+
+Admin's request: about 10 minutes before a release (e.g. 15:20–15:25 for a 15:30 release) the machine sends Entry, SL
+and a fixed TP; the market "prepares its direction" before the news; some releases can go both ways.
+
+Same events and data as NEWS-1 (NFP, CPI 08:30 New York; FOMC 14:00 New York; XAUUSD M5 2017–2026). Decision at the
+close of the M5 candle that ends at T−10 (nothing later is used). ATR = ATR(14) of H1 candles closed by then (from M5).
+Drift = close at T−10 − open 4 hours before T.
+
+- **Variant C (prepared direction):** |drift| ≥ 0.5 × ATR; market entry at T−10 in the drift's direction.
+- **Variant F (fade the preparation):** same condition, entry against the drift.
+- **Variant S (both ways):** at T−10, a buy stop 0.1 × ATR above the high of the last 30 minutes and a sell stop 0.1 × ATR
+  below their low (one cancels the other); valid until T+30 minutes; filled at the stop price + $0.30 extra slippage.
+- All: stop 1.0 × ATR from the entry (fixed, limited); one target 2R; time exit at T+2 hours at the M5 close; if one M5
+  candle touches both stop and target, the stop counts. Costs: $0.30 spread + $0.10 slippage on entry, $0.30 slippage
+  on the exit (news). One trade per event.
+- Protocol: train 2017-01-19 → 2021-12-31 selects the variant with the highest net R among those with ≥ 20 trades;
+  then validation 2022–2023 and out-of-sample 2024 → end of data once. Acceptance in both: net R > 0, PF ≥ 1.10,
+  max drawdown ≤ 25R, ≥ 20 trades. XAUUSD only.

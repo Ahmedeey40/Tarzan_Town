@@ -1,0 +1,24 @@
+-- Machine 2 (2026-12-28): a separate product built on the market-structure research model (TSC). It has no validated
+-- version yet (TSC-1 rejected on sample size, TSC-2 rejected on the training period), so it cannot send signals: its
+-- switches exist but the scanner only runs a version whose validation_status is 'validated'.
+
+ALTER TABLE public.machines ADD COLUMN IF NOT EXISTS switches jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+INSERT INTO public.products (slug, kind, name, summary, tags, currency, published, sort)
+VALUES ('structure-machine', 'machine',
+  '{"so": "Mashiinka 2 · Market Structure (V1)", "en": "Machine 2 · Market Structure (V1)", "ar": "الآلة 2 · هيكل السوق (V1)"}'::jsonb,
+  '{"so": "Mashiin gooni ah oo ku dhisan market structure (trend, pullback, CHOCH, liquidity). Signals wuxuu bixinayaa kaliya marka version uu ka gudbo backtest iyo validation.", "en": "A separate machine built on market structure (trend, pullback, CHOCH, liquidity). It sends signals only once a version passes backtesting and validation.", "ar": "آلة مستقلة مبنية على هيكل السوق. ترسل الإشارات فقط بعد نجاح الاختبار والتحقق."}'::jsonb,
+  ARRAY['XAUUSD', 'BTCUSD', 'Market structure'], 'USD', false, 1)
+ON CONFLICT (slug) DO NOTHING;
+
+INSERT INTO public.machines (key, product_id, name, strategy_key, strategy_version, validation_status, validation, switches, sort)
+SELECT 'structure', p.id,
+  '{"so": "Mashiinka 2 · Market Structure (V1)", "en": "Machine 2 · Market Structure (V1)", "ar": "الآلة 2 · هيكل السوق (V1)"}'::jsonb,
+  'tsc', 'TSC-2', 'research',
+  jsonb_build_object('attempts', jsonb_build_array(
+    jsonb_build_object('version', 'TSC-1', 'result', 'rejected', 'reason', 'Too few trades: XAUUSD NORMAL H1 7 trades in 2017-2026 (minimum 30 per segment). Decided before any result was looked at.'),
+    jsonb_build_object('version', 'TSC-2', 'result', 'rejected', 'reason', 'Training period 2017-2021 negative for all 8 variants (profit factor 0.27-0.80). Validation and out-of-sample were not used.')),
+    'rules', 'docs/machine/strategy-tsc1.md'),
+  '{"master": false, "xauusd": true, "btcusd": true, "scalp": true, "normal": true, "telegram": true}'::jsonb, 2
+FROM public.products p WHERE p.slug = 'structure-machine'
+ON CONFLICT (key) DO NOTHING;

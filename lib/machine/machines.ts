@@ -43,17 +43,19 @@ export const MACHINES: Record<MachineKey, {
   structure: {
     number: 2,
     tabs: ["", "signals", "results", "strategy"],
-    needsValidation: ["master"],
-    streams: [],
+    // Forward test (SMC-HTF-1 SCALP): the machine may run for the admin; customers only once a version is validated.
+    needsValidation: ["customer"],
+    streams: [{ key: "XAUUSD:SCALP", symbol: "XAUUSD", worker: "structure_scanner", label: "XAUUSD · SCALP · M5", target: "2R" }],
     // Machine 2 trades XAUUSD only (admin, 28 Dec 2026): no BTCUSD switch.
-    switches: ["master", "xauusd", "scalp", "normal", "telegram"],
+    switches: ["master", "xauusd", "scalp", "normal", "telegram", "customer"],
     backtests: [],
   },
   news: {
     number: 3,
     tabs: ["", "calendar", "analysis", "strategy", "backtests", "forward", "history", "results"],
-    // Admin-only monitoring and forward testing may run during research; customers only after validation.
-    needsValidation: ["customer"],
+    // News warnings and 10-minute notices go to customers (admin's choice, 28 Dec 2026); news trades stay admin-only
+    // research until a rule passes (machines.switches.customer_trades, not offered here).
+    needsValidation: [],
     streams: [],
     switches: ["master", "xauusd", "btcusd", "monitoring", "backtesting", "forward", "customer"],
     backtests: [],

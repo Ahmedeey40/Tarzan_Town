@@ -1,5 +1,6 @@
 // The XAUUSD Trading Machine engine, as a Supabase Edge Function.
 import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
+import { decideAlerts, readMemory, SCANNER_STALE_MS, type HealthIssue, type MarketCondition } from "./lib/alerts.ts";
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
 import { historyEnd } from "./lib/algospecial.ts";
 
@@ -716,19 +717,22 @@ async function notifySessionTransitions(db: DB, secret: string, controls: Awaite
   return { status: "ok", sent, due };
 }
 
-/** Send one Telegram warning per machine-state transition; retries failed deliveries without cron spam. */
+/** Admin Telegram alerts: a problem must last 5 minutes before it is announced, "recovered" only follows a warning,
+ * market conditions are a separate note at most once an hour (see lib/alerts.ts). Fixes the WARNING/RECOVERED flood. */
 async function notifyMachineState(db: DB, secret: string, controls: Awaited<ReturnType<typeof loadSettings>>["controls"], marketDataResult: unknown, scannerResult: unknown, phase: MarketPhase) {
   if (!controls.telegram_machine_alerts || !controls.master) return;
+  const now = Date.now();
+  const { data: previousBeat } = await db.from("worker_heartbeats").select("status,last_seen,info").eq("worker", "machine_alerts").maybeSingle();
+  const previous = readMemory(previousBeat?.info);
   if (phase !== "open") {
-    await heartbeat(db, "machine_alerts", phase === "break" ? "market_break" : "market_closed", { reason: "Market is not open; signal scanning is paused by schedule." });
+    const { memory } = decideAlerts(previous, { phase: phase === "break" ? "break" : "closed", issues: [], condition: "normal", now });
+    await heartbeat(db, "machine_alerts", phase === "break" ? "market_break" : "market_closed", { ...memory, reason: "Market is not open; signal scanning is paused by schedule." });
     return;
   }
-  const now = Date.now();
-  const [{ data: beats }, { data: sources }, { data: candles }, { data: previous }] = await Promise.all([
+  const [{ data: beats }, { data: sources }, { data: candles }] = await Promise.all([
     db.from("worker_heartbeats").select("worker,status,last_seen").in("worker", ["market_data", "signal_scanner"]),
     db.from("market_data_sources").select("name,kind,base_url,last_ok_at,last_error").eq("enabled", true),
     db.from("market_candles").select("t,o,h,l,c,sp").eq("symbol", "XAUUSD").eq("tf", "M5").order("t", { ascending: false }).limit(100),
-    db.from("worker_heartbeats").select("status,last_seen").eq("worker", "machine_alerts").maybeSingle(),
   ]);
   const beat = (name: string) => (beats ?? []).find((row: {worker:string}) => row.worker === name);
   const marketBeat = beat("market_data");
@@ -738,11 +742,13 @@ async function notifyMachineState(db: DB, secret: string, controls: Awaited<Retu
   const marketFresh = Boolean(marketBeat?.last_seen && now - Date.parse(marketBeat.last_seen) < 3 * 60_000 && liveSource?.last_ok_at && now - Date.parse(liveSource.last_ok_at) < 15 * 60_000 && newestM5 > 0 && now - newestM5 <= 10 * 60_000 && marketDataResult !== "error");
   const scanner = scannerResult as {status?: string} | string;
   const scannerStatus = typeof scanner === "string" ? scanner : scanner?.status ?? "unknown";
-  const scannerBad = phase === "open" && controls.auto && controls.scanner && (!scannerBeat?.last_seen || now - Date.parse(scannerBeat.last_seen) >= 8 * 60_000 || ["error", "stale", "warning", "news_unavailable", "insufficient_history", "data_mismatch"].includes(scannerStatus));
+  // The scanner writes its heartbeat only when a new closed M5 candle is scanned (every 5 minutes), so "offline" means two missed scans.
+  const scannerBad = controls.auto && controls.scanner && (!scannerBeat?.last_seen || now - Date.parse(scannerBeat.last_seen) >= SCANNER_STALE_MS || ["error", "stale", "warning", "news_unavailable", "insufficient_history", "data_mismatch"].includes(scannerStatus));
   const bars = [...(candles ?? [])].reverse().filter((bar: {t:string}) => Date.parse(bar.t) + 5 * 60_000 <= now);
-  let condition = "normal";
+  let condition: MarketCondition = "normal";
+  let noFreshData = false;
   const lastBar = bars.at(-1);
-  if (bars.length < 40 || !lastBar?.t || now - (Date.parse(lastBar.t) + 5 * 60_000) > 10 * 60_000) condition = "no_fresh_data";
+  if (bars.length < 40 || !lastBar?.t || now - (Date.parse(lastBar.t) + 5 * 60_000) > 10 * 60_000) noFreshData = true;
   else {
     const tr = bars.map((bar: {o:number;h:number;l:number;c:number}, i: number) => { const previousClose = bars[i - 1]?.c ?? bar.o; return Math.max(bar.h - bar.l, Math.abs(bar.h - previousClose), Math.abs(bar.l - previousClose)); });
     const baselineValues = tr.slice(-96, -12).sort((a: number,b: number) => a-b);
@@ -758,20 +764,25 @@ async function notifyMachineState(db: DB, secret: string, controls: Awaited<Retu
     const efficiency = pathMove > 0 ? netMove / pathMove : 0;
     if (latestRatio >= 2.5) condition = "unusual"; else if (atrRatio >= 1.6) condition = "heavy"; else if (efficiency <= 0.2 && atrRatio < 1.3) condition = "range";
   }
-  const issues: string[] = [];
+  const issues: HealthIssue[] = [];
   if (!marketFresh) issues.push("market_data_warning");
   if (scannerBad) issues.push("scanner_warning");
-  if (["unusual", "heavy", "range", "no_fresh_data"].includes(condition)) issues.push(condition);
-  const stateKey = issues.length ? issues.sort().join("+") : "healthy";
-  if (previous?.status === stateKey || (!previous && stateKey === "healthy")) return;
-  const labels: Record<string, string> = { market_data_warning: "Market data is stale, unavailable, or its live source is not updating.", scanner_warning: "The XAUUSD signal scanner is offline or reporting a warning/error.", unusual: "Unusual XAUUSD movement detected from closed M5 candles (latest range >= 2.5x baseline).", heavy: "Heavy XAUUSD market conditions detected (12-bar ATR >= 1.6x baseline).", range: "Range-bound XAUUSD conditions detected (efficiency <= 0.20).", no_fresh_data: "No sufficiently fresh closed XAUUSD M5 candle data is available." };
-  const message = stateKey === "healthy" ? "✅ <b>Tarzan Town — MACHINE RECOVERED</b>\nXAUUSD machine and market data are healthy again." : "⚠️ <b>Tarzan Town — MACHINE WARNING</b>\n" + issues.map((key) => "• " + labels[key]).join("\n");
-  const eventKey = "machine:" + stateKey + ":" + (previous?.last_seen ?? "initial");
-  const response = await fetch((Deno.env.get("SUPABASE_URL") ?? "") + "/functions/v1/telegram-bot", { method: "POST", headers: { "content-type": "application/json", "x-machine-secret": secret }, body: JSON.stringify({ action: "machine_alert", event_key: eventKey, state_key: stateKey, message }), signal: AbortSignal.timeout(20_000) });
-  const result = await response.json().catch(() => ({ ok: false }));
-  if (!response.ok || result?.ok !== true) { await log(db, "machine_alerts", "warning", "Telegram machine alert delivery failed", { state_key: stateKey, response: result }).catch(() => {}); return; }
-  await heartbeat(db, "machine_alerts", stateKey, { message, event_key: eventKey, sent: result.sent ?? 0 });
-  await log(db, "machine_alerts", "info", stateKey === "healthy" ? "Machine recovered; Telegram alert sent" : "Machine warning; Telegram alert sent", { state_key: stateKey, sent: result.sent ?? 0 }).catch(() => {});
+  if (noFreshData) issues.push("no_fresh_data");
+  const { memory, messages } = decideAlerts(previous, { phase: "open", issues, condition, now });
+  for (const m of messages) {
+    const eventKey = "machine:" + m.state_key + ":" + new Date(now).toISOString();
+    const response = await fetch((Deno.env.get("SUPABASE_URL") ?? "") + "/functions/v1/telegram-bot", { method: "POST", headers: { "content-type": "application/json", "x-machine-secret": secret }, body: JSON.stringify({ action: "machine_alert", event_key: eventKey, state_key: m.state_key, message: m.text }), signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    const result = response ? await response.json().catch(() => ({ ok: false })) : { ok: false };
+    if (!response?.ok || result?.ok !== true) {
+      // Not delivered: keep the previous announced state so the next minute tries again.
+      if (m.state_key.startsWith("market:")) Object.assign(memory, { market: previous.market, last_market_msg: previous.last_market_msg, market_pending: m.state_key.slice(7) as MarketCondition, market_pending_since: previous.market_pending_since ?? now });
+      else Object.assign(memory, { health: previous.health, last_health_msg: previous.last_health_msg, pending: m.state_key, pending_since: previous.pending_since ?? now });
+      await log(db, "machine_alerts", "warning", "Telegram machine alert delivery failed", { state_key: m.state_key, response: result }).catch(() => {});
+      continue;
+    }
+    await log(db, "machine_alerts", "info", m.state_key === "healthy" ? "Machine recovered; Telegram alert sent" : "Machine alert sent", { state_key: m.state_key, sent: result.sent ?? 0 }).catch(() => {});
+  }
+  await heartbeat(db, "machine_alerts", memory.health, { ...memory, now_issues: issues, now_condition: condition });
 }
 /** Queue one rolling 30-day BBR + FVG M5 validation per New York calendar day.
  * It waits for >=70% real candle coverage instead of publishing unreliable partial tests. */

@@ -1,5 +1,6 @@
 // Backtest jobs, run a little at a time: each call downloads missing history or replays the next segment,
 // keeps the state in backtest_jobs.state, and stops well inside the function's time limits.
+import { aggregate } from "../engine/aggregate.ts";
 import { newState, runSegment, type RunState } from "../engine/backtest.ts";
 import { dailyFromHourly, streamFor, streamSettings, WARM_DAYS, withBtcSpread } from "./trend_scanner.ts";
 import { report, type TradeLike } from "../engine/metrics.ts";
@@ -132,7 +133,9 @@ function frames(state: JobState): { tf: TF; from: number }[] {
   const out = new Map<TF, number>();
   if (state.trend) {
     for (const tf of state.tfs ?? []) {
-      for (const [frame, days] of [[tf, WARM_DAYS[tf as "M30" | "H1"] ?? 60], ["H4", WARM_DAYS.setup], ["H1", WARM_DAYS.context]] as [TF, number][]) {
+      // M30 is built from M5 (as in the validation): stored M30 history is not complete for every year.
+      const entryFrame: TF = tf === "M30" ? "M5" : tf;
+      for (const [frame, days] of [[entryFrame, WARM_DAYS[tf as "M30" | "H1"] ?? 60], ["H4", WARM_DAYS.setup], ["H1", WARM_DAYS.context]] as [TF, number][]) {
         out.set(frame, Math.min(out.get(frame) ?? Infinity, state.from! - days * DAY));
       }
     }
@@ -324,7 +327,9 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     let entry, setup, context;
     if (stream) {
       const [e, h4, h1] = await Promise.all([
-        candles(db, symbol, tf, segFrom - (WARM_DAYS[stream.tf] ?? 60) * DAY, segTo),
+        tf === "M30"
+          ? candles(db, symbol, "M5", segFrom - WARM_DAYS.M30 * DAY, segTo).then((m5) => aggregate(m5, "M30"))
+          : candles(db, symbol, tf, segFrom - (WARM_DAYS[stream.tf] ?? 60) * DAY, segTo),
         candles(db, symbol, "H4", segFrom - WARM_DAYS.setup * DAY, segTo),
         candles(db, symbol, "H1", segFrom - WARM_DAYS.context * DAY, segTo),
       ]);

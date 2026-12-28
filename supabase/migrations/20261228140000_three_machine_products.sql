@@ -160,7 +160,7 @@ DROP POLICY IF EXISTS backtest_jobs_user_select ON public.backtest_jobs;
 INSERT INTO public.websites (title, description, url, image_url, client, kind, tags, year, featured, published, sort)
 SELECT '{"so": "ZENVO", "en": "ZENVO", "ar": "ZENVO"}'::jsonb,
   '{"so": "Boorsada USD ee dijitaalka ah: lacag ku shubo EVC Plus ama eDahab, u dir macaamiisha ZENVO, kana bixi lambarkaaga. Soomaali, English iyo Carabi.", "en": "A digital USD wallet: add money from EVC Plus or eDahab, send it to other ZENVO customers and withdraw to your own number. Somali, English and Arabic.", "ar": "محفظة رقمية بالدولار: أضف المال من EVC Plus أو eDahab، أرسله لعملاء ZENVO واسحبه إلى رقمك. بالصومالية والإنجليزية والعربية."}'::jsonb,
-  'https://zenvo-nine.vercel.app/', '/websites/zenvo.jpg', 'ZENVO', 'web', ARRAY['Fintech', 'Next.js', 'Wallet'], 2026, true, true, 2
+  'https://zenvo-nine.vercel.app/', '/websites/zenvo.jpg', 'ZENVO', 'built', ARRAY['Fintech', 'Next.js', 'Wallet'], 2026, true, true, 2
 WHERE NOT EXISTS (SELECT 1 FROM public.websites WHERE url LIKE 'https://zenvo-nine.vercel.app%');
 
 -- 9. Tracker notes carry the event time, so each member reads it on their own clock.

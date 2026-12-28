@@ -135,7 +135,7 @@ export async function createUserBacktestJob(form: FormData): Promise<void> {
   if (!parsed.success) redirect("/dashboard/machine/backtests?error=invalid");
 
   const { data: available, error: strategyError } = await db.from("strategies")
-    .select("key").eq("implemented", true).neq("key", "crypto_trend").in("key", parsed.data.strategy_keys);
+    .select("key").eq("implemented", true).eq("enabled", true).neq("key", "crypto_trend").neq("key", "btc_setup").in("key", parsed.data.strategy_keys);
   if (strategyError || (available ?? []).length !== parsed.data.strategy_keys.length) {
     redirect("/dashboard/machine/backtests?error=strategy");
   }

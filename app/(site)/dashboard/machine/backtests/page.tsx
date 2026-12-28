@@ -31,7 +31,7 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
   if (!db) return null;
 
   const [{ data: strategies }, { data: jobs }] = await Promise.all([
-    db.from("strategies").select("key,name,enabled").eq("implemented", true).neq("key", "crypto_trend").order("sort"),
+    db.from("strategies").select("key,name,enabled").eq("implemented", true).eq("enabled", true).neq("key", "crypto_trend").neq("key", "btc_setup").order("sort"),
     db.from("backtest_jobs").select("id,name,status,progress,error,symbol,strategy_keys,timeframes,date_from,date_to,created_at")
       .eq("created_by", user.id).eq("symbol", "XAUUSD").order("created_at", { ascending: false }).limit(30),
   ]);
@@ -51,9 +51,9 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
         <div>
           <h1 className="font-display text-2xl font-bold text-white">{label("XAUUSD Backtesting", "Backtest-ka XAUUSD", "اختبار XAUUSD")}</h1>
           <p className="mt-2 max-w-2xl text-sm text-muted">{label(
-            "Run research backtests on every implemented XAUUSD strategy, even when it is OFF for live signals. No machine subscription is required. Live signal delivery remains limited to active machine subscribers.",
-            "Ku samee backtest dhammaan strategies-ka XAUUSD ee la hirgeliyey, xitaa haddii live-ka OFF yihiin. Subscription looma baahna. Signal live ah waxaa hela macaamiisha rukunkoodu firfircoon yahay oo keliya.",
-            "اختبر جميع استراتيجيات XAUUSD المنفذة حتى إن كانت متوقفة للإشارات المباشرة. لا يلزم اشتراك للاختبار؛ الإشارات المباشرة للمشتركين النشطين فقط."
+            "Run backtests on the XAUUSD strategies that are ON. A strategy switched OFF in Admin has no backtest, no signal and no entry. No machine subscription is required. Live signal delivery remains limited to active machine subscribers.",
+            "Ku samee backtest strategies-ka XAUUSD ee ON ah. Strategy-ga Admin-ka laga damiyey (OFF) ma laha backtest, signal iyo entry midna. Subscription looma baahna. Signal live ah waxaa hela macaamiisha rukunkoodu firfircoon yahay oo keliya.",
+            "اختبر استراتيجيات XAUUSD المفعّلة. الاستراتيجية المتوقفة من لوحة الإدارة لا اختبار لها ولا إشارة ولا دخول. لا يلزم اشتراك للاختبار؛ الإشارات المباشرة للمشتركين النشطين فقط."
           )}</p>
         </div>
         <Link href="/dashboard" className="btn-ghost btn-sm">{label("← Dashboard", "← Dashboard", "← لوحة التحكم")}</Link>
@@ -61,8 +61,8 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
 
       {searchParams.queued === "1" && <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{label("Backtest queued. The worker will download any missing supported history, then run the test.", "Backtest waa la safay. Worker-ku wuxuu soo dejin doonaa xogta maqan ee la heli karo kadibna tijaabada ayuu bilaabayaa.", "تمت إضافة الاختبار إلى قائمة الانتظار. سيجلب العامل البيانات التاريخية المتاحة ثم يبدأ الاختبار.")}</p>}
       {searchParams.error && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{label(
-        searchParams.error === "strategy" ? "One or more selected strategies are not implemented for XAUUSD backtesting." : searchParams.error === "queue" ? "The job could not be queued. Check the active job limit or try again." : "Check the selected strategies, timeframes and date range.",
-        searchParams.error === "strategy" ? "Mid ka mid ah strategies-ka la doortay lama hirgelin si backtest loogu sameeyo." : searchParams.error === "queue" ? "Backtest-ka lama safayn. Hubi tirada shaqooyinka socda ama mar kale isku day." : "Hubi strategies-ka, timeframes-ka iyo taariikhaha.",
+        searchParams.error === "strategy" ? "One or more selected strategies are OFF in Admin or not built, so they cannot be backtested." : searchParams.error === "queue" ? "The job could not be queued. Check the active job limit or try again." : "Check the selected strategies, timeframes and date range.",
+        searchParams.error === "strategy" ? "Mid ka mid ah strategies-ka la doortay waa OFF (Admin-ka laga damiyey) ama lama dhisin, sidaas darteed backtest looma samayn karo." : searchParams.error === "queue" ? "Backtest-ka lama safayn. Hubi tirada shaqooyinka socda ama mar kale isku day." : "Hubi strategies-ka, timeframes-ka iyo taariikhaha.",
         "تحقق من الاستراتيجيات والأطر الزمنية ونطاق التاريخ."
       )}</p>}
 
@@ -83,7 +83,7 @@ export default async function UserBacktests({ searchParams }: { searchParams: { 
               {(strategies ?? []).map((strategy) => (
                 <label key={strategy.key} className="flex items-center gap-2 rounded-lg border border-line p-3 text-sm text-slate-200">
                   <input type="checkbox" name="strategy_keys" value={strategy.key} defaultChecked className="accent-amber-400" />
-                  <span>{strategy.name}{strategy.enabled ? " · " + label("LIVE ON", "LIVE ON", "مباشر يعمل") : " · " + label("BACKTEST ONLY · LIVE OFF", "BACKTEST KELIYA · LIVE OFF", "اختبار فقط · مباشر متوقف")}{["technical", "news"].includes(strategy.key) ? " · " + label("filter", "filter", "مرشح") : ""}</span>
+                  <span>{strategy.name} · {label("LIVE ON", "LIVE ON", "مباشر يعمل")}{["technical", "news"].includes(strategy.key) ? " · " + label("filter", "filter", "مرشح") : ""}</span>
                 </label>
               ))}
             </div>

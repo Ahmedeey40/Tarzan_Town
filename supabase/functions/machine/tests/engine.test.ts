@@ -301,7 +301,7 @@ Deno.test("trend pullback: one fixed target, everything closes there, no break-e
 
 Deno.test("old strategies are gone: only Trend Pullback and the TSC research model are built", async () => {
   const { STRATEGIES } = await import("../engine/strategies/index.ts");
-  assertEquals(STRATEGIES.map((s) => s.key), ["trend_pullback", "tsc", "smc_lab", "prs", "swing", "smc_mtf"]);
+  assertEquals(STRATEGIES.map((s) => s.key), ["trend_pullback", "tsc", "smc_lab", "prs", "swing", "smc_mtf", "smc_htf"]);
 });
 
 Deno.test("no look-ahead: Machine 2 research models (SMC lab 1-5) give the same settled trades with or without later data", () => {
@@ -367,6 +367,27 @@ Deno.test("no look-ahead: Machine 2 SMC-MTF (M5 and M15, H4/H1 bias, discount on
           assert(t.position.reasons[0].startsWith("SMC-MTF-1"));
         }
       }
+    }
+  }
+  assert(total > 0, "the model must trade in 2017");
+});
+
+Deno.test("no look-ahead: Machine 2 SMC-HTF (M5 and M15, bias none/D1) gives the same settled trades with or without later data", () => {
+  const cut = Date.parse("2017-07-01T00:00:00Z");
+  let total = 0;
+  for (const tf of ["M5", "M15"] as const) {
+    for (const bias of ["none", "D1"]) {
+      const go = (data: ReturnType<typeof frames>) => runSegment({
+        entry: data[tf], setup: data.H1, context: data.H4, from: data[tf].t[0], to: Infinity, strategies: ["smc_htf"], params: { smc_htf: { bias } },
+        settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null, sl_atr_max: 6, min_rr: 0 } }, news: [],
+        costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(),
+      });
+      const full = go(frames(m5));
+      const part = go(frames(slice(m5, 0, cut)));
+      const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.createdAt}|${t.position.dir}|${t.r}|${t.position.sl0}`);
+      assertEquals(settled(part.trades), settled(full.trades), `${tf} ${bias}`);
+      total += settled(full.trades).length;
+      for (const t of full.trades) assert(t.position.reasons[0].startsWith("SMC-HTF-1"));
     }
   }
   assert(total > 0, "the model must trade in 2017");

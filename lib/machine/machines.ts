@@ -45,7 +45,8 @@ export const MACHINES: Record<MachineKey, {
     tabs: ["", "signals", "results", "strategy"],
     needsValidation: ["master"],
     streams: [],
-    switches: ["master", "xauusd", "btcusd", "scalp", "normal", "telegram"],
+    // Machine 2 trades XAUUSD only (admin, 28 Dec 2026): no BTCUSD switch.
+    switches: ["master", "xauusd", "scalp", "normal", "telegram"],
     backtests: [],
   },
   news: {

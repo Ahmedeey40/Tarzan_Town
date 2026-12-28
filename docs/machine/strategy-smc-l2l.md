@@ -51,6 +51,16 @@ XAUUSD costs: candle spread ≥ $0.15 + $0.03 slippage.
   profit factor ≥ 1.10, max drawdown ≤ 25R, ≥ 30 trades.
 - Machine 2's 13th model on the same data: even a pass goes to an admin-only forward test first.
 
-## Results
+## Results (2026-12-28) — **rejected in train**
 
-(Filled in after the test.)
+Train 2017-01-19 → 2021-12-31, XAUUSD:
+
+| Variant | SCALP (M5, 1.5–4R) | DAY (M15, 3–8R) |
+|---|---|---|
+| H4 zones, no bias | 77 trades, WR 37.7%, PF 0.89, −4.5R | 96 trades, WR 25.0%, PF 0.59, −28.2R |
+| H4 zones, H4 bias | 49 trades, WR 38.8%, PF 0.88, −3.2R | 64 trades, WR 25.0%, PF 0.59, −18.4R |
+| H1+H4 zones, no bias | 150 trades, WR 36.7%, PF 0.80, −16.8R | 186 trades, WR 24.7%, PF 0.58, −55.7R |
+| H1+H4 zones, H4 bias | 84 trades, WR 33.3%, PF 0.73, −13.7R | 96 trades, WR 21.9%, PF 0.44, −39.4R |
+
+No variant positive, so both streams are rejected; validation and out-of-sample were not run (protocol).
+The far liquidity targets of the day trades were reached too rarely (about one trade in four) to pay for the losses.

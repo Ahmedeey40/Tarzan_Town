@@ -25,6 +25,7 @@ export default async function MachineControls() {
         <SettingForm settingKey="risk" initial={m.settings.risk} labels={saveLabels} fields={[
           { name: "min_rr", label: t("m.riskMinRR"), type: "number", step: 0.1, min: 0.5, max: 20 },
           { name: "max_signals_per_day", label: t("m.riskMaxDay") + (locale === "so" ? " (madhan = xad la'aan)" : locale === "ar" ? " (فارغ = بلا حد)" : " (empty = no limit)"), type: "number", step: 1, min: 1, max: 50, optional: true },
+          { name: "max_cost_r", label: locale === "so" ? "Kharashka ugu badan (qayb ka mid ah risk-ka, 0.05 = 5%, madhan = off)" : locale === "ar" ? "أقصى تكلفة (جزء من المخاطرة، 0.05 = 5%، فارغ = إيقاف)" : "Max entry cost (share of risk, 0.05 = 5%, empty = off)", type: "number", step: 0.01, min: 0.01, max: 1, optional: true },
           { name: "direction_rule", label: locale === "so" ? "Jihada strategy-yada" : locale === "ar" ? "اتجاه الاستراتيجيات" : "Strategy direction", type: "select", options: [
             { value: "one_direction", label: locale === "so" ? "Hal jiho: BUY iyo SELL isla mar ma furmaan" : locale === "ar" ? "اتجاه واحد: لا شراء وبيع معاً" : "One direction: never BUY and SELL together" },
             { value: "with_h4", label: locale === "so" ? "Hal jiho + raac trend-ka H4" : locale === "ar" ? "اتجاه واحد + اتجاه H4" : "One direction + follow the H4 trend" },

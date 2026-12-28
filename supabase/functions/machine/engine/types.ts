@@ -85,6 +85,9 @@ export interface RiskSettings {
    *  trade of any strategy points the other way, so members never hold a BUY and a SELL at the same time.
    *  "with_h4": as "one_direction", and every setup must also follow the H4 (context) structure trend. */
   direction_rule?: "off" | "one_direction" | "with_h4";
+  /** Refuse a setup when the entry cost (spread + slippage) is more than this share of its risk, e.g. 0.1 = 10%.
+   *  null or 0: off. Small M5 stops in quiet years lose most of their edge to the spread. */
+  max_cost_r?: number | null;
 }
 
 /** How trades are managed: every value comes from Admin → Controls → Trade management (or a job's own values). */

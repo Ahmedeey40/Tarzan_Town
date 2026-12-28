@@ -5,7 +5,7 @@ import type { Setup } from "./types.ts";
 
 export type Rejection =
   | "bad_levels" | "no_target" | "low_rr" | "sl_too_small" | "sl_too_wide" | "spread" | "news" | "weekly_close" | "daily_limit" | "busy"
-  | "daily_loss" | "weekly_loss" | "loss_pause" | "direction_conflict" | "against_h4";
+  | "daily_loss" | "weekly_loss" | "loss_pause" | "direction_conflict" | "against_h4" | "costly";
 
 export const POINT = 0.001;
 
@@ -24,6 +24,10 @@ export function validate(setup: Setup, ctx: Ctx, extra: { news: boolean; dailyCo
   if (risk / atr > r.sl_atr_max) return "sl_too_wide";
   const spread = ctx.E.c.sp[ctx.i];
   if (r.max_spread_points !== null && spread > r.max_spread_points * POINT) return "spread";
+  if (r.max_cost_r && r.max_cost_r > 0) {
+    const cost = Math.max(Number.isFinite(spread) ? spread : 0, ctx.settings.trade.min_spread) + ctx.settings.trade.slippage;
+    if (cost / risk > r.max_cost_r) return "costly";
+  }
   if (extra.news) return "news";
   if (minutesToWeeklyClose(ctx.settings, ctx.nyWeekday, ctx.nyMinute) < 60) return "weekly_close";
   if (r.max_signals_per_day && extra.dailyCount >= r.max_signals_per_day) return "daily_limit";

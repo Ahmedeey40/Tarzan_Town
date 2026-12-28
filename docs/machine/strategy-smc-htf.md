@@ -58,6 +58,31 @@ daily cap; direction rule off. Costs: XAUUSD candle spread ≥ $0.15 + $0.03 sli
 - This is Machine 2's 12th model on the same 2017–2026 data, so a pass is weaker evidence than a first try: even a pass
   goes to an admin-only forward test before any customer signal.
 
-## Results
+## Results (2026-12-28) — **rejected by the trade-count rule**
 
-(Filled in after the test.)
+Train 2017-01-19 → 2021-12-31, XAUUSD: no variant reached 30 trades, so no variant could be selected.
+
+| Variant | SCALP M5 2R | NORMAL M15 3R |
+|---|---|---|
+| bias none | 11 trades, PF 1.94, +4.6R | 5 trades, PF 4.37, +4.1R |
+| bias D1 | 7 trades, PF 1.03, +0.1R | 4 trades, PF 2.91, +2.3R |
+
+Most setups were refused because the entry cost was above 5% of a small M5/M15 stop (SCALP 403 of 540), above all in
+the quiet 2017–2019 years. For information only (the decision above stands, these numbers decide nothing):
+
+| Variant | Validation 2022–2023 | Out-of-sample 2024 → 2026-10 | All years |
+|---|---|---|---|
+| SCALP none | 12 trades, PF 0.98, −0.2R | 109 trades, WR 39.4%, PF 1.26, +16.9R, DD 9.2R | 132 trades, PF 1.27, +21.3R |
+| SCALP D1 | 6 trades, +2.8R | 64 trades, PF 1.07, +2.7R | 77 trades, +5.6R |
+| NORMAL none | 7 trades, −7.0R | 19 trades, PF 0.92, −1.2R | 31 trades, −4.1R |
+| NORMAL D1 | 3 trades, −3.0R | 15 trades, PF 0.58, −5.1R | 22 trades, −5.8R |
+
+SCALP none by year: 2019 −0.3 (1), 2020 +0.4 (5), 2021 +4.5 (5), 2022 +0.9 (8), 2023 −1.1 (4), 2024 −0.2 (19),
+2025 +14.1 (39), 2026 +3.0 (51). BTCUSD, bias none unchanged: SCALP 39 trades −10.9R, NORMAL 18 trades −11.8R.
+
+Independent audit (`research/audit_htf.py`): all 163 XAUUSD trades (bias none) re-checked on raw candles — CHoCH close
+through the level, swept extreme inside the 4H zone, stop beyond it, swept extreme beyond an earlier confirmed H1
+swing: 0 mismatches.
+
+Reading: the only SMC model of the twelve with a positive gold out-of-sample at a modest drawdown, but on too few
+trades before 2024 to be validated, and negative on BTCUSD. At most a candidate for an admin-only forward test.

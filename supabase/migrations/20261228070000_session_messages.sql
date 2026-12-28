@@ -124,7 +124,7 @@ BEGIN
                FROM public.trading_signals ts
                LEFT JOIN public.signal_analysis sa ON sa.signal_id = ts.id
                LEFT JOIN public.strategies stn ON stn.key = sa.details->>'strategy'
-              WHERE ts.created_at >= w_start AND ts.created_at < w_end
+              WHERE ts.created_at >= w_start AND ts.created_at < w_end AND ts.review IN ('auto', 'approved')
               ORDER BY ts.created_at LOOP
       n := n + 1;
       line := line || chr(10) || CASE WHEN r.symbol = 'BTCUSD' THEN '🪙 ' ELSE '🥇 ' END || r.symbol || ' ' || upper(r.direction)

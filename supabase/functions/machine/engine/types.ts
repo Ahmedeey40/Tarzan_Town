@@ -88,6 +88,12 @@ export interface RiskSettings {
   /** Refuse a setup when the entry cost (spread + slippage) is more than this share of its risk, e.g. 0.1 = 10%.
    *  null or 0: off. Small M5 stops in quiet years lose most of their edge to the spread. */
   max_cost_r?: number | null;
+  /** Shaki-admin (live signals only): "auto" sends every signal; "doubtful" and "all" ask the admins first. */
+  review_mode?: "auto" | "doubtful" | "all";
+  /** Minutes the admins have to answer before a doubtful signal is dropped. */
+  review_minutes?: number;
+  /** Strategies whose signals always need the admins' answer in "doubtful" mode. */
+  review_strategies?: string[];
 }
 
 /** How trades are managed: every value comes from Admin → Controls → Trade management (or a job's own values). */

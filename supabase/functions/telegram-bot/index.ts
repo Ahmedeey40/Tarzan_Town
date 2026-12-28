@@ -295,6 +295,11 @@ async function handleTelegram(request: Request) {
     if (!callback.from || callback.from.is_bot || !callback.message?.chat || callback.message.chat.type !== "private") return json({ ok: true });
     const data = callback.data ?? "";
     if (data.startsWith("bt:")) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: data.startsWith("bt:res:") ? "Refreshing this message…" : "Backtest menu updated." }); if (data.startsWith("bt:res:")) { const auth=await backtestAdmin(callback.message.chat.id,callback.from.id); if(auth) await sendBacktestResult(callback.message.chat.id,auth.db,data.split(":")[2],callback.message.message_id); } else await handleBacktestCallback(callback.message.chat.id, callback.from.id, data); return json({ ok: true }); }
+    const decision = /^rv:([yn]):([0-9a-f-]{36})$/i.exec(data);
+    if (decision) {
+      await decideReview(callback.message.chat.id, callback.from.id, callback.message.message_id, callback.id, decision[1] === "y", decision[2]);
+      return json({ ok: true });
+    }
     const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(data);
     if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Action is not available." }); return json({ ok: true }); }
     await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });
@@ -448,20 +453,88 @@ async function handleMachine(request: Request): Promise<Response> {
     return json({ ok: retryResponse.ok, retried: 1, signal_id: signalId, result: retryResult });
   }
 
-  if (body.action !== "signal" || !body.signal_id || !/^[0-9a-f-]{36}$/i.test(body.signal_id)) {
+  if ((body.action !== "signal" && body.action !== "review") || !body.signal_id || !/^[0-9a-f-]{36}$/i.test(body.signal_id)) {
     return json({ ok: false, code: "bad_request" }, 400);
   }
+  if (body.action === "review") return await askAdminsToReview(db, body.signal_id);
+  return await deliverSignal(db, body.signal_id, controls);
+}
 
+// ---- Shaki-admin ------------------------------------------------------------------------------------
+// A doubtful signal waits for an admin: ✅ Haa, dir sends it to everybody, ❌ Maya drops it, and an unanswered
+// one expires (database job). Before that the signal is never delivered.
+// deno-lint-ignore no-explicit-any
+async function askAdminsToReview(db: any, signalId: string): Promise<Response> {
+  const { data: signal } = await db.from("trading_signals").select("*").eq("id", signalId).maybeSingle();
+  if (!signal || signal.review !== "pending") return json({ ok: true, skipped: "not_pending" });
+  const { data: analysis } = await db.from("signal_analysis").select("details").eq("signal_id", signalId).maybeSingle();
+  const details = (analysis?.details ?? {}) as { strategy?: string; timeframe?: string };
+  const { data: strategyRow } = details.strategy ? await db.from("strategies").select("name").eq("key", details.strategy).maybeSingle() : { data: null };
+  const fmt = (value: unknown) => value == null ? "—" : Number(value).toFixed(2);
+  const text = [
+    `<b>🤔 SHAKI · ${signal.symbol} ${String(signal.direction).toUpperCase()} · ${esc(strategyRow?.name ?? details.strategy ?? "")} · ${details.timeframe ?? "M5"}</b>`,
+    `Entry ${fmt(signal.entry)} · SL ${fmt(signal.sl)} · TP1 ${fmt(signal.tp1)}${signal.tp2 == null ? "" : ` · TP2 ${fmt(signal.tp2)}`}${signal.tp3 == null ? "" : ` · TP3 ${fmt(signal.tp3)}`}`,
+    `<b>Sababta:</b> ${esc(String(signal.review_reason ?? ""))}`,
+    `Macaamiisha weli looma dirin. Jawaab ka hor ${twoZonesText(signal.review_expires_at)}; haddii kale lama dirayo.`,
+  ].join("\n");
+  const { data: admins } = await db.from("profiles").select("id").in("role", ["admin", "super_admin"]);
+  const { data: links } = await db.from("telegram_links").select("chat_id").in("user_id", (admins ?? []).map((row: { id: string }) => row.id));
+  const keyboard = { inline_keyboard: [[{ text: "✅ Haa, dir", callback_data: `rv:y:${signalId}` }, { text: "❌ Maya", callback_data: `rv:n:${signalId}` }]] };
+  let sent = 0;
+  for (const link of (links ?? []) as { chat_id: number }[]) if ((await send(Number(link.chat_id), text, keyboard)).ok) sent++;
+  return json({ ok: sent > 0, review: true, sent });
+}
+
+/** ✅ / ❌ pressed in Telegram by an admin. */
+async function decideReview(chat: number, telegramUserId: number, messageId: number | undefined, callbackId: string, approve: boolean, signalId: string) {
+  const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: link } = await db.from("telegram_links").select("user_id").eq("telegram_user_id", telegramUserId).eq("chat_id", chat).maybeSingle();
+  const { data: profile } = link ? await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle() : { data: null };
+  if (!link || !profile || !["admin", "super_admin"].includes(String(profile.role))) {
+    await tg("answerCallbackQuery", { callback_query_id: callbackId, text: "Admin oo keliya ayaa go'aamin kara." });
+    return;
+  }
+  const now = new Date().toISOString();
+  const { data: changed } = await db.from("trading_signals")
+    .update(approve
+      ? { review: "approved", reviewed_by: link.user_id, reviewed_at: now }
+      : { review: "rejected", reviewed_by: link.user_id, reviewed_at: now, status: "invalidated", closed_at: now })
+    .eq("id", signalId).eq("review", "pending").gt("review_expires_at", now).select("id");
+  if (!changed?.length) {
+    const { data: row } = await db.from("trading_signals").select("review").eq("id", signalId).maybeSingle();
+    const why = row?.review === "approved" ? "Horay ayaa loo diray." : row?.review === "rejected" ? "Horay ayaa loo diiday." : "Waqtigii wuu dhammaaday, lama diri karo.";
+    await tg("answerCallbackQuery", { callback_query_id: callbackId, text: why });
+    if (messageId) await tg("editMessageReplyMarkup", { chat_id: chat, message_id: messageId, reply_markup: { inline_keyboard: [] } });
+    return;
+  }
+  let note = "❌ Waa la diiday. Macaamiisha looma dirin.";
+  if (approve) {
+    const { data: setting } = await db.from("machine_settings").select("value").eq("key", "controls").maybeSingle();
+    const result = await (await deliverSignal(db, signalId, (setting?.value ?? {}) as Record<string, boolean>)).json().catch(() => ({}));
+    note = `✅ Waa la diray: ${Number(result.sent ?? 0)} qof.`;
+  }
+  await tg("answerCallbackQuery", { callback_query_id: callbackId, text: note });
+  if (messageId) await tg("editMessageReplyMarkup", { chat_id: chat, message_id: messageId, reply_markup: { inline_keyboard: [] } });
+  await send(chat, note);
+}
+
+/** Sends one signal to the admins and members with an active machine plan (🔔 with its chart). */
+// deno-lint-ignore no-explicit-any
+async function deliverSignal(db: any, signalId: string, controls: Record<string, boolean>): Promise<Response> {
   if (!(controls.master && controls.auto && controls.signals && controls.telegram)) {
     return json({ ok: true, skipped: "controls_off", sent: 0 });
   }
 
   const [{ data: signal, error: signalError }, { data: analysis }] = await Promise.all([
-    db.from("trading_signals").select("id,symbol,direction,entry,sl,tp1,tp2,tp3,created_at,status").eq("id", body.signal_id).maybeSingle(),
-    db.from("signal_analysis").select("details").eq("signal_id", body.signal_id).maybeSingle(),
+    db.from("trading_signals").select("*").eq("id", signalId).maybeSingle(),
+    db.from("signal_analysis").select("details").eq("signal_id", signalId).maybeSingle(),
   ]);
   if (signalError || !signal || !["XAUUSD", "BTCUSD"].includes(signal.symbol) || signal.status !== "active") {
     return json({ ok: false, code: "signal_not_found" }, 404);
+  }
+  // A doubtful signal is sent only after an admin's ✅ (the column is absent before the review migration: auto).
+  if (signal.review != null && !["auto", "approved"].includes(String(signal.review))) {
+    return json({ ok: true, skipped: "awaiting_review", review: signal.review, sent: 0 });
   }
 
   const now = new Date().toISOString();

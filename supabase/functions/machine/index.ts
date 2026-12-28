@@ -2,6 +2,7 @@
 import { heartbeat, loadSettings, log, markSource, serviceDb, sourceEnabled, strategyParams, candles as loadCandles, type DB } from "./lib/db.ts";
 import { decideAlerts, readMemory, SCANNER_STALE_MS, type HealthIssue, type MarketCondition } from "./lib/alerts.ts";
 import { droppedSetups, droppedText, pendingSetups, readPending, readyText, setupKey } from "./lib/member_notes.ts";
+import { reviewMinutes, reviewNeeded } from "./lib/review.ts";
 import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquote.ts";
 import { historyEnd } from "./lib/algospecial.ts";
 
@@ -601,11 +602,19 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
       const { data: existing, error: existingError } = await db.from("trading_signals").select("id").eq("dedupe_key", dedupeKey).maybeSingle();
       if (existingError) throw new Error("check duplicate signal: " + existingError.message);
       let signalId = existing?.id as string | undefined;
+      let awaitingReview = false;
 
       if (!signalId) {
         const limit = engine.risk.max_signals_per_day;
         if (limit && (dailyCounts.get(stream) ?? 0) >= limit) continue;
         const filledAt = candidate.filledAt!;
+        const lastSpread = entry.sp[entry.sp.length - 1];
+        const review = reviewNeeded(engine.risk, {
+          stream, strategies: candidate.strategies, risk: Math.abs(candidate.fill - candidate.sl0),
+          tp2Distance: Math.abs((candidate.tp2 ?? candidate.tp1) - candidate.fill),
+          entryCost: Math.max(Number.isFinite(lastSpread) ? lastSpread : 0, engine.trade.min_spread) + engine.trade.slippage,
+        });
+        awaitingReview = review.needed;
         const inserted = await db.from("trading_signals").insert({
           symbol: "XAUUSD",
           direction: candidate.dir === 1 ? "buy" : "sell",
@@ -617,6 +626,10 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
           status: "active",
           created_at: new Date(filledAt).toISOString(),
           dedupe_key: dedupeKey,
+          ...(review.needed ? {
+            review: "pending", review_reason: review.reasons.join(" ").slice(0, 500),
+            review_expires_at: new Date(Date.now() + reviewMinutes(engine.risk) * 60_000).toISOString(),
+          } : {}),
         }).select("id").single();
         if (inserted.error) {
           if (inserted.error.code === "23505") {
@@ -662,10 +675,11 @@ async function scanLiveSignal(db: DB, now: number, secret: string, calendarReady
         try {
           const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`, {
             method: "POST", headers: { "content-type": "application/json", "x-machine-secret": secret },
-            body: JSON.stringify({ action: "signal", signal_id: signalId }),
+            // A doubtful signal goes to the admins first (✅ Haa, dir / ❌ Maya); the bot refuses to send it before that.
+            body: JSON.stringify({ action: awaitingReview ? "review" : "signal", signal_id: signalId }),
             signal: AbortSignal.timeout(20_000),
           });
-          telegram.push({ signal_id: signalId, ...(await response.json().catch(() => ({ ok: false, status: response.status }))) });
+          telegram.push({ signal_id: signalId, review: awaitingReview, ...(await response.json().catch(() => ({ ok: false, status: response.status }))) });
         } catch (error) {
           telegram.push({ signal_id: signalId, ok: false, error: error instanceof Error ? error.message : String(error) });
         }

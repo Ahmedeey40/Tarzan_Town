@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { JobButtons, JobForm } from "@/components/admin/machine-forms";
+import { JobButtons, MachineBacktestForm } from "@/components/admin/machine-forms";
 import { Empty, PageTitle, Panel, Pill, type Tone } from "@/components/admin/machine-ui";
 import { machineAdmin } from "@/lib/machine/admin-data";
 import { formatDate } from "@/lib/format";
@@ -12,9 +12,8 @@ export default async function MachineBacktests() {
   const { locale, t } = getT();
   const m = await machineAdmin();
   if (!m) return null;
-  const [{ data: jobs }, { data: strategies }, { data: results }] = await Promise.all([
+  const [{ data: jobs }, { data: results }] = await Promise.all([
     m.db.from("backtest_jobs").select("*").order("created_at", { ascending: false }).limit(100),
-    m.db.from("strategies").select("key, name").order("sort"),
     m.db.from("backtest_results").select("job_id, metrics"),
   ]);
   const list = (jobs ?? []) as Job[];
@@ -25,20 +24,17 @@ export default async function MachineBacktests() {
       <PageTitle title={t("m.backtests")} text={t("m.jobsNote")} action={<Pill tone={active >= 10 ? "warn" : "info"}>{active}/10 {t("m.jobSlots")}</Pill>} />
       {!m.online("backtester") && <p className="notice-info">{t("m.noBacktestWorker")}</p>}
       <Panel title={t("m.newJob")}>
-        <JobForm strategies={(strategies ?? []) as { key: string; name: string }[]}
-          labels={{
-            name: t("m.jobName"), market: locale === "so" ? "Suuqa" : locale === "ar" ? "السوق" : "Market", strategies: t("m.strategies"), timeframes: t("m.timeframes"), from: t("m.jobFrom"), to: t("m.jobTo"),
-            days: locale === "so" ? "maalmood" : locale === "ar" ? "أيام" : "days",
-            cryptoWindow: locale === "so" ? "Crypto: xogta hadda la hayo waxay taageertaa ilaa 45 maalmood; M5/M15 iyo istaraatiijiyadda Crypto Trend Pullback ayaa la isticmaalayaa." : locale === "ar" ? "العملات الرقمية: البيانات الحالية تدعم حتى 45 يوماً؛ يستخدم M5/M15 واستراتيجية الارتداد مع الاتجاه." : "Crypto: current history supports up to 45 days; uses M5/M15 and Crypto Trend Pullback.",
-
-            quickYear: locale === "so" ? "Sanad degdeg ah" : locale === "ar" ? "السنة بسرعة" : "Quick year",
-            onlyM5: locale === "so" ? "BBR + FVG wuxuu ku shaqeeyaa M5 oo keliya. M5 si toos ah ayaa loo doortay." : locale === "ar" ? "استراتيجية BBR + FVG تعمل على M5 فقط. تم اختيار M5 تلقائياً." : "BBR + FVG is M5-only. M5 is selected automatically.",
-            adminSettingsNote: locale === "so" ? "Backtest-ku wuxuu adeegsanayaa dejimaha Admin ee Risk, Trade iyo Strategy." : locale === "ar" ? "يستخدم الاختبار إعدادات المسؤول للمخاطر والتداول والاستراتيجية." : "Backtest uses the active Admin risk, trade and strategy settings.",
-            start: locale === "so" ? "Bilow Backtest" : locale === "ar" ? "ابدأ الاختبار" : "Start Backtest",
-            starting: locale === "so" ? "Wuu bilaabanayaa…" : locale === "ar" ? "جارٍ البدء…" : "Starting…",
-            rr: locale === "so" ? "Risk / Reward (R)" : locale === "ar" ? "المخاطرة إلى العائد (R)" : "Risk / Reward (R)",
-            expiryBars: locale === "so" ? "Dhammadka amarka sugaya (M5 bars)" : locale === "ar" ? "انتهاء الأمر المعلق (شموع M5)" : "Pending order expiry (M5 bars)",
-          }} />
+        <MachineBacktestForm labels={{
+          quickYear: locale === "so" ? "Sannadka" : locale === "ar" ? "السنة" : "Year",
+          from: t("m.jobFrom"), to: t("m.jobTo"),
+          how: locale === "so"
+            ? "Dooro muddada oo keliya. Mashiinku wuxuu socodsiiyaa strategy kasta oo ON ah, isagoo adeegsanaya xeerarkeeda iyo timeframe-ka live-ka (M5 entry, H1 setup, H4 context) iyo dejimaha Risk iyo Trade ee hadda. Natiijada strategy kasta gooni ayaa loo muujinayaa."
+            : locale === "ar"
+              ? "اختر الفترة فقط. تشغّل الآلة كل استراتيجية مفعّلة بقواعدها وبإطارات البث المباشر (دخول M5، إعداد H1، سياق H4) وبإعدادات المخاطر والتداول الحالية. تظهر نتيجة كل استراتيجية على حدة."
+              : "Choose only the period. The machine runs every strategy that is ON with its own rules, the live timeframes (M5 entry, H1 setup, H4 context) and the current Risk and Trade settings. Each strategy's result is shown on its own.",
+          start: locale === "so" ? "Start" : locale === "ar" ? "ابدأ" : "Start",
+          starting: locale === "so" ? "Wuu bilaabanayaa…" : locale === "ar" ? "جارٍ البدء…" : "Starting…",
+        }} />
         <p className="mt-3 text-xs text-muted">{t("m.dataRange2")}</p>
       </Panel>
       <Panel title={t("m.jobs")}>

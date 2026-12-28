@@ -5,6 +5,7 @@ import { Empty, PageTitle, Panel, Pill, Stat, Table, Td, type Tone } from "@/com
 import { machineAdmin } from "@/lib/machine/admin-data";
 import { twoZones } from "@/lib/machine/time";
 import { getT } from "@/lib/locale";
+import { STRATEGY_RULES, TIMEFRAME_LADDER } from "@/lib/machine/strategy-rules";
 
 export const dynamic = "force-dynamic";
 
@@ -37,10 +38,13 @@ export default async function BacktestReport({ params, searchParams }: { params:
   if (!m) return null;
   if (!UUID.test(params.id)) notFound();
   const zones: [string, string] = [m.settings.sessions.display_tz, m.settings.sessions.second_tz];
-  const [{ data: job }, { data: result }] = await Promise.all([
+  const [{ data: job }, { data: result }, { data: strategyRows }] = await Promise.all([
     m.db.from("backtest_jobs").select("*").eq("id", params.id).maybeSingle(),
     m.db.from("backtest_results").select("metrics").eq("job_id", params.id).maybeSingle(),
+    m.db.from("strategies").select("key, name"),
   ]);
+  const strategyNames = new Map(((strategyRows ?? []) as { key: string; name: string }[]).map((row) => [row.key, row.name]));
+  const lang = locale === "so" || locale === "ar" ? locale : "en";
   if (!job) notFound();
   const metrics = (result?.metrics ?? null) as Metrics | null;
   const streamNames = metrics ? Object.keys(metrics.streams) : [];
@@ -88,6 +92,29 @@ export default async function BacktestReport({ params, searchParams }: { params:
         {!metrics && <p className="notice-info mt-4">{t("m.notFinished")} {Math.round(Number(job.progress))}%</p>}
         <p className="mt-3 text-xs text-muted">{t("m.dataRange2")}</p>
       </Panel>
+
+      {(job.symbol || "XAUUSD") === "XAUUSD" && (job.strategy_keys as string[]).some((key) => key in STRATEGY_RULES) && (
+        <Panel title={lang === "so" ? "Strategy kasta: xeerka iyo timeframe-ka" : lang === "ar" ? "كل استراتيجية: القواعد والإطار الزمني" : "Each strategy: rules and timeframes"}>
+          <ul className="divide-y divide-line">
+            {(job.strategy_keys as string[]).filter((key) => key in STRATEGY_RULES).map((key) => {
+              const item = STRATEGY_RULES[key];
+              const role = item.role === "primary"
+                ? (lang === "so" ? "Trade samaysa" : lang === "ar" ? "تتداول" : "Trades")
+                : item.role === "vote"
+                  ? (lang === "so" ? "Codeyn keliya" : lang === "ar" ? "تصويت فقط" : "Vote only")
+                  : (lang === "so" ? "Filter" : lang === "ar" ? "مرشح" : "Filter");
+              const frames = (job.timeframes as string[]).map((tf) => `${tf} entry · ${TIMEFRAME_LADDER[tf]?.setup ?? "—"} setup · ${TIMEFRAME_LADDER[tf]?.context ?? "—"} context`).join(" | ");
+              return (
+                <li key={key} className="space-y-1 py-3">
+                  <p className="font-semibold text-white">{strategyNames.get(key) ?? key} <Pill tone={item.role === "primary" ? "ok" : "muted"}>{role}</Pill></p>
+                  <p className="font-mono text-xs text-amber-200">{frames}</p>
+                  <p className="text-sm text-slate-300">{item.rules[lang]}</p>
+                </li>
+              );
+            })}
+          </ul>
+        </Panel>
+      )}
 
       {metrics && s && (
         <>

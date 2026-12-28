@@ -4,9 +4,10 @@ import { useState, useTransition } from "react";
 import { OctagonX, Plus, Trash2 } from "lucide-react";
 import {
   connectNowPayments, connectTelegramBot, createBacktestJob, deleteBacktestJob, emergencyStop, moveBacktestJob, reviewPayment, saveMachineSetting,
-  saveStrategyVersion, sendTelegramTest, setStrategyEnabled, subscriptionAction, type Result,
+  saveStrategyVersion, sendTelegramTest, setStrategyEnabled, startMachineBacktest, subscriptionAction, type Result,
 } from "@/app/admin/machine/actions";
 import { TIMEFRAMES } from "@/lib/machine/settings";
+import { HISTORY_START } from "@/lib/machine/strategy-rules";
 import { Toggle } from "./inputs";
 
 type L = Record<string, string>;
@@ -297,6 +298,46 @@ export function JobForm({ strategies, labels }: {
     </form>
   );
 }
+/** Admin chooses only the period; the machine picks the strategies, timeframes and settings itself. */
+export function MachineBacktestForm({ labels }: { labels: L }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const thisYear = Number(today.slice(0, 4));
+  const firstYear = Number(HISTORY_START.slice(0, 4));
+  const yearRange = (year: number) => ({
+    date_from: year === firstYear ? HISTORY_START : `${year}-01-01`,
+    date_to: year === thisYear ? today : `${year}-12-31`,
+  });
+  const [range, setRange] = useState(yearRange(thisYear));
+  const { pending, state, run } = useAction();
+  const years = Array.from({ length: thisYear - firstYear + 1 }, (_, i) => thisYear - i);
+  return (
+    <form onSubmit={(event) => { event.preventDefault(); run(() => startMachineBacktest(range)); }} className="space-y-4">
+      <div>
+        <span className="label">{labels.quickYear}</span>
+        <div className="flex flex-wrap gap-2">
+          {years.map((year) => {
+            const r = yearRange(year);
+            const active = range.date_from === r.date_from && range.date_to === r.date_to;
+            return (
+              <button key={year} type="button" aria-pressed={active} onClick={() => setRange(r)}
+                className={`rounded-lg border px-3 py-1.5 text-sm ${active ? "border-amber-400 bg-amber-400/15 text-white" : "border-line text-slate-400 hover:text-white"}`}>{year}</button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block"><span className="label">{labels.from}</span><input type="date" required value={range.date_from} min={HISTORY_START} max={range.date_to} onChange={(event) => setRange({ ...range, date_from: event.target.value })} className="input" /></label>
+        <label className="block"><span className="label">{labels.to}</span><input type="date" required value={range.date_to} min={range.date_from} max={today} onChange={(event) => setRange({ ...range, date_to: event.target.value })} className="input" /></label>
+      </div>
+      <p className="text-xs text-muted">{labels.how}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" disabled={pending} className="btn-primary btn-sm">{pending ? labels.starting : labels.start}</button>
+        <Status state={state} />
+      </div>
+    </form>
+  );
+}
+
 export function JobButtons({ id, status, labels }: { id: string; status: string; labels: L }) {
   const { pending, state, run } = useAction();
   return (

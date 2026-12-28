@@ -5,6 +5,7 @@ import { z } from "zod";
 import { adminDb } from "@/lib/admin/guard";
 import { getT } from "@/lib/locale";
 import { DEFAULT_SETTINGS, SETTING_SCHEMAS, TIMEFRAMES, isSettingKey } from "@/lib/machine/settings";
+import { HISTORY_START, LIVE_ENTRY_TIMEFRAME, STRATEGY_RULES } from "@/lib/machine/strategy-rules";
 import { callBot } from "@/lib/bot";
 import { nowpaymentsConfigured, npIpnSecret, npStatus } from "@/lib/nowpayments";
 
@@ -120,6 +121,52 @@ export async function createBacktestJob(input: unknown): Promise<Result> {
   if (parsed.data.strategy_keys.some((key) => !keys.has(key))) return fail(t("common.error"));
   const { error } = await admin.db.from("backtest_jobs").insert({ ...parsed.data, params: parsed.data.params ?? {}, data_source_id: parsed.data.data_source_id || null, created_by: admin.user.id });
   if (error) return fail(error.message.includes("10 backtest jobs") ? error.message : t("common.error"), error);
+  return done("/admin/machine/backtests", t("common.saved"));
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const periodSchema = z.object({ date_from: z.string().regex(DAY), date_to: z.string().regex(DAY) })
+  .refine((v) => v.date_to >= v.date_from, { path: ["date_to"] })
+  .refine((v) => v.date_from >= HISTORY_START, { path: ["date_from"] })
+  .refine((v) => v.date_to <= new Date().toISOString().slice(0, 10), { path: ["date_to"] });
+
+/**
+ * One-click XAUUSD backtest: Admin chooses only the period. Every strategy that is ON runs with its own rules,
+ * the live timeframes (M5 entry, H1 setup, H4 context) and the live Risk and Trade settings, so the report
+ * shows what the live machine would have sent in that period.
+ */
+export async function startMachineBacktest(input: unknown): Promise<Result> {
+  const { t, locale } = getT();
+  const admin = await adminDb();
+  if (!admin) return fail(t("common.error"));
+  const parsed = periodSchema.safeParse(input);
+  if (!parsed.success) {
+    const early = parsed.error.issues.some((issue) => issue.path[0] === "date_from");
+    return fail(early
+      ? (locale === "so" ? `Xogta dahabku waxay bilaabantaa ${HISTORY_START}.` : locale === "ar" ? `تبدأ بيانات الذهب في ${HISTORY_START}.` : `Gold history starts on ${HISTORY_START}.`)
+      : t("common.error"));
+  }
+  const { data: on, error: onError } = await admin.db.from("strategies").select("key")
+    .eq("enabled", true).eq("implemented", true).order("sort");
+  if (onError) return fail(t("common.error"), onError);
+  const keys = (on ?? []).map((row) => row.key as string).filter((key) => key in STRATEGY_RULES);
+  if (!keys.some((key) => STRATEGY_RULES[key].role === "primary")) {
+    return fail(locale === "so" ? "Ma jiro strategy ON ah oo trade samayn kara." : locale === "ar" ? "لا توجد استراتيجية مفعّلة تستطيع التداول." : "No strategy that can trade is ON.");
+  }
+  const { date_from, date_to } = parsed.data;
+  const label = locale === "so" ? "Mashiinka" : locale === "ar" ? "الآلة" : "Machine";
+  const { error } = await admin.db.from("backtest_jobs").insert({
+    name: `${label} ${date_from} → ${date_to}`,
+    symbol: "XAUUSD",
+    strategy_keys: keys,
+    timeframes: [LIVE_ENTRY_TIMEFRAME],
+    date_from,
+    date_to,
+    params: {},
+    data_source_id: null,
+    created_by: admin.user.id,
+  });
+  if (error) return fail(/10 backtest jobs|is OFF in Admin/.test(error.message) ? error.message : t("common.error"), error);
   return done("/admin/machine/backtests", t("common.saved"));
 }
 

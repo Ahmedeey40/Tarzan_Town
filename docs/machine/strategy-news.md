@@ -67,3 +67,12 @@ candles closed before T (built from M5). Nothing after a decision time is used.
   (pooled over the three events). Then validation 2022–2023 and out-of-sample 2024-01 → end of data, once. Acceptance
   in both: net R > 0, profit factor ≥ 1.10, max drawdown ≤ 25R, ≥ 20 trades. BTCUSD runs the selected variant unchanged
   (train 2021-03 → 2022, validation 2023, out-of-sample 2024–2026). Results by event type are reported, not selected on.
+
+### NEWS-1 results (2026-12-28) — **rejected**
+
+XAUUSD train 2017–2021: variant C 70 trades, PF 0.65, −17.8R (selected, highest net R); variant B 133 trades, PF 0.59,
+−33.4R. Selected C, run once: validation 2022–2023 33 trades, PF 0.54, −10.8R; out-of-sample 2024 → 2026-10 41 trades,
+PF 0.80, −5.5R. By event over all years: NFP 56 trades −10.4R, CPI 54 trades −20.7R, FOMC 34 trades −2.9R.
+BTCUSD, C unchanged: train 29 trades −11.9R, validation 9 trades +3.7R, out-of-sample 29 trades PF 1.15 +2.6R
+(too few trades and a negative train). 18 XAUUSD events had no data (before the data starts, Good Friday releases with
+closed markets, after the data ends). Machine 3 stays at NEWS-0: monitoring and records only, no trade signal.

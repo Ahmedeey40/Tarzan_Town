@@ -15,7 +15,9 @@ SELECT 'news', p.id,
   '{"so": "Mashiinka 3 · News Trading (V1)", "en": "Machine 3 · News Trading (V1)", "ar": "الآلة 3 · تداول الأخبار (V1)"}'::jsonb,
   'news_reaction', 'NEWS-0', 'research',
   jsonb_build_object('rules', 'docs/machine/strategy-news.md', 'data',
-    'Free data only: official release times (BLS, BEA, Federal Reserve), BiQuote / Forex Factory calendar values going forward, own XAUUSD and BTCUSD candles. Historical consensus forecasts are licensed data and are not used.'),
+    'Free data only: official release times (BLS, BEA, Federal Reserve), BiQuote / Forex Factory calendar values going forward, own XAUUSD and BTCUSD candles. Historical consensus forecasts are licensed data and are not used.',
+    'attempts', jsonb_build_array(
+      jsonb_build_object('version', 'NEWS-1', 'result', 'rejected', 'reason', 'Post-news reaction (NFP, CPI, FOMC 2017-2026, official times). Continuation of a strong first 15 minutes: XAUUSD train -17.8R (PF 0.65), validation -10.8R (PF 0.54), out-of-sample -5.5R (PF 0.80). Break of the reaction range was worse in train (-33.4R). BTCUSD -3.7R overall.'))),
   '{"master": false, "xauusd": true, "btcusd": true, "monitoring": true, "backtesting": false, "forward": true, "customer": false}'::jsonb, 3
 FROM public.products p WHERE p.slug = 'news-machine'
 ON CONFLICT (key) DO NOTHING;

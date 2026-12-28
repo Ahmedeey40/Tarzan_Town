@@ -65,6 +65,30 @@ candle closes); a close beyond the last known swing is a break; a break against 
 - BTCUSD (2021-03 → 2026-12-26, train to 2022, validation 2023, OOS 2024–2026): same rule for its own streams.
 - No rule above is changed after the results are seen. A failed model stays documented here.
 
-## Results
+## Results (2026-12-28) — **rejected**
 
-(Filled in after the test.)
+Train 2017-01-19 → 2021-12-31, XAUUSD (W/L, profit factor, net R, max drawdown):
+
+| Variant | SCALP M5 2R | NORMAL M15 3R |
+|---|---|---|
+| H4 bias, any POI | 57 trades, PF 1.24, **+7.8R** (selected), DD 8.9R | 69 trades, PF 1.10, +4.0R |
+| H4 bias, discount | 25 trades, PF 0.72, −4.7R | 29 trades, PF 0.93, −1.3R |
+| H1 bias, any POI | 69 trades, PF 1.11, +4.2R | 92 trades, PF 1.19, **+9.7R** (selected), DD 9.1R |
+| H1 bias, discount | 32 trades, PF 0.64, −8.0R | 43 trades, PF 1.10, +2.4R |
+
+Selected variants, run once:
+
+| Stream | Validation 2022–2023 | Out-of-sample 2024 → 2026-10 | Verdict |
+|---|---|---|---|
+| SCALP (H4, any) | 68 trades, WR 45.6%, PF 1.44, +15.3R, DD 7.5R | 388 trades, WR 34.0%, PF 0.96, −9.9R, DD 36.1R | fails OOS |
+| NORMAL (H1, any) | 105 trades, WR 29.5%, PF 0.73, −17.9R, DD 29.3R | 347 trades, WR 28.8%, PF 0.95, −12.7R, DD 40.4R | fails both |
+
+By year, SCALP: 2017 −1.5, 2018 −1.1, 2019 −1.0, 2020 −3.3, 2021 +14.8, 2022 +12.4, 2023 +2.9, 2024 +15.3, 2025 +1.6,
+2026 −26.8 (total 513 trades, +13.3R, PF 1.04). NORMAL: total 544 trades, −20.9R, PF 0.94.
+
+BTCUSD, unchanged: SCALP 141 trades, −20.1R (PF 0.79); NORMAL 209 trades, −30.4R (PF 0.78); negative in train and OOS.
+
+Most setups were refused because the entry cost was more than 5% of a small M5/M15 risk (SCALP 1,280 of 1,861).
+Independent audit (`research/audit_mtf.py`): all 1,057 XAUUSD trades re-checked on raw candles — retest of the box
+(low to 0, close beyond 0.5), engulfing/rejection/sweep on the entry candle, stop beyond candle and box, and an M30
+close through the CHoCH level within 16 M30 candles: 0 mismatches (one flag was the level printed to 2 decimals).

@@ -301,7 +301,7 @@ Deno.test("trend pullback: one fixed target, everything closes there, no break-e
 
 Deno.test("old strategies are gone: only Trend Pullback and the TSC research model are built", async () => {
   const { STRATEGIES } = await import("../engine/strategies/index.ts");
-  assertEquals(STRATEGIES.map((s) => s.key), ["trend_pullback", "tsc", "smc_lab"]);
+  assertEquals(STRATEGIES.map((s) => s.key), ["trend_pullback", "tsc", "smc_lab", "prs"]);
 });
 
 Deno.test("no look-ahead: Machine 2 research models (SMC lab 1-5) give the same settled trades with or without later data", () => {
@@ -313,6 +313,19 @@ Deno.test("no look-ahead: Machine 2 research models (SMC lab 1-5) give the same 
       const part = go(tp(frames(slice(m5, 0, cut))));
       const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.createdAt}|${t.position.dir}|${t.r}`);
       assertEquals(settled(part.trades), settled(full.trades), `model ${model} ${tf}`);
+    }
+  }
+});
+
+Deno.test("no look-ahead: Machine 2 PRS (A and B) gives the same settled trades with or without later data", () => {
+  const cut = Date.parse("2017-08-01T00:00:00Z");
+  for (const room of [false, true]) {
+    for (const tf of ["M30", "H1"] as const) {
+      const go = (data: ReturnType<typeof tp>) => run({ strategies: ["prs"], params: { prs: { room } } }, data, tf);
+      const full = go(tp(frames(m5)));
+      const part = go(tp(frames(slice(m5, 0, cut))));
+      const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.createdAt}|${t.position.dir}|${t.r}`);
+      assertEquals(settled(part.trades), settled(full.trades), `room ${room} ${tf}`);
     }
   }
 });

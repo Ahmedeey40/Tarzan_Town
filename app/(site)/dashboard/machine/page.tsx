@@ -3,7 +3,7 @@ import { Activity, Bot, Clock3, ReceiptText, Wallet, Zap } from "lucide-react";
 import TelegramConnect from "@/components/machine/telegram-connect";
 import { Countdown, LocalTime, RunningTimer } from "@/components/machine/live-bits";
 import { getViewer } from "@/lib/data";
-import { getBotUsername, getCatalog, goldSession, machineNumber, money, myMachine, myMachines, subState } from "@/lib/machine/data";
+import { getBotUsername, getCatalog, goldSession, money, myMachine, myMachines, subState } from "@/lib/machine/data";
 import { pick } from "@/lib/i18n";
 import { getT } from "@/lib/locale";
 
@@ -29,7 +29,7 @@ export default async function MyMachine({ searchParams }: { searchParams: { paid
   });
   const owned = mine.filter((m) => m.active || m.later);
   const signals = data.signals as (typeof data.signals[number] & { machine_key?: string })[];
-  const label = (key: string) => L(`Mashiinka ${machineNumber(key)}`, `Machine ${machineNumber(key)}`, `الآلة ${machineNumber(key)}`);
+  const label = (key: string) => { const row = catalog.find((m) => m.key === key); return row ? pick(row.name, locale) : key; };
   const marketText = (market: string | null) => market === "heavy" ? L("Suuqu wuu culus yahay (dhaqdhaqaaq xoog leh)", "Market is heavy (strong moves)", "السوق ثقيل (حركة قوية)")
     : market === "range" ? L("Suuqu wuu degan yahay (range)", "Market is quiet (range)", "السوق هادئ (نطاق)")
     : market === "unusual" ? L("Suuqu si aan caadi ahayn ayuu u dhaqaaqayaa", "Market is moving unusually", "حركة غير عادية في السوق")
@@ -55,8 +55,8 @@ export default async function MyMachine({ searchParams }: { searchParams: { paid
               return (
                 <li key={machine.key} className="card space-y-3 border-amber-400/30 p-5">
                   <p className="text-xs uppercase tracking-wide text-amber-300">{L("Waxaad haysataa", "Your available", "متاح لك")}</p>
-                  <h3 className="font-display text-lg font-bold text-white">{label(machine.key)} · {machine.strategy_version}</h3>
-                  <p className="text-sm text-slate-300">{pick(machine.name, locale)}</p>
+                  <h3 className="font-display text-lg font-bold text-white">{label(machine.key)}</h3>
+                  <p className="text-sm text-slate-300">{L("Version", "Version", "الإصدار")} {machine.strategy_version}</p>
                   <p className={`text-sm font-semibold ${running ? "text-emerald-300" : "text-slate-400"}`}>{running ? L("● Wuu shaqeynayaa", "● Running", "● يعمل") : machine.customer_open ? L("○ Wuu damsan yahay", "○ Off", "○ متوقف") : L("○ Tijaabo live (admin) — dhowaan", "○ Live test (admin) — soon", "○ اختبار مباشر — قريباً")}</p>
                   {open.length > 0 && <p className="text-sm text-white">{L("Trade socda", "Trade running", "صفقة جارية")}: <RunningTimer since={open[0].created_at} /></p>}
                   {active ? (

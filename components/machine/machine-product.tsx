@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Activity, ArrowRight, BellRing, LineChart, MessageSquareQuote, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { Product } from "@/lib/data";
-import { getCatalog, listPlans, machineNumber, productReviews } from "@/lib/machine/data";
+import { getCatalog, listPlans, productReviews } from "@/lib/machine/data";
 import { getViewer } from "@/lib/data";
 import { pick } from "@/lib/i18n";
 import { getT } from "@/lib/locale";
@@ -15,7 +15,6 @@ export default async function MachineProduct({ product }: { product: Product }) 
   const L = (so: string, en: string, ar: string) => (locale === "so" ? so : locale === "ar" ? ar : en);
   const [plans, { user }, catalog, reviews] = await Promise.all([listPlans(product.id), getViewer(), getCatalog(), productReviews(product.id)]);
   const machine = catalog.find((row) => row.product_id === product.id);
-  const number = machine ? machineNumber(machine.key) : 0;
   const name = pick(product.name, locale);
   const ev = machine?.evidence ?? {};
   const stage = ev.stage === "validated" ? L("La xaqiijiyay (backtest)", "Validated (backtest)", "مُعتمد (اختبار تاريخي)")
@@ -30,7 +29,7 @@ export default async function MachineProduct({ product }: { product: Product }) 
         <div className="absolute -top-40 start-1/2 h-96 w-[48rem] -translate-x-1/2 rounded-full bg-amber-400/10 blur-3xl rtl:translate-x-1/2" aria-hidden="true" />
         <div className="wrap relative grid gap-10 py-16 sm:py-24 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
           <div className="space-y-6">
-            <span className="eyebrow border-amber-400/30 bg-amber-400/10 text-amber-300">{number ? L(`Mashiinka ${number}`, `Machine ${number}`, `الآلة ${number}`) : "Machine"} · {machine?.strategy_version ?? ""}</span>
+            <span className="eyebrow border-amber-400/30 bg-amber-400/10 text-amber-300">{L("Aalad signals", "Signal machine", "آلة إشارات")} · {machine?.strategy_version ?? ""}</span>
             <h1 className="h-display text-white">{name}</h1>
             <p className="lead max-w-xl">{pick(product.summary, locale)}</p>
             <div className="flex flex-wrap gap-2 text-xs">

@@ -138,7 +138,7 @@ export async function runNewsMonitor(db: DB, now: number, secret = "") {
     const list = ((today ?? []) as { name: string; scheduled_at: string }[]).filter((e) => tierOf(e.name) <= 2);
     if (list.length) {
       const lines = list.slice(0, 8).map((e) => `• ${twoZones(Date.parse(e.scheduled_at))} — ${e.name}${tierOf(e.name) === 1 ? " ⚠️" : ""}`);
-      const message = ["📰 Mashiinka 3 · Wararka maanta (London wuu furmay)", ...lines,
+      const message = ["📰 NEWS RADAR · Wararka maanta (London wuu furmay)", ...lines,
         "Waqtiyadaas XAUUSD si xoog leh ayuu u dhaqaaqi karaa: SL iyo lot yar. 10 daqiiqo kahor ⚠️ kasta fariin ayaa kuu imanaysa.", twoZones(now)].join("\n");
       sent.push({ london: await notify(secret, message, now, "members") });
     }
@@ -170,7 +170,7 @@ export async function runNewsMonitor(db: DB, now: number, secret = "") {
           const hist = fam ? HISTORY[fam] : null;
           const drift = Number(market.change_4h);
           const notice = [
-            `⏰ 10 daqiiqo kahor · ${e.name} · XAUUSD`,
+            `⏰ NEWS RADAR · 10 daqiiqo kahor · ${e.name} · XAUUSD`,
             `Waqtiga: ${twoZones(at)}${e.forecast ? ` · Forecast ${e.forecast} · Previous ${e.revised_previous ?? e.previous ?? "—"}` : ""}`,
             ...(hist ? [`Taariikhda (2022–2026, ${hist.n} jeer): 15-ka daqiiqo ee ugu horreeya ≈ $${hist.range15} range, kor ${hist.up}% · hoos ${100 - hist.up}%; saacadda koowaad isla jihada ${hist.same60}%.`] : []),
             `Suuqa hadda: ${market.price} · 4-tii saac: ${drift >= 0 ? "+" : ""}${drift.toFixed(2)} (${drift > 0 ? "kor" : drift < 0 ? "hoos" : "siman"}).`,

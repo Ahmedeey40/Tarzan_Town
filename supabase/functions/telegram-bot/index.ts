@@ -598,7 +598,7 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
   const fmt = (value: number | string | null | undefined) => value == null ? "—" : Number(value).toFixed(2);
   const { data: strategyRows } = await db.from("strategies").select("key,name");
   const names = new Map(((strategyRows ?? []) as { key: string; name: string }[]).map((row) => [row.key, row.name]));
-  const nameOf = (key: string) => key === "btc_day_trade" ? "Day Trade" : key === "btc_scalp" ? "Scalp" : key === "consensus" ? "Consensus" : key === "smc_htf" ? "SMC · Mashiinka 2" : key === "news_reaction" ? "News · Mashiinka 3" : names.get(key) ?? key;
+  const nameOf = (key: string) => key === "btc_day_trade" ? "Day Trade" : key === "btc_scalp" ? "Scalp" : key === "consensus" ? "Consensus" : key === "trend_pullback" ? "AURUM TREND" : key === "smc_htf" ? "LIQUIDITY HUNTER" : key === "news_reaction" ? "NEWS RADAR" : names.get(key) ?? key;
   const strategyLabel = Array.isArray(details.strategies) && details.strategies.length > 1
     ? details.strategies.map(nameOf).join(" + ")
     : nameOf(details.strategy ?? (details.strategies?.[0] ?? "XAUUSD strategy"));

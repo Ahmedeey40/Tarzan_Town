@@ -24,8 +24,9 @@ export const SETTING_SCHEMAS = {
   }),
   consensus: z.object({ mode: z.enum(["strict", "weighted", "min"]), min_agree: num(1, 20) }),
   risk: z.object({
-    min_rr: num(0.5, 20), max_signals_per_day: num(1, 50), atr_period: num(2, 200), sl_atr_min: num(0.05, 20), sl_atr_max: num(0.1, 50),
+    min_rr: num(0.5, 20), max_signals_per_day: optionalNum(1, 50), atr_period: num(2, 200), sl_atr_min: num(0.05, 20), sl_atr_max: num(0.1, 50),
     max_spread_points: optionalNum(0, 100000), late_entry_atr: num(0, 20), stale_data_seconds: num(5, 86400),
+    direction_rule: z.enum(["off", "one_direction", "with_h4"]).default("off"),
   }).refine((value) => value.sl_atr_max > value.sl_atr_min, { path: ["sl_atr_max"] }),
   news: z.object({
     mode: z.enum(["adaptive", "protection", "both"]),
@@ -40,7 +41,7 @@ export const SETTING_SCHEMAS = {
   payments: z.object({ auto_activate: z.boolean() }),
   trade: z.object({
     tp1_r: num(0.1, 20),
-    tp_mode: z.enum(["liquidity", "fixed"]),
+    tp_mode: z.enum(["liquidity", "fixed", "capped"]),
     tp2_r: num(0.2, 50),
     tp3_r: optionalNum(0, 100),
     tp_min_r: num(0, 10),
@@ -82,7 +83,7 @@ export const DEFAULT_SETTINGS: MachineSettings = {
   btc: { visibility: "private", day_trade_enabled: true, scalp_enabled: true },
   controls: { master: false, auto: false, scanner: false, signals: false, telegram: false, telegram_machine_alerts: false, backtesting: false, daily_backtest: true },
   consensus: { mode: "strict", min_agree: 3 },
-  risk: { min_rr: 2, max_signals_per_day: 3, atr_period: 14, sl_atr_min: 0.5, sl_atr_max: 3, max_spread_points: null, late_entry_atr: 0.5, stale_data_seconds: 120 },
+  risk: { min_rr: 2, max_signals_per_day: 3, atr_period: 14, sl_atr_min: 0.5, sl_atr_max: 3, max_spread_points: null, late_entry_atr: 0.5, stale_data_seconds: 120, direction_rule: "off" },
   news: { mode: "protection", impacts: ["high"], before_minutes: 30, after_minutes: 30 },
   timeframes: { context: ["D1", "H4"], setup: ["H1", "M15"], entry: ["M5", "M1"] },
   sessions: {

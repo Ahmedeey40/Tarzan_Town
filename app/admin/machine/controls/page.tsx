@@ -24,7 +24,12 @@ export default async function MachineControls() {
       <Panel title={t("m.risk")} note={t("m.defaultsNote")}>
         <SettingForm settingKey="risk" initial={m.settings.risk} labels={saveLabels} fields={[
           { name: "min_rr", label: t("m.riskMinRR"), type: "number", step: 0.1, min: 0.5, max: 20 },
-          { name: "max_signals_per_day", label: t("m.riskMaxDay"), type: "number", step: 1, min: 1, max: 50 },
+          { name: "max_signals_per_day", label: t("m.riskMaxDay") + (locale === "so" ? " (madhan = xad la'aan)" : locale === "ar" ? " (فارغ = بلا حد)" : " (empty = no limit)"), type: "number", step: 1, min: 1, max: 50, optional: true },
+          { name: "direction_rule", label: locale === "so" ? "Jihada strategy-yada" : locale === "ar" ? "اتجاه الاستراتيجيات" : "Strategy direction", type: "select", options: [
+            { value: "one_direction", label: locale === "so" ? "Hal jiho: BUY iyo SELL isla mar ma furmaan" : locale === "ar" ? "اتجاه واحد: لا شراء وبيع معاً" : "One direction: never BUY and SELL together" },
+            { value: "with_h4", label: locale === "so" ? "Hal jiho + raac trend-ka H4" : locale === "ar" ? "اتجاه واحد + اتجاه H4" : "One direction + follow the H4 trend" },
+            { value: "off", label: locale === "so" ? "Off: strategy kasta keligeed" : locale === "ar" ? "إيقاف: كل استراتيجية وحدها" : "Off: each strategy on its own" },
+          ] },
           { name: "atr_period", label: t("m.riskAtr"), type: "number", step: 1, min: 2, max: 200 },
           { name: "sl_atr_min", label: t("m.riskSlMin"), type: "number", step: 0.05, min: 0.05, max: 20 },
           { name: "sl_atr_max", label: t("m.riskSlMax"), type: "number", step: 0.05, min: 0.1, max: 50 },
@@ -35,6 +40,11 @@ export default async function MachineControls() {
       </Panel>
       <Panel title={t("m.trade")} note={t("m.tradeNote")}>
         <SettingForm settingKey="trade" initial={m.settings.trade} labels={saveLabels} fields={[
+          { name: "tp_mode", label: locale === "so" ? "Qaabka TP2/TP3" : locale === "ar" ? "طريقة TP2/TP3" : "TP2/TP3 mode", type: "select", options: [
+            { value: "capped", label: locale === "so" ? "R go'an, liquidity haddii ay ka horreyso" : locale === "ar" ? "R ثابت، أو السيولة إن جاءت أولاً" : "Fixed R, or liquidity if it comes first" },
+            { value: "liquidity", label: locale === "so" ? "Liquidity-ga strategy-ga" : locale === "ar" ? "سيولة الاستراتيجية" : "Strategy liquidity" },
+            { value: "fixed", label: locale === "so" ? "R go'an" : locale === "ar" ? "R ثابت" : "Fixed R" },
+          ] },
           { name: "tp1_r", label: t("m.tp1R"), type: "number", step: 0.1, min: 0.1, max: 20 },
           { name: "tp2_r", label: t("m.tp2R"), type: "number", step: 0.1, min: 0.2, max: 50 },
           { name: "tp3_r", label: t("m.tp3R"), type: "number", step: 0.1, min: 0, max: 100, optional: true },

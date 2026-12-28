@@ -20,7 +20,7 @@ type Metrics = {
   counts: Record<string, number>; notes: string[]; period: { from: string; to: string }; timeframes: string[];
   costs: { spread: number | null; minSpread: number; slippage: number; moveToBreakeven?: boolean };
   trade?: Record<string, string | number | null>;
-  consensus: { mode: string; min_agree: number }; risk: Record<string, number | null>; data_source: string; engine_version: string;
+  consensus: { mode: string; min_agree: number }; risk: Record<string, number | string | null>; data_source: string; engine_version: string;
 };
 type Trade = {
   id: string; strategy: string; timeframe: string; direction: string; opened_at: string; closed_at: string | null; entry: number; sl: number;
@@ -190,10 +190,10 @@ export default async function BacktestReport({ params, searchParams }: { params:
             <ul className="list-disc space-y-1.5 ps-5 text-sm text-slate-300">
               <li>{metrics.data_source} · engine {metrics.engine_version}</li>
               <li>{t("m.costs")}: {metrics.costs.spread === null ? `${t("m.spreadFromData")} (≥ ${metrics.costs.minSpread})` : `spread ${metrics.costs.spread}`} · slippage {metrics.costs.slippage}</li>
-              {metrics.trade && <li>{t("m.trade")}: TP1 {String(metrics.trade.tp1_r)}R · TP2/TP3 {metrics.trade.tp_mode === "fixed" ? `${metrics.trade.tp2_r}R / ${metrics.trade.tp3_r ?? "—"}R` : t("m.tpLiquidity")} · {String(metrics.trade.tp1_close_pct)}% / {String(metrics.trade.tp2_close_pct)}% · {t("m.beRule")}: {t(`m.be${String(metrics.trade.breakeven).charAt(0).toUpperCase()}${String(metrics.trade.breakeven).slice(1)}`)}{Number(metrics.trade.breakeven_lock_r) ? ` +${metrics.trade.breakeven_lock_r}R` : ""}</li>}
+              {metrics.trade && <li>{t("m.trade")}: TP1 {String(metrics.trade.tp1_r)}R · TP2/TP3 {metrics.trade.tp_mode === "fixed" ? `${metrics.trade.tp2_r}R / ${metrics.trade.tp3_r ?? "—"}R` : metrics.trade.tp_mode === "capped" ? `${metrics.trade.tp2_r}R / ${metrics.trade.tp3_r ?? "—"}R (liquidity first)` : t("m.tpLiquidity")} · {String(metrics.trade.tp1_close_pct)}% / {String(metrics.trade.tp2_close_pct)}% · {t("m.beRule")}: {t(`m.be${String(metrics.trade.breakeven).charAt(0).toUpperCase()}${String(metrics.trade.breakeven).slice(1)}`)}{Number(metrics.trade.breakeven_lock_r) ? ` +${metrics.trade.breakeven_lock_r}R` : ""}</li>}
               <li>{t("m.consensus")}: {t(`m.cons_${metrics.consensus.mode}`)} · {metrics.consensus.min_agree}</li>
               {metrics.strategy_versions && Object.keys(metrics.strategy_versions).length > 0 && <li>{t("m.versions")}: {Object.entries(metrics.strategy_versions).map(([key, v]) => `${key} v${v}`).join(" · ")}</li>}
-              <li>min R:R {String(metrics.risk.min_rr)} · SL {String(metrics.risk.sl_atr_min)}–{String(metrics.risk.sl_atr_max)} ATR · {String(metrics.risk.max_signals_per_day)}/day</li>
+              <li>min R:R {String(metrics.risk.min_rr)} · SL {String(metrics.risk.sl_atr_min)}–{String(metrics.risk.sl_atr_max)} ATR · {metrics.risk.max_signals_per_day ? `${metrics.risk.max_signals_per_day}/day` : "no daily limit"}{metrics.risk.direction_rule && metrics.risk.direction_rule !== "off" ? ` · ${metrics.risk.direction_rule}` : ""}</li>
               {metrics.notes.map((note) => <li key={note}>{note}</li>)}
             </ul>
           </Panel>

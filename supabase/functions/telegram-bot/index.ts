@@ -8,6 +8,7 @@
 // Secrets (Supabase → Edge Functions → Secrets): TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET.
 // SUPABASE_URL and SUPABASE_ANON_KEY are provided by Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { chartPng, COLORS, type ChartLine } from "./chart.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -81,6 +82,33 @@ async function tg<T = unknown>(method: string, body: Record<string, unknown> = {
     return { ok: false, description: "network" };
   }
 }
+/** "28/12 13:15 SO · 05:15 NY" */
+const twoZonesText = (at: string | number | Date) => {
+  const d = new Date(at), f = (tz: string, withDay: boolean) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, ...(withDay ? { day: "2-digit", month: "2-digit" } : {}), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d).replace(",", "");
+  return `${f("Africa/Mogadishu", true)} SO · ${f("America/New_York", false)} NY`;
+};
+
+/** Send a photo by upload (first person) or by Telegram's file id (everybody after). Returns the file id. */
+async function sendPhoto(chatId: number, photo: Uint8Array | string, caption: string): Promise<{ ok: boolean; fileId?: string; description?: string; code?: number }> {
+  if (!TOKEN) return { ok: false, description: "no token" };
+  try {
+    let response: Response;
+    if (typeof photo === "string") {
+      response = await fetch(`${API}/bot${TOKEN}/sendPhoto`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({ chat_id: chatId, photo, caption, parse_mode: "HTML", protect_content: true }) });
+    } else {
+      const form = new FormData();
+      form.set("chat_id", String(chatId)); form.set("caption", caption); form.set("parse_mode", "HTML"); form.set("protect_content", "true");
+      form.set("photo", new Blob([photo as BlobPart], { type: "image/png" }), "entry.png");
+      response = await fetch(`${API}/bot${TOKEN}/sendPhoto`, { method: "POST", body: form, signal: AbortSignal.timeout(20000) });
+    }
+    const out = await response.json() as { ok: boolean; result?: { photo?: { file_id: string }[] }; description?: string; error_code?: number };
+    return { ok: out.ok, fileId: out.result?.photo?.at(-1)?.file_id, description: out.description, code: out.error_code };
+  } catch (error) {
+    return { ok: false, description: (error as Error).message };
+  }
+}
+
 const send = (chatId: number, body: string, replyMarkup?: Record<string, unknown>) => tg("sendMessage", { chat_id: chatId, text: body, parse_mode: "HTML", disable_web_page_preview: true, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) });
 
 async function sha256(value: string) {
@@ -516,17 +544,22 @@ async function handleMachine(request: Request): Promise<Response> {
     reasons?: string[]; session?: string; order_type?: string;
   };
   const fmt = (value: number | string | null | undefined) => value == null ? "—" : Number(value).toFixed(2);
-  const strategyLabel = Array.isArray(details.strategies) && details.strategies.length
-    ? details.strategies.join(" + ")
-    : details.strategy ?? "XAUUSD strategy";
+  const { data: strategyRows } = await db.from("strategies").select("key,name");
+  const names = new Map(((strategyRows ?? []) as { key: string; name: string }[]).map((row) => [row.key, row.name]));
+  const nameOf = (key: string) => key === "btc_day_trade" ? "Day Trade" : key === "btc_scalp" ? "Scalp" : key === "consensus" ? "Consensus" : names.get(key) ?? key;
+  const strategyLabel = Array.isArray(details.strategies) && details.strategies.length > 1
+    ? details.strategies.map(nameOf).join(" + ")
+    : nameOf(details.strategy ?? (details.strategies?.[0] ?? "XAUUSD strategy"));
+  const timeframe = details.timeframe ?? "M5";
   const messageLines = [
-    `<b>🟠 ${signal.symbol} ${String(signal.direction).toUpperCase()} · ${strategyLabel} · ${details.timeframe ?? "M5"}</b>`,
+    `<b>🔔 ENTRY · ${signal.symbol} ${String(signal.direction).toUpperCase()} · ${esc(strategyLabel)} · ${timeframe}</b>`,
     `<b>Entry:</b> ${fmt(signal.entry)}`,
     `<b>SL:</b> ${fmt(signal.sl)}`,
     `<b>TP1:</b> ${fmt(signal.tp1)}`,
     ...(signal.tp2 == null ? [] : [`<b>TP2:</b> ${fmt(signal.tp2)}`]),
     ...(signal.tp3 == null ? [] : [`<b>TP3:</b> ${fmt(signal.tp3)}`]),
     ...(typeof details.rr === "number" && Number.isFinite(details.rr) ? [`<b>RR:</b> 1:${details.rr.toFixed(2)}`] : []),
+    `🕐 ${twoZonesText(signal.created_at)}`,
   ];
   if (signal.symbol === "BTCUSD") messageLines.push("<i>Source: BiQuote indicative pricing · no trade execution.</i>");
   const message = messageLines.join("\n");
@@ -534,11 +567,54 @@ async function handleMachine(request: Request): Promise<Response> {
   let sent = 0, failed = 0, skipped = 0;
   const pending = links.filter((link) => previousByUser.get(link.user_id)?.status !== "sent");
   skipped = links.length - pending.length;
+
+  let picture: Uint8Array | string | null = null;
+  if (pending.length && message.length < 1000) {
+    try {
+      let candleQuery = db.from("market_candles").select("t,o,h,l,c").eq("symbol", signal.symbol).eq("tf", timeframe).lte("t", signal.created_at);
+      if (signal.symbol === "BTCUSD") candleQuery = candleQuery.eq("source", "biquote");
+      const { data: candleRows } = await candleQuery.order("t", { ascending: false }).limit(70);
+      const candles = ((candleRows ?? []) as { t: string; o: number; h: number; l: number; c: number }[]).reverse()
+        .map((k) => ({ t: Date.parse(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c) }));
+      if (candles.length >= 20) {
+        const lines: ChartLine[] = [
+          { label: "ENTRY", price: Number(signal.entry), color: COLORS.entry },
+          { label: "SL", price: Number(signal.sl), color: COLORS.sl },
+          { label: "TP1", price: Number(signal.tp1), color: COLORS.tp, dashed: true },
+          ...(signal.tp2 == null ? [] : [{ label: "TP2", price: Number(signal.tp2), color: COLORS.tp, dashed: signal.tp3 != null }]),
+          ...(signal.tp3 == null ? [] : [{ label: "TP3", price: Number(signal.tp3), color: COLORS.tp }]),
+        ].filter((line) => Number.isFinite(line.price));
+        picture = await chartPng({
+          title: `${signal.symbol} ${String(signal.direction).toUpperCase()} · ${strategyLabel} · ${timeframe}`,
+          subtitle: `ENTRY ${fmt(signal.entry)} · ${twoZonesText(signal.created_at)}`,
+          candles, lines, entryAt: Date.parse(signal.created_at),
+          footer: [twoZonesText(candles[0].t).split(" · ")[0], twoZonesText(candles.at(-1)!.t).split(" · ")[0]],
+        });
+      }
+    } catch (error) {
+      console.error("chart", (error as Error).message);
+      picture = null;
+    }
+  }
+  const deliver = async (chatId: number) => {
+    if (picture) {
+      const photo = await sendPhoto(chatId, picture, message);
+      if (photo.ok) {
+        if (photo.fileId) picture = photo.fileId;
+        return { ok: true } as { ok: boolean; description?: string };
+      }
+      if (photo.code === 403 || photo.code === 429) return { ok: false, description: photo.description };
+      console.error("photo", photo.description);
+    }
+    return await send(chatId, message);
+  };
+
+  // The first person gets the picture as an upload; everybody after that by Telegram's file id.
   const concurrency = 12;
-  for (let offset = 0; offset < pending.length; offset += concurrency) {
-    const batch = pending.slice(offset, offset + concurrency);
+  for (let offset = 0; offset < pending.length; offset += offset === 0 ? 1 : concurrency) {
+    const batch = pending.slice(offset, offset === 0 ? 1 : offset + concurrency);
     const outcomes = await Promise.all(batch.map(async (link) => {
-      const result = await send(Number(link.chat_id), message);
+      const result = await deliver(Number(link.chat_id));
       const previousDelivery = previousByUser.get(link.user_id);
       const delivery = {
         signal_id: signal.id, user_id: link.user_id, chat_id: link.chat_id,

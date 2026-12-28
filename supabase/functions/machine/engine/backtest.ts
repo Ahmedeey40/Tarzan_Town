@@ -176,6 +176,14 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
     const day = tradingDay(now);
     const daily = (stream: string) => (state.daily[stream]?.day === day ? state.daily[stream].n : 0);
     const busy = (stream: string) => state.open.some((p) => p.stream === stream);
+    // One direction for all strategies: the first order or trade sets it until every position is closed or dropped.
+    const rule = settings.risk.direction_rule ?? "off";
+    const direction = (setup: { dir: number }): "direction_conflict" | "against_h4" | null => {
+      if (rule === "off") return null;
+      if (state.open.some((p) => p.dir !== setup.dir)) return "direction_conflict";
+      if (rule === "with_h4" && (ctx.cx >= 0 ? ctx.C.st.trend[ctx.cx] : 0) !== setup.dir) return "against_h4";
+      return null;
+    };
     const open = (stream: string, setup: NonNullable<ReturnType<NonNullable<typeof primaries[number]["setup"]>>>, agree: string[]) => {
       state.seq++;
       const plan = exitPlan(settings.trade, setup.tp3 !== null, Boolean((setup as { fixedRR?: number }).fixedRR));
@@ -196,7 +204,7 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
       if (!raw) continue;
       const setup = shapeSetup(raw, settings.trade);
       count(`${strategy.key}:setups`);
-      const solo = validate(setup, ctx, { news: blocked, dailyCount: daily(strategy.key), busy: busy(strategy.key) }) ?? limit(strategy.key, day);
+      const solo = validate(setup, ctx, { news: blocked, dailyCount: daily(strategy.key), busy: busy(strategy.key) }) ?? limit(strategy.key, day) ?? direction(setup);
       if (solo) count(`${strategy.key}:${solo}`);
       else open(strategy.key, setup, [strategy.key]);
       if (withConsensus && !consensusDone) {
@@ -205,7 +213,7 @@ export function runSegment(input: RunInput): { trades: Closed[]; state: RunState
           count("consensus:no_agreement");
           continue;
         }
-        const reason = validate(setup, ctx, { news: blocked, dailyCount: daily("consensus"), busy: busy("consensus") }) ?? limit("consensus", day);
+        const reason = validate(setup, ctx, { news: blocked, dailyCount: daily("consensus"), busy: busy("consensus") }) ?? limit("consensus", day) ?? direction(setup);
         if (reason) count(`consensus:${reason}`);
         else {
           open("consensus", { ...setup, reasons: [...setup.reasons, `agreed: ${agree.agree.join(", ")}`] }, agree.agree);

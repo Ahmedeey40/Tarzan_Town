@@ -5,7 +5,7 @@ import type { Setup } from "./types.ts";
 
 export type Rejection =
   | "bad_levels" | "no_target" | "low_rr" | "sl_too_small" | "sl_too_wide" | "spread" | "news" | "weekly_close" | "daily_limit" | "busy"
-  | "daily_loss" | "weekly_loss" | "loss_pause";
+  | "daily_loss" | "weekly_loss" | "loss_pause" | "direction_conflict" | "against_h4";
 
 export const POINT = 0.001;
 

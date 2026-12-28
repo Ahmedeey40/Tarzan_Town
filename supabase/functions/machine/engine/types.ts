@@ -81,6 +81,10 @@ export interface RiskSettings {
   weekly_loss_r?: number | null;
   /** Pause for the rest of the trading day after this many losses in a row (null: off). Candidate 3. */
   max_consecutive_losses?: number | null;
+  /** "off" (default): every strategy trades on its own. "one_direction": a new setup is refused while an order or a
+   *  trade of any strategy points the other way, so members never hold a BUY and a SELL at the same time.
+   *  "with_h4": as "one_direction", and every setup must also follow the H4 (context) structure trend. */
+  direction_rule?: "off" | "one_direction" | "with_h4";
 }
 
 /** How trades are managed: every value comes from Admin → Controls → Trade management (or a job's own values). */

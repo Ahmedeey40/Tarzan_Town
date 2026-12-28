@@ -1,8 +1,7 @@
 // Backtest jobs, run a little at a time: each call downloads missing history or replays the next segment,
 // keeps the state in backtest_jobs.state, and stops well inside the function's time limits.
 import { newState, runSegment, type RunState } from "../engine/backtest.ts";
-import { BTC_FRAMES, type SetupKind } from "./btc_engine.ts";
-import { backtestBtc } from "./btc_backtest.ts";
+import { dailyFromHourly, streamFor, streamSettings, WARM_DAYS, withBtcSpread } from "./trend_scanner.ts";
 import { report, type TradeLike } from "../engine/metrics.ts";
 import { frameSet, SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
 import { maxHoldHours } from "../engine/trade.ts";
@@ -13,7 +12,7 @@ import { chunksFor, DATA_START, fetchChunk, historyEnd, missingChunks, SOURCE, t
 import { rangeChunks, storeRange, type RangeChunk } from "./biquote.ts";
 import { candles, log, markSource, must, type DB } from "./db.ts";
 
-export const ENGINE_VERSION = "2.0.1";
+export const ENGINE_VERSION = "3.0.0";
 const SYMBOL = "XAUUSD";
 const DAY = 86_400_000;
 
@@ -50,6 +49,8 @@ interface JobState {
   liveChunks?: RangeChunk[];
   liveChunkIndex?: number;
   notes?: string[];
+  /** Trend Pullback job (Machine 1): stream settings, D1 from H1. */
+  trend?: boolean;
   trades?: number;
   counts?: Record<string, number>;
 }
@@ -90,7 +91,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (dropped.length) notes.push(`Timeframes not supported for entries: ${dropped.join(", ")}.`);
   const symbol = job.symbol || SYMBOL;
   const isCrypto = symbol !== SYMBOL;
-  if (isCrypto && !isBtcJob(job)) notes.push('BTCUSD backtests use the BiQuote setups (btc_setup): M15 = Day Trade, M5 = Scalp.');
+  if (isTrendJob(job)) notes.push("Trend Pullback (TP-1): each classification uses the strategy's own validated rules (one fixed target, cost <= 5% of risk, stop 0.5-3 ATR); D1 context is built from H1 in UTC days.");
   const asked = Date.parse(`${job.date_from}T00:00:00Z`);
   const from = isCrypto ? asked : Math.max(asked, DATA_START + 60 * DAY);
   if (!isCrypto && from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
@@ -105,19 +106,19 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
     settings.market_hours.close_day = -1;
     settings.news.mode = 'adaptive';
     settings.trade.min_spread = 0;
-    settings.trade.slippage = typeof p.slippage === 'number' ? p.slippage : 0;
+    settings.trade.slippage = typeof p.slippage === 'number' ? p.slippage : 5;
     settings.trade.commission = typeof p.commission === 'number' ? p.commission : 0;
-    notes.push('Crypto is 24/7. BiQuote BTCUSD indicative OHLC has no bid/ask spread; spread is zero and slippage/commission are excluded unless configured.');
+    notes.push('Crypto is 24/7. BiQuote BTCUSD OHLC has no bid/ask: spread = 0.04% of price, slippage $5 per fill (the validation assumptions).');
   }
   if (p.risk || p.trade || p.breakeven === false) notes.push("This job used its own trade rules (see below), not the ones in Admin → Controls.");
   const jobStrategyParams = p.strategy_params && typeof p.strategy_params === "object" ? p.strategy_params as Record<string, Params> : {};
   const effectiveParams = { ...params };
   for (const key of job.strategy_keys) if (jobStrategyParams[key] && typeof jobStrategyParams[key] === "object") effectiveParams[key] = { ...(params[key] ?? {}), ...jobStrategyParams[key] };
   return {
-    phase: "data", tfs, tfIndex: 0, from, to, cursor: from, run: newState(), chunksDone: 0, trades: 0,
+    phase: "data", tfs, tfIndex: 0, from, to, cursor: from, run: newState(), chunksDone: 0, trades: 0, trend: isTrendJob(job),
     settings, params: effectiveParams,
     costs: {
-      spread: isCrypto ? 0 : typeof p.spread === "number" ? p.spread : null,
+      spread: typeof p.spread === "number" ? p.spread : null,
       minSpread: settings.trade.min_spread,
       slippage: typeof p.slippage === "number" ? p.slippage : settings.trade.slippage,
       commission: settings.trade.commission ?? 0,
@@ -129,6 +130,14 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
 /** Every timeframe the job reads, with the history each one needs before the start. */
 function frames(state: JobState): { tf: TF; from: number }[] {
   const out = new Map<TF, number>();
+  if (state.trend) {
+    for (const tf of state.tfs ?? []) {
+      for (const [frame, days] of [[tf, WARM_DAYS[tf as "M30" | "H1"] ?? 60], ["H4", WARM_DAYS.setup], ["H1", WARM_DAYS.context]] as [TF, number][]) {
+        out.set(frame, Math.min(out.get(frame) ?? Infinity, state.from! - days * DAY));
+      }
+    }
+    return [...out].map(([tf, from]) => ({ tf, from }));
+  }
   for (const tf of state.tfs ?? []) {
     const set = frameSet(tf);
     for (const [frame, role] of [[set.entry, "entry"], [set.setup, "setup"], [set.context, "context"]] as const) {
@@ -166,9 +175,8 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     state = start(job, live.settings, live.params);
     state.versions = Object.fromEntries(job.strategy_keys.filter((key) => key in live.versions).map((key) => [key, live.versions[key]]));
     const symbol = job.symbol || SYMBOL;
-    const validCryptoJob = symbol === SYMBOL || isBtcJob(job);
-    if (!validCryptoJob) {
-      await save(db, job, { status: "failed", error: "BTCUSD backtests use the BiQuote setups (btc_setup): M15 = Day Trade, M5 = Scalp. Other crypto instruments are off.", state });
+    if (symbol !== SYMBOL && !(symbol === "BTCUSD" && isTrendJob(job))) {
+      await save(db, job, { status: "failed", error: "BTCUSD backtests run Trend Pullback NORMAL (H1) only. Other crypto instruments are off.", state });
       return false;
     }
     if (!state.tfs!.length || (symbol === SYMBOL && !job.strategy_keys.some((key) => BUILT.has(key)))) {
@@ -305,26 +313,40 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     before_minutes: state.settings!.news.before_minutes,
     after_minutes: state.settings!.news.after_minutes,
   };
-  if (state.phase === "run" && isBtcJob(job)) {
-    await runBtcJob(db, job, state);
-    state.phase = "report";
-    await save(db, job, { state, progress: 99 });
-  }
   while (state.phase === "run" && Date.now() < budget.deadline - 5000 && cpu < budget.cpuMs) {
     const tf = state.tfs![state.tfIndex!];
     const set = frameSet(tf);
     const segFrom = state.cursor!;
     const segTo = Math.min(segFrom + SEGMENT_DAYS[tf] * DAY, state.to!);
-    const [entry, setup, context] = await Promise.all([
-      candles(db, job.symbol || SYMBOL, set.entry, segFrom - warmupMs(set.entry, "entry"), segTo),
-      candles(db, job.symbol || SYMBOL, set.setup, segFrom - warmupMs(set.setup, "setup"), segTo),
-      candles(db, job.symbol || SYMBOL, set.context, segFrom - warmupMs(set.context, "context"), segTo),
-    ]);
+    const symbol = job.symbol || SYMBOL;
+    const stream = state.trend ? streamFor(symbol, tf) : null;
+    if (state.trend && !stream) throw new Error(`Trend Pullback has no ${symbol} ${tf} classification.`);
+    let entry, setup, context;
+    if (stream) {
+      const [e, h4, h1] = await Promise.all([
+        candles(db, symbol, tf, segFrom - (WARM_DAYS[stream.tf] ?? 60) * DAY, segTo),
+        candles(db, symbol, "H4", segFrom - WARM_DAYS.setup * DAY, segTo),
+        candles(db, symbol, "H1", segFrom - WARM_DAYS.context * DAY, segTo),
+      ]);
+      entry = symbol === "BTCUSD" ? withBtcSpread(e) : e;
+      setup = h4;
+      context = dailyFromHourly(h1, Infinity);
+    } else {
+      [entry, setup, context] = await Promise.all([
+        candles(db, symbol, set.entry, segFrom - warmupMs(set.entry, "entry"), segTo),
+        candles(db, symbol, set.setup, segFrom - warmupMs(set.setup, "setup"), segTo),
+        candles(db, symbol, set.context, segFrom - warmupMs(set.context, "context"), segTo),
+      ]);
+    }
     const final = segTo >= state.to!;
     const started = performance.now();
+    const runSettings = stream ? streamSettings(state.settings!, stream) : state.settings!;
     const out = runSegment({
-      entry, setup, context, from: segFrom, to: segTo, strategies: job.strategy_keys, params: state.params!, settings: state.settings!, news,
-      costs: state.costs!, maxHoldHours: maxHoldHours(state.settings!.trade, tf), final, state: state.run!,
+      entry, setup, context, from: segFrom, to: segTo, strategies: job.strategy_keys,
+      params: stream ? { ...state.params!, trend_pullback: { ...(state.params!.trend_pullback ?? {}), rr_scalp: stream.rr, rr_normal: stream.rr } } : state.params!,
+      settings: runSettings, news: symbol === SYMBOL ? news : [],
+      costs: stream ? { spread: null, minSpread: runSettings.trade.min_spread, slippage: runSettings.trade.slippage, commission: 0 } : state.costs!,
+      maxHoldHours: maxHoldHours(runSettings.trade, tf), final, state: state.run!,
     });
     cpu += performance.now() - started;
     if (out.trades.length) {
@@ -367,8 +389,8 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       engine_version: ENGINE_VERSION,
       symbol: job.symbol || SYMBOL,
       market: (job.symbol || SYMBOL) === SYMBOL ? "XAUUSD" : "Crypto Spot 24/7",
-      data_source: (job.symbol || SYMBOL) === SYMBOL ? "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io (MetaTrader 5)" : "BiQuote BTCUSD indicative OHLC (UTC)",
-      cost_model: (job.symbol || SYMBOL) === SYMBOL ? "broker spread/slippage/commission settings" : "BiQuote OHLC has no bid/ask spread; spread/slippage/commission excluded unless configured",
+      data_source: (job.symbol || SYMBOL) === SYMBOL ? "AlgoSpecial archive (XAUUSD, UTC, broker bid) + biquote.io (MetaTrader 5)" : "BiQuote BTCUSD OHLC (UTC)",
+      cost_model: (job.symbol || SYMBOL) === SYMBOL ? "candle spread (minimum $0.15) + $0.03 slippage" : "spread 0.04% of price + $5 slippage (BiQuote has no bid/ask)",
       period: { from: new Date(state.from!).toISOString().slice(0, 10), to: new Date(state.to! - DAY).toISOString().slice(0, 10) },
       timeframes: state.tfs,
       costs: state.costs,
@@ -381,7 +403,7 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
       counts: state.counts ?? {},
       notes: [
         ...(state.notes ?? []),
-        ...((job.symbol || SYMBOL) === SYMBOL ? ["Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round."] : ["BiQuote BTCUSD indicative OHLC has no bid/ask spread. Spread is zero; slippage and commission are excluded unless configured on the job."]),
+        ...((job.symbol || SYMBOL) === SYMBOL ? ["Buys fill at the ask (bid + spread) and exit on the bid; sells the other way round."] : ["BiQuote BTCUSD OHLC has no bid/ask: buys pay a spread of 0.04% of price plus $5 slippage per fill."]),
         "If the stop and a target are inside the same candle, the stop counts first. On the fill candle only the stop is checked.",
         "Strategies see closed candles only. Swing points count only after the candles that confirm them have closed.",
         news.length ? `${news.length} saved news events were used for the protection window.` : "No saved news events in this period: the news window could not be applied.",
@@ -431,34 +453,9 @@ export async function failJob(db: DB, job: JobRow, error: unknown) {
 export { SOURCE };
 
 
-/** A BTCUSD job runs the BiQuote Day Trade (M15) and/or Scalp (M5) setup and nothing else. */
-function isBtcJob(job: JobRow) {
-  return job.symbol === "BTCUSD" && job.strategy_keys.length === 1 && job.strategy_keys[0] === "btc_setup"
-    && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15");
-}
-
-/** Replay the live BTC scanner over the stored BiQuote candles (machine_candles returns BiQuote only for BTCUSD). */
-async function runBtcJob(db: DB, job: JobRow, state: JobState) {
-  const warm = 30 * DAY; // candles before the start only warm up the analysis
-  const params = (state.params?.btc_setup ?? {}) as Record<string, unknown>;
-  const costs = { spread: Number(state.costs?.spread ?? 0) || 0, slippage: Number(state.costs?.slippage ?? 0) || 0, feeRate: 0 };
-  for (const tf of state.tfs!) {
-    const kind: SetupKind = tf === "M15" ? "day_trade" : "scalp";
-    const f = BTC_FRAMES[kind];
-    const [entry, setup, context] = await Promise.all([
-      candles(db, "BTCUSD", f.entry, state.from! - warm, state.to!),
-      candles(db, "BTCUSD", f.setup, state.from! - warm, state.to!),
-      candles(db, "BTCUSD", f.context, state.from! - warm, state.to!),
-    ]);
-    const out = backtestBtc(kind, { entry, setup, context }, params, state.settings!.risk.atr_period, costs, state.from!, state.to!);
-    const rows = out.trades.map((t) => ({
-      job_id: job.id, strategy: "btc_setup", agree: [kind], timeframe: tf, direction: t.direction,
-      opened_at: t.opened_at, closed_at: t.closed_at, entry: t.entry, sl: t.sl, tp1: t.tp, tp2: null, tp3: null,
-      outcome: t.outcome === "TP_HIT" ? "tp1" : t.outcome === "SL_HIT" ? "sl" : "open", r_multiple: Math.round(t.r_net * 1000) / 1000, session: null,
-      explanation: `${kind === "day_trade" ? "Day Trade" : "Scalp"} 7/7 · ${t.checks.map((c) => c.label + ": " + c.detail).join(" · ")}`.slice(0, 2000),
-    }));
-    for (let k = 0; k < rows.length; k += 500) await must(db.from("backtest_trades").insert(rows.slice(k, k + 500)), "store BTC trades");
-    state.trades = (state.trades ?? 0) + rows.length;
-    state.counts = { ...(state.counts ?? {}), [`${tf}:btc_setup:judged`]: out.judged, [`${tf}:btc_setup:setups`]: out.complete, [`${tf}:btc_setup:too_short`]: out.tooShort };
-  }
+/** A Machine 1 job: the Trend Pullback strategy alone, on its own classifications (XAUUSD M30/H1, BTCUSD H1). */
+function isTrendJob(job: JobRow) {
+  const symbol = job.symbol || SYMBOL;
+  return job.strategy_keys.length === 1 && job.strategy_keys[0] === "trend_pullback" && job.timeframes.length > 0
+    && job.timeframes.every((tf) => streamFor(symbol, tf) !== null);
 }

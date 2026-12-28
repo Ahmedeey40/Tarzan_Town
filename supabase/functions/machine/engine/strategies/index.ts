@@ -1,16 +1,12 @@
-import { amd } from "./amd.ts";
-import { bbrFvg } from "./bbr_fvg.ts";
-import { breakout } from "./breakout.ts";
 import type { Strategy } from "./common.ts";
-import { ict } from "./ict.ts";
-import { news } from "./news.ts";
-import { priceAction } from "./price_action.ts";
-import { smc } from "./smc.ts";
-import { sr } from "./sr.ts";
-import { technical } from "./technical.ts";
+import { trendPullback } from "./trend_pullback.ts";
 import { tsc } from "./tsc.ts";
 
-/** Built strategies, in priority order. SMT is not here: it needs DXY history that has no free source yet. */
-export const STRATEGIES: Strategy[] = [ict, smc, amd, sr, breakout, priceAction, technical, news, bbrFvg, tsc];
+/**
+ * Built strategies. Machine 1 trades Trend Pullback only; TSC (Structure Continuation) is Machine 2's research model and
+ * never generates live signals until a version passes validation. The old strategies (ICT, SMC, AMD, S/R, Price Action,
+ * Breakout, Technical, BBR + FVG, BTC Setup) were removed on 2026-12-28 (docs/machine/old-strategy-audit.md).
+ */
+export const STRATEGIES: Strategy[] = [trendPullback, tsc];
 export const BUILT = new Set(STRATEGIES.map((s) => s.key));
 export type { Strategy };

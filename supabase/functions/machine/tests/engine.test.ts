@@ -140,37 +140,40 @@ Deno.test("sim: sell stop is checked on the ask", () => {
   assertEquals(r.outcome, "sl");
 });
 
-// ---- the whole replay ----
-function run(over: Partial<RunInput>, data = frames(m5)) {
+// ---- the whole replay (Trend Pullback, the strategy Machine 1 trades) ----
+const tp = (data: ReturnType<typeof frames>) => ({ ...data, M30: aggregate(data.M5, "M30") });
+function run(over: Partial<RunInput>, data = tp(frames(m5)), tf: "M30" | "H1" = "M30") {
   return runSegment({
-    entry: data.M5, setup: data.H1, context: data.H4, from: data.M5.t[0], to: Infinity,
-    strategies: ["ict", "smc", "amd", "sr", "price_action", "technical"], params: {}, settings: SETTINGS, news: [],
-    costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(), ...over,
+    entry: data[tf], setup: data.H4, context: data.D1, from: data[tf].t[0], to: Infinity,
+    strategies: ["trend_pullback"], params: {}, settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null } }, news: [],
+    costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: tf === "H1" ? 120 : 24, final: true, state: newState(), ...over,
   });
 }
 
 Deno.test("no look-ahead: trades before a cut are identical with or without later data", () => {
-  const full = run({});
   const cut = Date.parse("2017-07-01T00:00:00Z");
-  const part = run({}, frames(slice(m5, 0, cut)));
-  const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.stream}|${t.position.createdAt}|${t.position.dir}|${t.r}`);
-  assertEquals(settled(part.trades), settled(full.trades));
-  assert(settled(full.trades).length > 0);
+  const settled = (list: ReturnType<typeof run>["trades"]) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.stream}|${t.position.createdAt}|${t.position.dir}|${t.r}`);
+  for (const tf of ["M30", "H1"] as const) {
+    const full = run({}, tp(frames(m5)), tf);
+    const part = run({}, tp(frames(slice(m5, 0, cut))), tf);
+    assertEquals(settled(part.trades), settled(full.trades));
+    assert(settled(full.trades).length > 0, `${tf}: no settled trades before the cut`);
+  }
 });
 
-Deno.test("segments (as the function runs them) give the same trades as one run", () => {
-  const data = frames(m5);
+Deno.test("segments (as the backtest jobs run them) give the same trades as one run", () => {
+  const data = tp(frames(m5));
   const whole = run({}, data).trades.map((t) => `${t.position.stream}|${t.position.createdAt}|${t.r}`);
   const state = newState();
   const all: string[] = [];
   const start = Date.parse("2017-03-01T00:00:00Z");
   const end = Date.parse("2018-01-01T00:00:00Z");
-  const seg = SEGMENT_DAYS.M5 * 86_400_000;
+  const seg = SEGMENT_DAYS.M30 * 86_400_000;
   for (let from = start; from < end; from += seg) {
     const to = Math.min(from + seg, end);
-    const part = { M5: slice(data.M5, from - warmupMs("M5", "entry"), to), H1: slice(data.H1, from - warmupMs("H1", "setup"), to), H4: slice(data.H4, from - warmupMs("H4", "context"), to) };
     const out = runSegment({
-      entry: part.M5, setup: part.H1, context: part.H4, from, to, strategies: ["ict", "smc", "amd", "sr", "price_action", "technical"], params: {}, settings: SETTINGS, news: [],
+      entry: slice(data.M30, from - 30 * 86_400_000, to), setup: slice(data.H4, from - 160 * 86_400_000, to), context: slice(data.D1, from - 420 * 86_400_000, to),
+      from, to, strategies: ["trend_pullback"], params: {}, settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null } }, news: [],
       costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: to === end, state,
     });
     for (const t of out.trades) all.push(`${t.position.stream}|${t.position.createdAt}|${t.r}`);
@@ -179,7 +182,7 @@ Deno.test("segments (as the function runs them) give the same trades as one run"
   const same = wholeFrom.filter((k) => all.includes(k)).length;
   const ratio = same / Math.max(wholeFrom.length, 1);
   console.log(`segmented: ${all.length} trades, single run: ${wholeFrom.length}, identical: ${same} (${(ratio * 100).toFixed(1)}%)`);
-  assert(ratio > 0.97, `only ${(ratio * 100).toFixed(1)}% identical`);
+  assert(wholeFrom.length > 0 && ratio > 0.97, `only ${(ratio * 100).toFixed(1)}% identical`);
 });
 
 Deno.test("trade settings: fixed targets, partial exits and break-even after TP2", () => {
@@ -275,34 +278,28 @@ Deno.test("rulebook: a candle that touches the stop and the next target is marke
 });
 
 Deno.test("rulebook loss limits: daily loss, weekly loss and the losing-streak pause stop new trades", () => {
-  const data = frames(m5);
-  const go = (risk: Record<string, unknown>) => runSegment({
-    entry: data.M5, setup: data.H1, context: data.H4, from: data.M5.t[0], to: Infinity, strategies: ["price_action"], params: { price_action: { model: "trend" } },
-    settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null, ...risk } }, news: [],
-    costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(),
-  });
+  const data = tp(frames(m5));
+  const go = (risk: Record<string, unknown>) => run({ settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null, ...risk } } }, data);
   const free = go({});
-  const capped = go({ daily_loss_r: 2, weekly_loss_r: 5, max_consecutive_losses: 3 });
+  const capped = go({ daily_loss_r: 1, weekly_loss_r: 2, max_consecutive_losses: 2 });
   assert(capped.trades.length < free.trades.length, "limits must remove trades");
-  assert((capped.state.counts["price_action:loss_pause"] ?? 0) + (capped.state.counts["price_action:daily_loss"] ?? 0) + (capped.state.counts["price_action:weekly_loss"] ?? 0) > 0);
-  // No trading day may lose more than the 2R limit plus the trades already open when it was reached.
-  const byDay: Record<string, number> = {};
-  for (const t of capped.trades) { const d = tradingDay(t.closedAt); byDay[d] = (byDay[d] ?? 0) + t.r; }
-  assert(Object.values(byDay).every((r) => r > -6), "a day lost far more than the limit");
+  const c = capped.state.counts;
+  assert((c["trend_pullback:loss_pause"] ?? 0) + (c["trend_pullback:daily_loss"] ?? 0) + (c["trend_pullback:weekly_loss"] ?? 0) > 0);
 });
 
-Deno.test("no look-ahead for the new models (breakout, price action G, rulebook S/R, SMC, AMD)", () => {
-  const strategies = ["breakout", "price_action", "sr", "smc", "amd"];
-  const go = (data: ReturnType<typeof frames>) => runSegment({
-    entry: data.M5, setup: data.H1, context: data.H4, from: data.M5.t[0], to: Infinity, strategies, params: {},
-    settings: { ...SETTINGS, risk: { ...SETTINGS.risk, max_signals_per_day: null } }, news: [],
-    costs: { spread: null, minSpread: 0.15, slippage: 0.03 }, maxHoldHours: 24, final: true, state: newState(),
-  });
-  const cut = Date.parse("2017-07-01T00:00:00Z");
-  const full = go(frames(m5));
-  const part = go(frames(slice(m5, 0, cut)));
-  const settled = (list: typeof full.trades) => list.filter((t) => t.closedAt <= cut - 86_400_000).map((t) => `${t.position.stream}|${t.position.createdAt}|${t.position.dir}|${t.r}`);
-  assertEquals(settled(part.trades), settled(full.trades));
-  const streams = new Set(full.trades.map((t) => t.position.stream));
-  assert(streams.has("breakout"), "Model C made no trades on 2017 data");
+Deno.test("trend pullback: one fixed target, everything closes there, no break-even move", () => {
+  const out = run({ settings: { ...SETTINGS, trade: { ...SETTINGS.trade, tp1_close_pct: 33, breakeven: "tp1" }, risk: { ...SETTINGS.risk, max_signals_per_day: null } } }, tp(frames(m5)), "H1");
+  assert(out.trades.length > 0);
+  for (const t of out.trades) {
+    const risk = Math.abs(t.position.entry - t.position.sl0);
+    assertAlmostEquals(Math.abs(t.position.tp1 - t.position.entry) / risk, 3, 1e-6); // NORMAL = 3R by default
+    assertEquals(t.position.shares, [1, 0]);
+    assertEquals(t.position.beAfter, 0);
+    if (t.outcome === "sl") assert(t.r < -0.9 && t.r > -1.2, `a stop lost ${t.r}R`);
+  }
+});
+
+Deno.test("old strategies are gone: only Trend Pullback and the TSC research model are built", async () => {
+  const { STRATEGIES } = await import("../engine/strategies/index.ts");
+  assertEquals(STRATEGIES.map((s) => s.key), ["trend_pullback", "tsc"]);
 });

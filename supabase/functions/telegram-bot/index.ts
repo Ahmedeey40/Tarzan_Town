@@ -136,60 +136,23 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   const {data:scanner}=await db.from("worker_heartbeats").select("status,last_seen,info").eq("worker",isBtc?"crypto_signal_scanner":"signal_scanner").maybeSingle();
   const info=(scanner?.info??{}) as Record<string,any>;
   const refreshKeyboard = { inline_keyboard: [[{ text: "↻ Refresh", callback_data: `refresh:${symbol}` }]] };
-  const lines: string[] = [isBtc ? "🪙 <b>BTCUSD · SETUP</b>" : "🥇 <b>XAUUSD · SETUP</b>"];
-  if (isBtc) {
-    const [{data:dayBeat},{data:scalpBeat},{data:openTrades}] = await Promise.all([
-      db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","btc_day_trade").maybeSingle(),
-      db.from("worker_heartbeats").select("status,last_seen,info").eq("worker","btc_scalp").maybeSingle(),
-      db.from("btc_research_trades").select("setup_type,direction,entry,sl,tp,rr,opened_at").eq("status","OPEN").order("opened_at"),
-    ]);
-    const renderProgress=(label:string,beat:any)=>{
-      const state=(beat?.info??{}) as Record<string,any>;
-      const checks=Array.isArray(state.checks)?state.checks as {label:string;ok:boolean;detail:string}[]:[];
-      const ready=Number(state.progress??checks.filter(c=>c.ok).length);
-      const required=Number(state.required??7);
-      const duration=(seconds:number)=>`${Math.floor(Math.max(0,seconds)/60)}m ${Math.floor(Math.max(0,seconds)%60)}s`;
-      lines.push("",`<b>${label} · ${ready}/${required}</b> ${beat?.status==="ready"?"✅ READY":beat?.status==="off"?"⏸ OFF":beat?.status==="paused"?"⏸ PAUSED":"⏳ SCANNING"}`);
-      if(ready<required && checks.length) lines.push(...checks.filter(c=>!c.ok).slice(0,4).map(c=>`⏳ ${esc(c.label)}: ${esc(c.detail)}`));
-      if(ready===6 && typeof state.six_of_seven_duration_seconds==="number") lines.push(`⏱ 6/7 duration: ${duration(state.six_of_seven_duration_seconds)}`);
-      else if(state.last_six_of_seven_outcome==="completed" && typeof state.last_six_of_seven_duration_seconds==="number") {
-        lines.push(`✅ 6/7 → 7/7 in ${duration(state.last_six_of_seven_duration_seconds)}`);
-      } else if(typeof state.last_six_of_seven_duration_seconds==="number") {
-        lines.push(`⏱ Last 6/7 duration: ${duration(state.last_six_of_seven_duration_seconds)}`);
-        if(Array.isArray(state.last_six_of_seven_drop_reasons) && state.last_six_of_seven_drop_reasons.length) lines.push(`↩️ 6/7 reset reason: ${esc(state.last_six_of_seven_drop_reasons.join(" · "))}`);
-      }
-      if(state.trade && typeof state.trade==="object" && (state.trade as any).status==="opened") lines.push("🟢 Signal available to active subscribers; execution is disabled.");
-    };
-    renderProgress("☀️ DAY TRADE",dayBeat);
-    renderProgress("⚡ SCALP",scalpBeat);
-    for(const trade of openTrades??[]){
-      lines.push("",`🟢 <b>${trade.setup_type==="day_trade"?"DAY TRADE":"SCALP"} · OPEN</b>`,
-        `${String(trade.direction).toUpperCase()} · Entry ${Number(trade.entry).toFixed(2)}`,
-        `SL ${Number(trade.sl).toFixed(2)} · TP ${Number(trade.tp).toFixed(2)} · ${Number(trade.rr).toFixed(2)}R`);
-    }
-    if(!openTrades?.length) lines.push("","No BTC research trade is currently open.");
-  } else {
-    const raw = Array.isArray(info.setup_checks) ? info.setup_checks as {dir:number;trend:boolean;breaker:boolean;fvg:boolean;wickRejection:boolean;rangeBreak:boolean;waitingBreakout?:boolean;waitingRetest?:boolean}[] : [];
-    const candidates = raw.map(stage => {
-      const checks = [
-        {label:"Trend",ok:stage.trend},{label:"Breaker block",ok:stage.breaker},{label:"FVG confluence",ok:stage.fvg},
-        {label:"Wick rejection",ok:stage.wickRejection},{label:"Range breakout",ok:stage.rangeBreak},
-      ];
-      return {side:stage.dir===1?"BUY":"SELL",checks,ready:checks.filter(c=>c.ok).length};
-    }).sort((a,b)=>b.ready-a.ready);
-    if (scanner?.status === "market_closed") {
-      lines.push("<b>⏸ MARKET CLOSED</b>", "Setup progress will resume when the market reopens.");
-    } else {
-      const best = candidates[0];
-      const checks = best?.checks ?? [
-        {label:"Trend",ok:false},{label:"Breaker block",ok:false},{label:"FVG confluence",ok:false},
-        {label:"Wick rejection",ok:false},{label:"Range breakout",ok:false},
-      ];
-      const ready = best?.ready ?? 0;
-      lines.push(`<b>${best?.side ?? "SETUP"} · ${ready}/5</b> ${ready===5 ? "✅ READY" : "⏳ IN PROGRESS"}`);
-      if (ready < 5) lines.push("", "<b>Remaining</b>", ...checks.filter(c=>!c.ok).map(c=>`⏳ ${esc(c.label)}`));
-    }
+  const lines: string[] = [isBtc ? "🪙 <b>BTCUSD · TREND PULLBACK</b>" : "🥇 <b>XAUUSD · TREND PULLBACK</b>"];
+  // Machine 1 streams: XAUUSD SCALP (M30, 2R) + NORMAL (H1, 3R); BTCUSD NORMAL (H1, 4R).
+  const streams = (info.streams ?? {}) as Record<string, Record<string, any>>;
+  const label = (status: string) => status === "signal" ? "🔔 SIGNAL" : status === "no_setup" || status === "idle" ? "⏳ waiting for a valid setup" : status === "market_closed" ? "⏸ market closed" : status === "switched_off" || status === "off" ? "⏸ OFF" : status === "error" ? "⚠️ error" : status === "news_unavailable" ? "⚠️ news calendar unavailable" : status === "waiting_candle" ? "⏳ waiting for the next candle" : esc(status);
+  const entries = Object.entries(streams);
+  if (!entries.length) lines.push("", "No scan yet.");
+  for (const [key, st] of entries) {
+    const kind = key.split(":")[1] ?? key;
+    lines.push("", `<b>${kind === "SCALP" ? "⚡ SCALP · M30 · 2R" : isBtc ? "☀️ NORMAL · H1 · 4R" : "☀️ NORMAL · H1 · 3R"}</b>`, label(String(st.status ?? "")));
+    if (st.last_bar) lines.push(`Last candle: ${new Date(String(st.last_bar)).toISOString().slice(0, 16).replace("T", " ")} UTC`);
+    const checks = st.checks && typeof st.checks === "object" ? Object.entries(st.checks as Record<string, number>).filter(([k]) => !["setups", "signals"].includes(k)) : [];
+    if (checks.length) lines.push("Rejected in the scanned window: " + checks.map(([k, v]) => `${esc(k)} ${v}`).join(", "));
   }
+  const { data: openSignals } = await db.from("trading_signals").select("direction,entry,sl,tp1,created_at,status").eq("symbol", symbol).is("closed_at", null).in("status", ["active", "tp1", "tp2"]).order("created_at");
+  for (const sig of openSignals ?? []) lines.push("", `🟢 <b>OPEN ${String(sig.direction).toUpperCase()}</b> · Entry ${Number(sig.entry).toFixed(2)} · SL ${Number(sig.sl).toFixed(2)} · TP ${Number(sig.tp1).toFixed(2)}`);
+  if (!openSignals?.length) lines.push("", "No open trade.");
+  if (isBtc) lines.push("", "<i>BiQuote prices · subscription-gated · no execution.</i>");
   const reportText=lines.join("\n");
   if(messageId===undefined){await send(chat,reportText,refreshKeyboard);return;}
   const edited=await tg("editMessageText",{chat_id:chat,message_id:messageId,text:reportText,parse_mode:"HTML",disable_web_page_preview:true,reply_markup:refreshKeyboard});
@@ -229,8 +192,8 @@ async function backtestCalendar(chat:number,mode:"from"|"to",symbol:BacktestSymb
   await send(chat,mode==="from"?"🗓 <b>"+symbol+" BACKTEST</b>\nSelect FROM date (UTC).":"🗓 <b>"+symbol+" BACKTEST</b>\nFROM: <b>"+from+"</b>\nSelect TO date (UTC).",{inline_keyboard:rows});
 }
 async function backtestConfirm(chat:number,symbol:BacktestSymbol,strategy:string,from:string,to:string){
-  const label=strategy==="all"?"All enabled XAUUSD strategies":strategy==="crypto_trend"?"Crypto Trend Pullback (M5 + M15)":strategy;
-  await send(chat,["🧪 <b>BACKTEST CONFIRMATION</b>","Market: <b>"+symbol+"</b>","From: <b>"+from+"</b> UTC","To: <b>"+to+"</b> UTC (inclusive)","Strategy: <b>"+esc(label)+"</b>",symbol==="BTCUSD"?"Data: BiQuote BTCUSD · indicative OHLC":"Data: XAUUSD historical feed · M5","","Press START to queue."].join("\n"),{inline_keyboard:[[{text:"▶ START BACKTEST",callback_data:"bt:run:"+symbol+":"+strategy+":"+from+":"+to}],[{text:"Cancel",callback_data:"bt:cancel"}]]});
+  const label=strategy==="trend_pullback"?"Trend Pullback (TP-1)":strategy;
+  await send(chat,["🧪 <b>BACKTEST CONFIRMATION</b>","Market: <b>"+symbol+"</b>","From: <b>"+from+"</b> UTC","To: <b>"+to+"</b> UTC (inclusive)","Strategy: <b>"+esc(label)+"</b>",symbol==="BTCUSD"?"Data: BiQuote BTCUSD · NORMAL H1 (4R)":"Data: XAUUSD historical feed · SCALP M30 (2R) + NORMAL H1 (3R)","","Press START to queue."].join("\n"),{inline_keyboard:[[{text:"▶ START BACKTEST",callback_data:"bt:run:"+symbol+":"+strategy+":"+from+":"+to}],[{text:"Cancel",callback_data:"bt:cancel"}]]});
 }
 async function sendBacktestResult(chat:number,// deno-lint-ignore no-explicit-any
 db:any,id:string,messageId?:number){
@@ -257,14 +220,10 @@ async function handleBacktestCallback(chat:number,tgId:number,data:string){
   if(data==="bt:cancel"){await send(chat,"Backtest setup waa la joojiyey.");return;}if(data==="bt:noop")return;
   if(p[1]==="market"&&p.length===3){
     const symbol=p[2] as BacktestSymbol;if(symbol!=="XAUUSD"&&symbol!=="BTCUSD")return;
-    if(symbol==="BTCUSD"){await send(chat,"🪙 <b>BTCUSD · STRATEGY</b>\nBiQuote BTCUSD strategy:",{inline_keyboard:[[{text:"Crypto Trend Pullback · M5 + M15",callback_data:"bt:strategy:BTCUSD:crypto_trend"}]]});return;}
-    const {data:items,error}=await db.from("strategies").select("key,name").eq("enabled",true).eq("implemented",true).neq("key","crypto_trend").order("sort");
-    if(error||!items?.length){await send(chat,"⚠️ XAUUSD strategies lama helin.");return;}
-    const rows:any[][]=[[{text:"All enabled strategies",callback_data:"bt:strategy:XAUUSD:all"}]];
-    for(const item of items as {key:string;name:string}[])if(item.key!=="technical"&&item.key!=="news")rows.push([{text:item.name,callback_data:"bt:strategy:XAUUSD:"+item.key}]);
-    await send(chat,"🥇 <b>XAUUSD · STRATEGY</b>\nDooro strategy:",{inline_keyboard:rows});return;
+    // Machine 1 has one strategy: no choice to make.
+    await backtestCalendar(chat,"from",symbol,"trend_pullback",new Date().toISOString().slice(0,7));return;
   }
-  if(p[1]==="strategy"&&p.length===4){const symbol=p[2] as BacktestSymbol,strategy=p[3];if((symbol==="BTCUSD"&&strategy!=="crypto_trend")||(symbol==="XAUUSD"&&strategy!=="all"&&!/^[a-z0-9_]+$/.test(strategy)))return;await backtestCalendar(chat,"from",symbol,strategy,new Date().toISOString().slice(0,7));return;}
+  if(p[1]==="strategy"&&p.length===4){const symbol=p[2] as BacktestSymbol,strategy=p[3];if(strategy!=="trend_pullback")return;await backtestCalendar(chat,"from",symbol,strategy,new Date().toISOString().slice(0,7));return;}
   if(p[1]==="calf"&&p.length===5){await backtestCalendar(chat,"from",p[2] as BacktestSymbol,p[3],p[4]);return;}
   if(p[1]==="calt"&&p.length===6){await backtestCalendar(chat,"to",p[2] as BacktestSymbol,p[3],p[5],p[4]);return;}
   if(p[1]==="pickf"&&p.length===5){const from=p[4];if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||from>new Date().toISOString().slice(0,10)){await send(chat,"FROM date ma saxna ama waa mustaqbal.");return;}await backtestCalendar(chat,"to",p[2] as BacktestSymbol,p[3],from.slice(0,7),from);return;}
@@ -274,13 +233,10 @@ async function handleBacktestCallback(chat:number,tgId:number,data:string){
     if((symbol!=="XAUUSD"&&symbol!=="BTCUSD")||!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to||to>new Date().toISOString().slice(0,10)){await send(chat,"⛔ Market ama dates sax ma aha.");return;}
     const {count:active,error:activeError}=await db.from("backtest_jobs").select("id",{count:"exact",head:true}).in("status",["queued","running","paused"]);
     if(activeError){await send(chat,"⚠️ Queue lama hubin karin.");return;}if((active??0)>=10){await send(chat,"⏳ Backtest queue waa buuxaa. Sug mid kale inuu dhammaado.");return;}
-    let keys:string[]=[];
-    if(symbol==="BTCUSD"){if(strategy!=="crypto_trend"){await send(chat,"⛔ BTCUSD waxa uu taageeraa Crypto Trend Pullback oo keliya.");return;}keys=["crypto_trend"];}
-    else if(strategy==="all"){const {data,error}=await db.from("strategies").select("key").eq("enabled",true).eq("implemented",true).neq("key","crypto_trend").order("sort");if(error){await send(chat,"⚠️ Strategies lama akhrin karin.");return;}keys=(data??[]).map((r:{key:string})=>r.key);}
-    else{const {data,error}=await db.from("strategies").select("key").eq("key",strategy).eq("enabled",true).eq("implemented",true).maybeSingle();if(error||!data||["crypto_trend","technical","news"].includes(strategy)){await send(chat,"⛔ Strategy-ga lama oggola ama lama hirgelin.");return;}keys=[data.key];}
-    if(!keys.length){await send(chat,"⛔ Ma jiro strategy la tijaabin karo.");return;}
+    if(strategy!=="trend_pullback"){await send(chat,"⛔ Mashiinku wuxuu tijaabiyaa Trend Pullback oo keliya.");return;}
+    const keys=["trend_pullback"];
     let sourceId:string|null=null;if(symbol==="XAUUSD"){const {data:source}=await db.from("market_data_sources").select("id").eq("kind","historical").eq("enabled",true).order("priority").limit(1).maybeSingle();sourceId=source?.id??null;}
-    const {data:job,error}=await db.from("backtest_jobs").insert({name:"Telegram admin · "+symbol+" · "+keys.join("+")+" · "+from+" to "+to,symbol,strategy_keys:keys,timeframes:symbol==="BTCUSD"?["M5","M15"]:["M5"],date_from:from,date_to:to,params:{},data_source_id:sourceId,status:"queued",progress:0,created_by:userId}).select("id").single();
+    const {data:job,error}=await db.from("backtest_jobs").insert({name:"Telegram admin · "+symbol+" · "+keys.join("+")+" · "+from+" to "+to,symbol,strategy_keys:keys,timeframes:symbol==="BTCUSD"?["H1"]:["M30","H1"],date_from:from,date_to:to,params:{},data_source_id:sourceId,status:"queued",progress:0,created_by:userId}).select("id").single();
     if(error||!job){await send(chat,"⚠️ Backtest lama la gelin: "+esc(error?.message??"database error"));return;}
     await send(chat,"✅ <b>BACKTEST QUEUED</b>\nMarket: <b>"+symbol+"</b>\nPeriod: "+from+" → "+to+"\nStrategies: "+esc(keys.join(", "))+"\nJob: <code>"+job.id+"</code>\nBacktester-ka ayaa qaadan doona marka uu helo slot.",{inline_keyboard:[[{text:"↻ View Progress / Results",callback_data:"bt:res:"+job.id}]]});return;
   }
@@ -615,6 +571,7 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
   const details = (analysis?.details ?? {}) as {
     strategy?: string; strategies?: string[]; timeframe?: string; rr?: number;
     reasons?: string[]; session?: string; order_type?: string;
+    classification?: string; strategy_version?: string | number; invalidation?: string | null;
   };
   const fmt = (value: number | string | null | undefined) => value == null ? "—" : Number(value).toFixed(2);
   const { data: strategyRows } = await db.from("strategies").select("key,name");
@@ -625,13 +582,16 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
     : nameOf(details.strategy ?? (details.strategies?.[0] ?? "XAUUSD strategy"));
   const timeframe = details.timeframe ?? "M5";
   const messageLines = [
-    `<b>🔔 ENTRY · ${signal.symbol} ${String(signal.direction).toUpperCase()} · ${esc(strategyLabel)} · ${timeframe}</b>`,
+    `<b>🔔 ENTRY · ${signal.symbol} ${String(signal.direction).toUpperCase()}${details.classification ? ` · ${esc(details.classification)}` : ""} · ${esc(strategyLabel)} · ${timeframe}</b>`,
     `<b>Entry:</b> ${fmt(signal.entry)}`,
     `<b>SL:</b> ${fmt(signal.sl)}`,
-    `<b>TP1:</b> ${fmt(signal.tp1)}`,
+    `<b>${signal.tp2 == null ? "TP" : "TP1"}:</b> ${fmt(signal.tp1)}`,
     ...(signal.tp2 == null ? [] : [`<b>TP2:</b> ${fmt(signal.tp2)}`]),
     ...(signal.tp3 == null ? [] : [`<b>TP3:</b> ${fmt(signal.tp3)}`]),
     ...(typeof details.rr === "number" && Number.isFinite(details.rr) ? [`<b>RR:</b> 1:${details.rr.toFixed(2)}`] : []),
+    ...(Array.isArray(details.reasons) && details.reasons[1] ? [`<b>Setup:</b> ${esc(details.reasons[1])}`, ...(details.reasons[2] ? [`<b>Confirmation:</b> ${esc(details.reasons[2])}`] : [])] : []),
+    ...(details.invalidation ? [`<b>Invalid:</b> ${esc(details.invalidation.replace(/^invalid /, ""))}`] : []),
+    ...(details.strategy_version ? [`<i>Strategy ${esc(String(details.strategy_version))}</i>`] : []),
     `🕐 ${twoZonesText(signal.created_at)}`,
   ];
   if (signal.symbol === "BTCUSD") messageLines.push("<i>Source: BiQuote indicative pricing · no trade execution.</i>");

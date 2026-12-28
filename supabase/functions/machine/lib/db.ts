@@ -26,6 +26,10 @@ export interface Controls {
   telegram_machine_alerts: boolean;
   backtesting: boolean;
   daily_backtest: boolean;
+  /** Machine 1 simple switches (missing = ON): XAUUSD signals, SCALP (M30) and NORMAL (H1) classifications. */
+  xauusd?: boolean;
+  scalp?: boolean;
+  normal?: boolean;
 }
 
 export async function loadSettings(db: DB): Promise<{ engine: EngineSettings; controls: Controls; btc: { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean; customer_delivery_enabled?: boolean; member_telegram_enabled?: boolean; execution_enabled?: boolean } }> {

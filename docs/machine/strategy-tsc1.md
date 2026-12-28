@@ -102,3 +102,9 @@ out-of-sample were not used. Rejected.
 Test plan and acceptance: unchanged (train → validation → out-of-sample, both latter PF ≥ 1.10 and net R > 0, DD ≤ 25R,
 ≥ 30 trades per segment). **Honest caveat:** TSC-3 borrows the shape of Machine 1's Trend Pullback, whose full-period
 results were already seen, so its later segments are not a fully blind test.
+
+## TSC-3 result (2026-12-28)
+
+Training period 2017–2021, XAUUSD: SCALP M30 41 trades, profit factor 0.99, −0.1R; NORMAL H1 38 trades, profit factor
+0.77, −5.9R. Both fail the training check, so TSC-3 is rejected; validation and out-of-sample were not used.
+Machine 2 stays in research and sends no signals.

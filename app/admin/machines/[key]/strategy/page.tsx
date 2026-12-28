@@ -29,6 +29,22 @@ const RULES: Record<string, { so: string[]; en: string[] }> = {
       "BTCUSD SCALP is not offered: no tested variant had an edge.",
     ],
   },
+  news: {
+    so: [
+      "NEWS-0 (research): wuxuu la socdaa news-ka USD ee Tier 1 (CPI, NFP, FOMC, PCE) iyo Tier 2 (GDP, shaqo la'aanta, PPI, retail sales, ISM, JOLTS).",
+      "PRE-NEWS (qiyaastii 10 daqiiqo kahor): wuxuu kaydiyaa forecast, previous, iyo xaaladda suuqa. Natiijada lama yaqaan, sidaas darteed NO TRADE.",
+      "POST-NEWS (marka actual-ka soo baxo + 15 daqiiqo falcelin ah): actual vs forecast, akhriska caadiga ah ee USD / dahab / BTC, iyo falcelinta dhabta ah. NO TRADE ilaa xeer la xaqiijiyo.",
+      "Xogta: kaliya bilaash (saacadaha rasmiga ah BLS / BEA / Fed, calendar-ka BiQuote / Forex Factory, candles-keenna). Consensus history waa lacag, lama isticmaalo.",
+      "Signals macaamiisha: OFF ilaa backtest + out-of-sample + forward test ay ka gudbaan oo admin-ku oggolaado.",
+    ],
+    en: [
+      "NEWS-0 (research): follows tier 1 USD releases (CPI, NFP, FOMC, PCE) and tier 2 (GDP, unemployment, PPI, retail sales, ISM, JOLTS).",
+      "PRE-NEWS (about 10 minutes before): records forecast, previous and market state. The result is unknown, so NO TRADE.",
+      "POST-NEWS (actual out + 15 minutes of reaction): actual vs forecast, typical USD / gold / BTC reading and the real reaction. NO TRADE until a rule is validated.",
+      "Data: free only (official BLS / BEA / Fed times, BiQuote / Forex Factory calendar, own candles). Historical consensus is licensed and not used.",
+      "Customer signals: OFF until backtest, out-of-sample and forward test pass and the admin approves.",
+    ],
+  },
   structure: {
     so: [
       "Model: market structure continuation — D1/H4 structure trend, pullback-ka entry TF-ka oo gaara discount/premium, CHOCH candle xoog leh, SL gadaal pullback-ka, room ilaa liquidity weyn.",

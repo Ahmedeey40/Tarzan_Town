@@ -37,6 +37,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
         { href: "/admin/machines", label: locale === "so" ? "Dhammaan mashiinada" : locale === "ar" ? "كل الآلات" : "All machines", icon: "machine" },
         { href: "/admin/machines/trend", label: locale === "so" ? "Mashiinka 1 · Trend Pullback" : "Machine 1 · Trend Pullback", icon: "signals" },
         { href: "/admin/machines/structure", label: locale === "so" ? "Mashiinka 2 · Structure V1" : "Machine 2 · Structure V1", icon: "strategies" },
+        { href: "/admin/machines/news", label: locale === "so" ? "Mashiinka 3 · News V1" : "Machine 3 · News V1", icon: "news" },
       ],
     },
     {

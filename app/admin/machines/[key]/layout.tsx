@@ -41,10 +41,10 @@ export default async function MachineLayout({ children, params }: { children: Re
           </div>
         </div>
         <div className="border-t border-line px-3 py-2 sm:px-4">
-          <MachineTabs base={base} tabs={[
-            { href: "", label: w.overview }, { href: "signals", label: w.signals }, { href: "results", label: w.results },
-            ...(MACHINES[machine.key].backtests.length ? [{ href: "backtests", label: w.backtests }] : []), { href: "strategy", label: w.strategy },
-          ]} />
+          <MachineTabs base={base} tabs={MACHINES[machine.key].tabs.map((tab) => ({
+            href: tab,
+            label: tab === "" ? w.overview : tab === "results" && machine.key === "news" ? w.performance : w[tab],
+          }))} />
         </div>
       </header>
       {children}

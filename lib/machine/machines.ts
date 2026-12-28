@@ -2,26 +2,32 @@ import "server-only";
 import type { Locale } from "../i18n";
 
 /** Each machine is its own product with its own admin section. Everything shown comes from the database. */
-export type MachineKey = "trend" | "structure";
-export const MACHINE_KEYS: MachineKey[] = ["trend", "structure"];
+export type MachineKey = "trend" | "structure" | "news";
+export const MACHINE_KEYS: MachineKey[] = ["trend", "structure", "news"];
 export const isMachineKey = (key: string): key is MachineKey => (MACHINE_KEYS as string[]).includes(key);
 
 /** Somalia and New York time, always together. */
 export const ZONES: [string, string] = ["Africa/Mogadishu", "America/New_York"];
 
-export type SwitchKey = "master" | "xauusd" | "btcusd" | "scalp" | "normal" | "telegram" | "backtesting";
+export type SwitchKey = "master" | "xauusd" | "btcusd" | "scalp" | "normal" | "telegram" | "backtesting" | "monitoring" | "forward" | "customer";
 
 export interface StreamDef { key: string; symbol: "XAUUSD" | "BTCUSD"; worker: string; label: string; target: string }
 
 /** The engineering facts of each machine (not settings: the strategy decides them). */
 export const MACHINES: Record<MachineKey, {
   number: number;
+  /** Pages of this machine's admin section ("" = overview). */
+  tabs: ("" | "signals" | "results" | "backtests" | "strategy" | "calendar" | "analysis" | "forward" | "history")[];
+  /** Switches that need a validated version before they can be turned ON. */
+  needsValidation: SwitchKey[];
   streams: StreamDef[];
   switches: SwitchKey[];
   backtests: { id: string; symbol: "XAUUSD" | "BTCUSD"; timeframes: string[]; from: string | "year"; label: Record<Locale, string> }[];
 }> = {
   trend: {
     number: 1,
+    tabs: ["", "signals", "results", "backtests", "strategy"],
+    needsValidation: ["master"],
     streams: [
       { key: "XAUUSD:SCALP", symbol: "XAUUSD", worker: "signal_scanner", label: "XAUUSD · SCALP · M30", target: "2R" },
       { key: "XAUUSD:NORMAL", symbol: "XAUUSD", worker: "signal_scanner", label: "XAUUSD · NORMAL · H1", target: "3R" },
@@ -36,8 +42,19 @@ export const MACHINES: Record<MachineKey, {
   },
   structure: {
     number: 2,
+    tabs: ["", "signals", "results", "strategy"],
+    needsValidation: ["master"],
     streams: [],
     switches: ["master", "xauusd", "btcusd", "scalp", "normal", "telegram"],
+    backtests: [],
+  },
+  news: {
+    number: 3,
+    tabs: ["", "calendar", "analysis", "strategy", "backtests", "forward", "history", "results"],
+    // Admin-only monitoring and forward testing may run during research; customers only after validation.
+    needsValidation: ["customer"],
+    streams: [],
+    switches: ["master", "xauusd", "btcusd", "monitoring", "backtesting", "forward", "customer"],
     backtests: [],
   },
 };
@@ -58,9 +75,12 @@ type Db = { from: (table: string) => any };
 
 /** The machine's switches, read from where its engine reads them. */
 export async function readSwitches(db: Db, machine: MachineRow): Promise<Record<SwitchKey, boolean>> {
-  if (machine.key === "structure") {
+  if (machine.key !== "trend") {
     const s = machine.switches ?? {};
-    return { master: s.master === true, xauusd: s.xauusd !== false, btcusd: s.btcusd !== false, scalp: s.scalp !== false, normal: s.normal !== false, telegram: s.telegram !== false, backtesting: false };
+    return {
+      master: s.master === true, xauusd: s.xauusd !== false, btcusd: s.btcusd !== false, scalp: s.scalp !== false, normal: s.normal !== false,
+      telegram: s.telegram !== false, backtesting: s.backtesting === true, monitoring: s.monitoring === true, forward: s.forward === true, customer: s.customer === true,
+    };
   }
   const { data } = await db.from("machine_settings").select("key, value").in("key", ["controls", "btc"]);
   const get = (key: string) => (((data ?? []) as { key: string; value: Record<string, unknown> }[]).find((row) => row.key === key)?.value ?? {}) as Record<string, unknown>;
@@ -73,6 +93,7 @@ export async function readSwitches(db: Db, machine: MachineRow): Promise<Record<
     normal: c.normal !== false,
     telegram: c.telegram === true,
     backtesting: c.backtesting === true,
+    monitoring: false, forward: false, customer: b.customer_delivery_enabled === true,
   };
 }
 

@@ -22,6 +22,14 @@ const so = {
   jobs: "Backtest-yada", noJobs: "Weli backtest ma jiro.", progress: "Horumar", open: "Fur",
   rules: "Xeerarka strategy-ga", attempts: "Isku-dayada research-ka", noAttempts: "Weli ma jiro.",
   docs: "Dukumentiga oo dhan", classification: "Nooca", target: "Target",
+  sw_monitoring: "News monitoring", sw_forward: "Forward test (admin kaliya)", sw_customer: "Signals macaamiisha",
+  calendar: "Calendar", analysis: "Falanqayn fundamental", forward: "Forward test", history: "Taariikhda signals", performance: "Natiijooyin",
+  nextEvent: "News-ka xiga ee muhiimka ah", startsIn: "wuxuu dhacayaa", monitor: "Xaaladda monitoring-ka", noEvents: "Ma jiro news muhiim ah oo la qorsheeyay.",
+  event: "Dhacdo", tier: "Muhiimad", forecast: "Forecast", previous: "Hore", actual: "Actual", phase: "Marxalad", decision: "Go'aan",
+  pre: "PRE-NEWS", post: "POST-NEWS", noTrade: "NO TRADE", watch: "LA DABAGALAYO", signalWord: "SIGNAL",
+  assessments: "Qiimeynta news-ka", noAssessments: "Weli qiimeyn ma jirto. Mashiinka iyo monitoring-ka ON ka dhig si uu u bilaabo (admin kaliya).",
+  economy: "Xogta dhaqaalaha ee u dambeysay", reading: "Akhriska caadiga ah (ma aha dammaanad)", freshness: "Waqtiga xogta",
+  newsResearch: "Backtest-ka news-ka: xogta saacadaha rasmiga ah ee 2017–2026 ayaa la diyaarinayaa. Consensus forecast-yada taariikhda waa xog lacag leh, sidaas darteed tijaabada surprise-ka waxay ku dhisnaan doontaa forward test-ka.",
 };
 type Words = typeof so;
 const en: Words = {
@@ -45,6 +53,14 @@ const en: Words = {
   jobs: "Backtests", noJobs: "No backtest yet.", progress: "Progress", open: "Open",
   rules: "Strategy rules", attempts: "Research attempts", noAttempts: "None yet.",
   docs: "Full document", classification: "Type", target: "Target",
+  sw_monitoring: "News monitoring", sw_forward: "Forward test (admin only)", sw_customer: "Customer signals",
+  calendar: "Calendar", analysis: "Fundamental analysis", forward: "Forward test", history: "Signal history", performance: "Performance",
+  nextEvent: "Next important release", startsIn: "in", monitor: "Monitoring status", noEvents: "No important release scheduled.",
+  event: "Event", tier: "Importance", forecast: "Forecast", previous: "Previous", actual: "Actual", phase: "Phase", decision: "Decision",
+  pre: "PRE-NEWS", post: "POST-NEWS", noTrade: "NO TRADE", watch: "WATCH", signalWord: "SIGNAL",
+  assessments: "News assessments", noAssessments: "No assessment yet. Turn the machine and monitoring ON to start (admin only).",
+  economy: "Latest economic data", reading: "Typical reading (not a guarantee)", freshness: "Data time",
+  newsResearch: "News backtest: the official 2017–2026 release times are being compiled. Historical consensus forecasts are licensed data, so the surprise rule will be built on forward-test records.",
 };
 const ar: Words = { ...en, machines: "الآلات", overview: "نظرة عامة", signals: "الإشارات", results: "النتائج", backtests: "الاختبار", strategy: "الاستراتيجية", on: "تشغيل", off: "إيقاف", start: "ابدأ", stop: "أوقف" };
 

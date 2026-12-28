@@ -16,9 +16,10 @@ const TONE: Record<string, Tone> = { done: "ok", running: "info", queued: "info"
 export default async function MachineBacktests({ params }: { params: { key: string } }) {
   if (!isMachineKey(params.key)) notFound();
   const def = MACHINES[params.key];
-  if (!def.backtests.length) notFound();
+  if (!def.tabs.includes("backtests")) notFound();
   const { locale } = getT();
   const w = machineWords(locale);
+  if (!def.backtests.length) return <Panel title={w.backtests}><Empty text={w.newsResearch} /></Panel>;
   const admin = await adminDb();
   if (!admin) return null;
   const { data: jobs } = await admin.db.from("backtest_jobs").select("id,name,symbol,status,progress,created_at,error")

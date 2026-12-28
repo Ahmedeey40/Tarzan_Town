@@ -7,6 +7,7 @@ import { historyEnd } from "./lib/algospecial.ts";
 import { runCryptoBackfill } from "./lib/crypto_backfill.ts";
 import { scanStream, STREAMS as TREND_STREAMS } from "./lib/trend_scanner.ts";
 import { TREND_PULLBACK_VERSION } from "./engine/strategies/trend_pullback.ts";
+import { runNewsMonitor } from "./lib/news_monitor.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
 import type { NewsEvent } from "./engine/types.ts";
 
@@ -694,6 +695,15 @@ async function tick(secret: string) {
     await log(db, "signal_scanner", "error", message).catch(() => {});
     await heartbeat(db, "signal_scanner", "error", { error: message }).catch(() => {});
     result.signal_scanner = { status: "error", error: message };
+  }
+  // Machine 3 (News, admin-only research): its own switches, records and heartbeat; never touches Machines 1 and 2.
+  try {
+    result.news_monitor = await runNewsMonitor(db, Date.now());
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await log(db, "news_monitor", "error", message).catch(() => {});
+    await heartbeat(db, "news_monitor", "error", { error: message }).catch(() => {});
+    result.news_monitor = { status: "error", error: message };
   }
   await notifyMachineState(db, secret, controls, result.market_data, result.signal_scanner, phase).catch(async (error) => { await log(db, "machine_alerts", "error", error instanceof Error ? error.message : String(error)).catch(() => {}); });
   result.telegram_retry = await retryFailedTelegram(db, secret, Date.now());

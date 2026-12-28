@@ -5,7 +5,7 @@ import { getT } from "@/lib/locale";
 import { isMachineKey, MACHINES, type SwitchKey } from "@/lib/machine/machines";
 
 export type Result = { ok: boolean; message: string };
-const SWITCHES: SwitchKey[] = ["master", "xauusd", "btcusd", "scalp", "normal", "telegram", "backtesting"];
+const SWITCHES: SwitchKey[] = ["master", "xauusd", "btcusd", "scalp", "normal", "telegram", "backtesting", "monitoring", "forward", "customer"];
 
 async function mergeSetting(db: { from: (t: string) => any }, key: string, patch: Record<string, unknown>) {
   const { data, error } = await db.from("machine_settings").select("value").eq("key", key).maybeSingle();
@@ -21,11 +21,11 @@ export async function setMachineSwitch(machine: string, key: string, on: boolean
   if (!admin || !isMachineKey(machine) || !SWITCHES.includes(key as SwitchKey) || !MACHINES[machine].switches.includes(key as SwitchKey)) return { ok: false, message: t("common.error") };
   const { data: row, error: rowError } = await admin.db.from("machines").select("key, validation_status, switches").eq("key", machine).maybeSingle();
   if (rowError || !row) return { ok: false, message: t("common.error") };
-  if (on && key === "master" && row.validation_status !== "validated") {
-    return { ok: false, message: locale === "so" ? "Mashiinkan weli ma laha version la xaqiijiyay: lama shidi karo." : "This machine has no validated version yet: it cannot be switched on." };
+  if (on && MACHINES[machine].needsValidation.includes(key as SwitchKey) && row.validation_status !== "validated") {
+    return { ok: false, message: locale === "so" ? "Mashiinkan weli ma laha version la xaqiijiyay: tan lama shidi karo ilaa tijaabadu dhammaato." : "This machine has no validated version yet: this cannot be switched on until testing passes." };
   }
   let error: unknown = null;
-  if (machine === "structure") {
+  if (machine !== "trend") {
     ({ error } = await admin.db.from("machines").update({ switches: { ...((row.switches ?? {}) as object), [key]: on }, updated_at: new Date().toISOString() }).eq("key", machine));
   } else if (key === "master") {
     error = await mergeSetting(admin.db, "controls", { master: on, auto: on, scanner: on, signals: on });

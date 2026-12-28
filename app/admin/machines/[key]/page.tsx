@@ -6,6 +6,7 @@ import { getT } from "@/lib/locale";
 import { isMachineKey, MACHINES, readSwitches, ZONES, type MachineRow } from "@/lib/machine/machines";
 import { machineWords, type MachineWords } from "@/lib/machine/machines-words";
 import { fmt, streamState } from "@/lib/machine/machine-view";
+import NewsOverview from "@/components/admin/news-overview";
 import { twoZones } from "@/lib/machine/time";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,8 @@ export default async function MachineOverview({ params }: { params: { key: strin
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
       <div className="space-y-6">
-        <Panel title={w.streams} note={w.streamsText}>
+        {machine.key === "news" && <NewsOverview locale={locale} />}
+        {machine.key !== "news" && <Panel title={w.streams} note={w.streamsText}>
           {def.streams.length === 0 ? <Empty text={w.lockedResearch} /> : (
             <div className="grid gap-3 md:grid-cols-3">
               {def.streams.map((stream) => {
@@ -58,9 +60,9 @@ export default async function MachineOverview({ params }: { params: { key: strin
               })}
             </div>
           )}
-        </Panel>
+        </Panel>}
 
-        <Panel title={w.latestSignals}>
+        {machine.key !== "news" && <Panel title={w.latestSignals}>
           {(signals ?? []).length === 0 ? <Empty text={w.noSignals} /> : (
             <Table head={[w.time, w.symbol, w.side, w.entry, w.sl, w.tp, w.status]}>
               {((signals ?? []) as Signal[]).map((s) => (
@@ -74,15 +76,15 @@ export default async function MachineOverview({ params }: { params: { key: strin
               ))}
             </Table>
           )}
-        </Panel>
+        </Panel>}
       </div>
 
       <div className="space-y-6">
-        <Panel title={w.controls} note={locked ? w.lockedResearch : w.controlsText}>
+        <Panel title={w.controls} note={locked && def.needsValidation.includes("master") ? w.lockedResearch : w.controlsText}>
           <div className="space-y-3">
             {def.switches.map((key) => (
               <SwitchRow key={key} machine={machine.key} name={key} label={w[`sw_${key}` as keyof MachineWords] as string}
-                on={switches[key]} locked={locked && key === "master"} labels={labels} />
+                on={switches[key]} locked={locked && def.needsValidation.includes(key)} labels={labels} />
             ))}
           </div>
         </Panel>

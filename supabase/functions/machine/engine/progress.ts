@@ -260,7 +260,9 @@ export function htfProgress(entry: Candles, setup: Candles, context: Candles, se
   const trendE = E.st.trend[i];
   const lastSwing = d === 1 ? E.highs[E.st.lastHigh[i]] : E.lows[E.st.lastLow[i]];
   const level = lastSwing && (d === 1 ? !(c.c[i] > lastSwing.price) : !(c.c[i] < lastSwing.price)) ? lastSwing.price : NaN;
-  const chochText = trendE === -d && Number.isFinite(level)
+  // The CHoCH trigger exists only while the entry structure runs against the trade (a break the other way is a BOS).
+  const chochReady = trendE === -d && Number.isFinite(level);
+  const chochText = chochReady
     ? `${tf} CHoCH: ${tf} close ${d === 1 ? ">" : "<"} ${f(level)}`
     : `${tf} CHoCH: ${tf} structure-ku marka hore ha u jebiyo ${d === 1 ? "hoos" : "kor"}, kadib CHoCH ${d === 1 ? "kor" : "hoos"}`;
   steps.push({ ok: false, text: chochText });
@@ -280,7 +282,7 @@ export function htfProgress(entry: Candles, setup: Candles, context: Candles, se
   } else if (swingNow) {
     levels.push({ label: "LIQ", price: r2(swingNow.price), from: S.c.t[swingNow.k], to: c.t[i] + 6 * c.ms, kind: "wait", dashed: true });
   }
-  if (Number.isFinite(level)) {
+  if (chochReady) {
     levels.push({ label: "CHOCH", price: r2(level), from: c.t[Math.max(0, i - 8)], to: c.t[i] + 6 * c.ms, kind: "wait", dashed: true });
   }
   const marks: ChartMarks = {
@@ -291,7 +293,7 @@ export function htfProgress(entry: Candles, setup: Candles, context: Candles, se
     checklist: [
       { label: `4H ${zone.kind.replace("/4H", "")} ZONE`, ok: zone.touched },
       { label: liquidity ? `LIQ ${hl} SWEPT` : `LIQ ${hl}${swingNow ? " " + f(swingNow.price) : ""}`, ok: liquidity },
-      { label: Number.isFinite(level) ? `${tf} CHOCH ${d === 1 ? ">" : "<"} ${f(level)}` : `${tf} CHOCH`, ok: false },
+      { label: chochReady ? `${tf} CHOCH ${d === 1 ? ">" : "<"} ${f(level)}` : `${tf} CHOCH (WAIT ${d === 1 ? "DOWN" : "UP"} LEG)`, ok: false },
       { label: `ROOM ${rr}R`, ok: false },
     ],
   };

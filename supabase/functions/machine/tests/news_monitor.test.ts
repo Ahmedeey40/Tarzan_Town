@@ -104,3 +104,12 @@ Deno.test("news families and their recorded XAUUSD history", async () => {
   assertEquals(family("FOMC Meeting Minutes"), null);
   assertEquals(Object.keys(HISTORY).sort(), ["CPI", "FOMC", "NFP"]);
 });
+
+Deno.test("10-minute notice and research trade: tier 1 and the FOMC minutes (one notice for its two calendar names)", async () => {
+  const { tenMinute } = await import("../lib/news_tier.ts");
+  assertEquals(tenMinute("Nonfarm Payrolls"), true);
+  assertEquals(tenMinute("FOMC Minutes"), true);
+  assertEquals(tenMinute("FOMC Meeting Minutes"), true);
+  assertEquals(tenMinute("JOLTS Job Openings"), false);
+  assertEquals(tenMinute("Initial Jobless Claims"), false);
+});

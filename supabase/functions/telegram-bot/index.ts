@@ -9,7 +9,7 @@
 // SUPABASE_URL and SUPABASE_ANON_KEY are provided by Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { chartPng, COLORS, type ChartLine, type ChartMarks } from "./chart.ts";
-import { tierOf } from "../machine/lib/news_tier.ts";
+import { tenMinute, tierOf } from "../machine/lib/news_tier.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -277,7 +277,7 @@ async function newsCheck(db: ServiceDb, now: number) {
   lines.push(warn
     ? `⏳ Digniinta London-ka xigta: ${twoZonesText(warn.at)} — ${warn.list.slice(0, 4).map((e) => esc(e.name)).join(", ")}`
     : "⏳ Digniinta London-ka xigta: 3-da toddobaad ee soo socda wax war muhiim ah ma jiraan");
-  const tier1 = events.find((e) => e.tier === 1 && e.at - 9 * 60_000 > now);
+  const tier1 = events.find((e) => tenMinute(e.name) && e.at - 9 * 60_000 > now);
   lines.push(tier1
     ? `⏳ Fariinta 10 daqiiqo ee xigta: ${twoZonesText(tier1.at - 10 * 60_000)} — ${esc(tier1.name)} (wararku: ${twoZonesText(tier1.at)})`
     : "⏳ Fariinta 10 daqiiqo: 3-da toddobaad ee soo socda NFP/CPI/FOMC ma jiraan");
@@ -324,11 +324,76 @@ async function checkCharts(db: ServiceDb, chat: number, n: 1 | 2) {
   if (!sent) await send(chat, "📈 Chart weli lama hayo: check-ga koowaad wuxuu imanayaa marka candle-ka xiga xirmo.");
 }
 
+/** NEWS RADAR chart: the next important release and its T-10 signal time on the candles, and the NEWS-2 position as it
+ *  would be prepared if T-10 were now (direction = the 4-hour drift when it is at least 0.5 ATR, stop 1 ATR, target 2R). */
+async function newsChart(db: ServiceDb, chat: number, now: number) {
+  const { data: rows } = await db.from("news_events").select("name,scheduled_at").eq("country", "USD").in("impact", ["high", "medium"])
+    .gt("scheduled_at", new Date(now).toISOString()).lte("scheduled_at", new Date(now + 14 * 86_400_000).toISOString()).order("scheduled_at").limit(200);
+  const seen = new Set<string>();
+  const events = ((rows ?? []) as { name: string; scheduled_at: string }[]).filter((e) => tierOf(e.name) <= 2).filter((e) => {
+    const key = e.scheduled_at + "|" + (/minutes/i.test(e.name) ? "minutes" : e.name.toLowerCase());
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map((e) => ({ name: e.name, at: Date.parse(e.scheduled_at), t10: tenMinute(e.name) }));
+  const next = events.find((e) => e.t10) ?? events[0];
+  if (!next) { await send(chat, "📈 2-da toddobaad ee soo socda war muhiim ah (USD) ma jiro."); return; }
+  // Candles so that the release falls in the chart's free right part (about 17 candles ahead).
+  const ahead = (next.at - now) / 3_600_000;
+  const tf = ahead <= 4 ? "M15" : ahead <= 16 ? "H1" : "H4";
+  const [{ data: rows70 }, { data: h1 }, { data: last }] = await Promise.all([
+    db.from("market_candles").select("t,o,h,l,c").eq("symbol", "XAUUSD").eq("tf", tf).lt("t", new Date(now).toISOString()).order("t", { ascending: false }).limit(70),
+    db.from("market_candles").select("t,h,l,c").eq("symbol", "XAUUSD").eq("tf", "H1").lt("t", new Date(now - 3_600_000).toISOString()).order("t", { ascending: false }).limit(15),
+    db.from("market_candles").select("t,c").eq("symbol", "XAUUSD").eq("tf", "M1").order("t", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const candles = ((rows70 ?? []) as { t: string; o: number; h: number; l: number; c: number }[]).reverse()
+    .map((k) => ({ t: Date.parse(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c) }));
+  const hours = ((h1 ?? []) as { t: string; h: number; l: number; c: number }[]).reverse();
+  const price = last ? Number(last.c) : candles.at(-1)?.c ?? NaN;
+  if (candles.length < 20 || hours.length < 15 || !Number.isFinite(price)) { await send(chat, "📈 Chart-ka wararka: xog ku filan hadda ma jirto."); return; }
+  const tr = hours.slice(1).map((b, i) => Math.max(b.h - b.l, Math.abs(b.h - hours[i].c), Math.abs(b.l - hours[i].c)));
+  const atr = tr.reduce((a, b) => a + b, 0) / tr.length;
+  const four = hours[hours.length - 4]?.c ?? NaN;
+  const drift = price - four;
+  const side = Number.isFinite(drift) && Math.abs(drift) >= 0.5 * atr ? (drift > 0 ? "BUY" : "SELL") : null;
+  const d = side === "BUY" ? 1 : -1;
+  const name = next.name.toUpperCase().replace(/[^A-Z0-9 ./&%-]/g, "").slice(0, 20);
+  const so = (t: number) => twoZonesText(t).split(" · ")[0].replace(" SO", "");
+  const marks: ChartMarks = {
+    side, style: "tv", note: "", zones: [], levels: [], points: [], series: [],
+    events: [
+      ...(next.t10 ? [{ t: next.at - 10 * 60_000, label: "T-10", kind: "signal" as const }] : []),
+      { t: next.at, label: name, kind: "news" as const },
+    ],
+    plan: side && next.t10 ? { from: next.at - 10 * 60_000, to: next.at + 2 * 3_600_000, entry: price, sl: price - d * atr, tp: price + d * 2 * atr, side, label: `${side} PREVIEW` } : undefined,
+    checklist: [
+      { label: `${name.slice(0, 14)} ${so(next.at)}`, ok: true },
+      { label: next.t10 ? `T-10 ${so(next.at - 10 * 60_000)}` : "NO T-10 (TIER 2)", ok: false },
+      { label: `DRIFT ${drift >= 0 ? "+" : ""}${drift.toFixed(1)} / ${(0.5 * atr).toFixed(1)}`, ok: Boolean(side) },
+      { label: side ? `${side} 2R` : "NO SIDE YET", ok: Boolean(side) },
+    ],
+  };
+  const png = await chartPng({
+    title: `XAUUSD · NEWS RADAR · ${tf}`, subtitle: `NEXT ${name} · ${twoZonesText(next.at)}`, candles,
+    lines: [{ label: "NOW", price, color: [148, 163, 184] }], marks,
+  });
+  const caption = [
+    `<b>📰 ${esc(next.name)}</b> · ${twoZonesText(next.at)}`,
+    next.t10 ? `⏰ Signal T−10: ${twoZonesText(next.at - 10 * 60_000)} (fariinta macaamiisha + trade-ka NEWS-2 ee admin-ka)` : "Kan fariin 10-daqiiqo ah ma leh (tier 2): digniinta London kaliya.",
+    side
+      ? `PREVIEW hadda: ${side} ${price.toFixed(2)} · SL ${(price - d * atr).toFixed(2)} · TP ${(price + d * 2 * atr).toFixed(2)} (4-tii saac ${drift >= 0 ? "+" : ""}${drift.toFixed(2)} ≥ 0.5 ATR ${(0.5 * atr).toFixed(2)}). Jihada dhabta ah waxaa go'aamiya T−10.`
+      : `PREVIEW hadda: jiho ma jirto (4-tii saac ${drift >= 0 ? "+" : ""}${drift.toFixed(2)} < 0.5 ATR ${(0.5 * atr).toFixed(2)}): T−10 haddii ay sidan tahay trade lama diro.`,
+    "NEWS-2 backtest 2017–2026: −29.7R (ma ansixin): kaliya xog ahaan.",
+  ].join("\n");
+  const photo = await sendPhoto(chat, png, caption.slice(0, 1000));
+  if (!photo.ok) console.error("news chart", photo.description);
+}
+
 async function setupCheck(chat: number, telegramUserId: number, n: 1 | 2 | 3, messageId?: number) {
   const db = await adminDb(chat, telegramUserId);
   if (!db) return;
   const now = Date.now();
-  const keyboard = { inline_keyboard: [[{ text: "↻ Cusboonaysii", callback_data: `chk:${n}` }, ...(n === 3 ? [] : [{ text: "📈 Chart", callback_data: `chc:${n}` }])]] };
+  const keyboard = { inline_keyboard: [[{ text: "↻ Cusboonaysii", callback_data: `chk:${n}` }, { text: "📈 Chart", callback_data: `chc:${n}` }]] };
   let body: string;
   if (n === 3) {
     body = await newsCheck(db, now);
@@ -369,7 +434,8 @@ async function setupCheck(chat: number, telegramUserId: number, n: 1 | 2 | 3, me
   if (messageId === undefined) {
     await send(chat, body, keyboard);
     // The command also sends the charts of the check (the 📈 Chart button sends them again later).
-    if (n !== 3) await checkCharts(db, chat, n);
+    if (n === 3) await newsChart(db, chat, now);
+    else await checkCharts(db, chat, n);
     return;
   }
   const edited = await tg("editMessageText", { chat_id: chat, message_id: messageId, text: body, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: keyboard });
@@ -472,11 +538,12 @@ async function handleTelegram(request: Request) {
       await decideReview(callback.message.chat.id, callback.from.id, callback.message.message_id, callback.id, decision[1] === "y", decision[2]);
       return json({ ok: true });
     }
-    const chart = /^chc:([12])$/.exec(data);
+    const chart = /^chc:([123])$/.exec(data);
     if (chart) {
       await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Chart-ka ayaa la diyaarinayaa…" });
       const db = await adminDb(callback.message.chat.id, callback.from.id);
-      if (db) await checkCharts(db, callback.message.chat.id, Number(chart[1]) as 1 | 2);
+      if (db && chart[1] === "3") await newsChart(db, callback.message.chat.id, Date.now());
+      else if (db) await checkCharts(db, callback.message.chat.id, Number(chart[1]) as 1 | 2);
       return json({ ok: true });
     }
     const check = /^chk:([123])$/.exec(data);

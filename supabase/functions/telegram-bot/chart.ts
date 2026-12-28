@@ -11,6 +11,10 @@ export type ChartMarks = {
   style?: "tv";
   /** The setup's steps, shown in a strip under the chart (met / awaited). */
   checklist?: { label: string; ok: boolean }[];
+  /** Times to mark with a vertical line (news releases, the T-10 signal), also in the future part of the chart. */
+  events?: { t: number; label: string; kind: "news" | "signal" }[];
+  /** A position drawn where it would sit (from / to are times, may be in the future), e.g. NEWS RADAR's T-10 preview. */
+  plan?: { from: number; to: number; entry: number; sl: number; tp: number; side: "BUY" | "SELL"; label: string };
   structure?: { kind: "BOS" | "CHOCH"; dir: 1 | -1; price: number; from: number; to: number }[];
   note: string;
   zones: { label: string; top: number; bottom: number; from: number; to: number; dir: 1 | -1 }[];
@@ -143,8 +147,9 @@ export function drawChart(input: ChartInput): Uint8Array {
   const n = Math.max(1, candles.length), step = (right - left) / n, body = Math.max(2, Math.floor(step * 0.62));
   const clipY = (v: number) => Math.max(top, Math.min(bottom, v));
   // x of a time: its candle's centre; before the first candle -> left edge; after the last -> extrapolated, clipped.
-  let ms = Infinity;
-  for (let k = 1; k < candles.length; k++) ms = Math.min(ms, candles[k].t - candles[k - 1].t);
+  // The candle length is the median spacing (a short session candle or a weekend gap must not distort future times).
+  const gaps = candles.slice(1).map((k, i) => k.t - candles[i].t).filter((g) => g > 0).sort((a, b) => a - b);
+  let ms = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 60_000;
   if (!Number.isFinite(ms) || ms <= 0) ms = 60_000;
   const xAt = (t: number) => {
     if (!candles.length || t < candles[0].t) return left;
@@ -281,14 +286,16 @@ function drawTv(input: ChartInput, marks: ChartMarks): Uint8Array {
   const cHi = Math.max(...candles.map((k) => k.h)), cLo = Math.min(...candles.map((k) => k.l)), span = cHi - cLo || 1;
   const near = (p: number) => Number.isFinite(p) && p > cLo - 1.5 * span && p < cHi + 1.5 * span;
   const levels = marks.levels.filter((l) => near(l.price));
-  const prices = [cHi, cLo, ...(trade ? [entry, sl, tp] : [now]), ...levels.map((l) => l.price), ...marks.points.map((p) => p.price)].filter(Number.isFinite);
+  const plan = marks.plan ?? null;
+  const prices = [cHi, cLo, ...(trade ? [entry, sl, tp] : [now]), ...(plan ? [plan.entry, plan.sl, plan.tp] : []), ...levels.map((l) => l.price), ...marks.points.map((p) => p.price)].filter(Number.isFinite);
   let lo = Math.min(...prices), hi = Math.max(...prices);
   if (!(hi > lo)) { hi = lo + 1; lo -= 1; }
   const pad = (hi - lo) * 0.07; lo -= pad; hi += pad;
   const y = (p: number) => top + (hi - p) / (hi - lo) * (bottom - top);
   const clipY = (v: number) => Math.max(top, Math.min(bottom, v));
-  let ms = Infinity;
-  for (let k = 1; k < candles.length; k++) ms = Math.min(ms, candles[k].t - candles[k - 1].t);
+  // The candle length is the median spacing (a short session candle or a weekend gap must not distort future times).
+  const gaps = candles.slice(1).map((k, i) => k.t - candles[i].t).filter((g) => g > 0).sort((a, b) => a - b);
+  let ms = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 60_000;
   if (!Number.isFinite(ms) || ms <= 0) ms = 60_000;
   const xAt = (t: number) => {
     if (!candles.length || t < candles[0].t) return left;
@@ -358,6 +365,20 @@ function drawTv(input: ChartInput, marks: ChartMarks): Uint8Array {
   } else if (Number.isFinite(now)) {
     cv.hline(left, right, Math.round(y(now)), TV.tag, true, 1);
   }
+  // Planned position at its own time (future part allowed), labelled; and the event lines with their names on top.
+  if (plan) {
+    // At least 40 px wide so the planned trade stays visible on H4 (its two hours are half a candle there).
+    const x0 = Math.min(right - 40, xAt(plan.from)), x1 = Math.min(right, Math.max(x0 + 40, xAt(plan.to)));
+    cv.rect(x0, y(Math.max(plan.entry, plan.tp)), x1, y(Math.min(plan.entry, plan.tp)), TV.up, 0.24);
+    cv.rect(x0, y(Math.max(plan.entry, plan.sl)), x1, y(Math.min(plan.entry, plan.sl)), TV.down, 0.24);
+    cv.hline(x0, x1, Math.round(y(plan.entry)), TV.white, true, 2);
+  }
+  for (const ev of marks.events ?? []) {
+    const x = Math.round(xAt(ev.t));
+    if (x <= left || x > right) continue;
+    const color = ev.kind === "news" ? TV.wait : TV.ema20;
+    for (let yy = top; yy <= bottom; yy++) if (Math.floor(yy / 5) % 2 === 0) { cv.dot(x, yy, color); cv.dot(x + 1, yy, color); }
+  }
   // Averages
   for (const sr of marks.series) {
     const color = sr.kind === "ema20" ? TV.ema20 : TV.ema50;
@@ -387,7 +408,7 @@ function drawTv(input: ChartInput, marks: ChartMarks): Uint8Array {
     if (ly < top || ly > bottom) continue;
     const x0 = xAt(e.from), x1 = Math.max(x0 + 8, xAt(e.to));
     cv.hline(x0, x1, ly, color, false, 1);
-    word(e.kind, (x0 + x1) / 2 - textWidth(e.kind, 2) / 2, e.dir === 1 ? ly - 17 : ly + 3, color, false);
+    word(e.kind, (x0 + x1) / 2 - textWidth(e.kind, 2) / 2, e.dir === 1 ? ly - 17 : ly + 3, color);
   }
   // Markers: entry arrow (LONG / SHORT), sweep and pullback rings.
   for (const p of marks.points) {
@@ -404,6 +425,17 @@ function drawTv(input: ChartInput, marks: ChartMarks): Uint8Array {
       word(text, px - textWidth(text, 2) - 16, up ? py + 18 : py - 34, up ? TV.up : TV.down);
     } else word(p.kind === "sweep" ? "SWEEP" : p.label, px + 12, p.above ? py - 26 : py + 10, p.kind === "sweep" ? TV.white : TV.ema20);
   }
+  for (const ev of marks.events ?? []) {
+    const x = Math.round(xAt(ev.t));
+    if (x <= left || x > right) continue;
+    const w = textWidth(ev.label, 2);
+    const leftSide = ev.kind !== "news" || x + 4 + w > right - 4;
+    word(ev.label, leftSide ? x - w - 6 : x + 4, ev.kind === "news" ? top + 4 : top + 24, ev.kind === "news" ? TV.wait : TV.ema20);
+  }
+  if (plan) {
+    const x0 = Math.min(right - 40, xAt(plan.from));
+    word(plan.label, x0 - 2, y(Math.max(plan.entry, plan.tp, plan.sl)) - 20, plan.side === "BUY" ? TV.up : TV.down);
+  }
   if (marks.series.length) {
     // The averages' legend sits on the header line, left of the brand.
     let lx = W - 12 - textWidth("TARZAN TOWN", 2) - 20;
@@ -416,6 +448,7 @@ function drawTv(input: ChartInput, marks: ChartMarks): Uint8Array {
       { text: `TP ${tp.toFixed(2)}`, price: tp, color: TV.up }, { text: `ENTRY ${entry.toFixed(2)}`, price: entry, color: TV.tag },
       { text: `SL ${sl.toFixed(2)}`, price: sl, color: TV.down },
     ] : Number.isFinite(now) ? [{ text: `NOW ${now.toFixed(2)}`, price: now, color: TV.tag }] : []),
+    ...(plan ? [{ text: `TP ${plan.tp.toFixed(2)}`, price: plan.tp, color: TV.up }, { text: `SL ${plan.sl.toFixed(2)}`, price: plan.sl, color: TV.down }] : []),
     ...levels.map((l) => ({ text: `${l.label} ${l.price.toFixed(2)}`, price: l.price, color: levelColor(l.kind) })),
   ].filter((t) => Number.isFinite(t.price) && y(t.price) >= top - 10 && y(t.price) <= bottom + 10).sort((a, b) => b.price - a.price);
   const placed: number[] = [];

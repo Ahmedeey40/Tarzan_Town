@@ -7,3 +7,9 @@ export function tierOf(name: string): 1 | 2 | 3 {
   if (/unemployment rate|average hourly earnings|gdp|\bppi\b|producer price|retail sales|ism |jolts|fomc (meeting )?minutes|initial (jobless )?claims/.test(n)) return 2;
   return 3;
 }
+
+/** Tier-2 releases that also get the 10-minute notice and the NEWS-2 research trade (admin's request, 28 Dec 2026). */
+export const TEN_MINUTE = /fomc (meeting )?minutes/i;
+
+/** The releases that get the 10-minute notice (T-10) and the admin research trade. */
+export const tenMinute = (name: string) => tierOf(name) === 1 || TEN_MINUTE.test(name);

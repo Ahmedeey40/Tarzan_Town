@@ -5,11 +5,12 @@
 // Nothing here sends a signal: NEWS-0 has no validated rule. Only news_assessments and its own heartbeat are written.
 import { heartbeat, type DB } from "./db.ts";
 import { local } from "../engine/time.ts";
-import { tierOf } from "./news_tier.ts";
+import { TEN_MINUTE, tierOf } from "./news_tier.ts";
 
-export { tierOf };
+export { TEN_MINUTE, tierOf };
 
 export const NEWS_VERSION = "NEWS-0";
+
 
 /** XAUUSD reaction to each tier-1 release, 2022-2026 (official times, own M5 candles; docs/machine/strategy-news.md):
  *  median range of the first 15 minutes, median absolute 15-minute move, share of up moves, and how often the first
@@ -120,7 +121,14 @@ export async function runNewsMonitor(db: DB, now: number, secret = "") {
     .eq("country", "USD").in("impact", ["high", "medium"])
     .gte("scheduled_at", new Date(now - 60 * 60_000).toISOString()).lte("scheduled_at", new Date(now + 11 * 60_000).toISOString());
   if (error) throw new Error("news monitor calendar: " + error.message);
-  const events = ((rows ?? []) as Event[]).filter((e) => tierOf(e.name) <= 2);
+  // One release per time: FOMC minutes come from two calendars under two names.
+  const seenEvent = new Set<string>();
+  const events = ((rows ?? []) as Event[]).filter((e) => tierOf(e.name) <= 2).filter((e) => {
+    const key = e.scheduled_at + "|" + (/minutes/i.test(e.name) ? "minutes" : e.name.toLowerCase());
+    if (seenEvent.has(key)) return false;
+    seenEvent.add(key);
+    return true;
+  });
   const written: string[] = [];
   const sent: unknown[] = [];
   // London open (08:00-08:10 London, once a day): today's important USD releases, so members know when the market may jump.
@@ -167,9 +175,10 @@ export async function runNewsMonitor(db: DB, now: number, secret = "") {
         }, { onConflict: "event_key,phase,symbol", ignoreDuplicates: true }).select("id");
         if (insertError) throw new Error("news pre assessment: " + insertError.message);
         written.push(`pre:${symbol}:${e.name}`);
-        // The 10-minute notice (tier 1, XAUUSD), once: history of this release, the market's drift, no validated trade.
+        // The 10-minute notice (tier 1 and the FOMC minutes, XAUUSD), once: history of this release, the market's drift,
+        // no validated trade.
         const fam = family(e.name);
-        if ((fresh ?? []).length && tier === 1 && symbol === "XAUUSD" && market) {
+        if ((fresh ?? []).length && (tier === 1 || TEN_MINUTE.test(e.name)) && symbol === "XAUUSD" && market) {
           const hist = fam ? HISTORY[fam] : null;
           const drift = Number(market.change_4h);
           const notice = [

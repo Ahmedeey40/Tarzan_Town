@@ -8,7 +8,8 @@
 // Secrets (Supabase → Edge Functions → Secrets): TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET.
 // SUPABASE_URL and SUPABASE_ANON_KEY are provided by Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { chartPng, COLORS, type ChartLine } from "./chart.ts";
+import { chartPng, COLORS, type ChartLine, type ChartMarks } from "./chart.ts";
+import { tierOf } from "../machine/lib/news_tier.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -82,6 +83,18 @@ async function tg<T = unknown>(method: string, body: Record<string, unknown> = {
     return { ok: false, description: "network" };
   }
 }
+/** The bot's command menu; the machine checks answer admins only. */
+const COMMANDS = [
+  { command: "start", description: "Link your account" },
+  { command: "status", description: "Subscription status" },
+  { command: "mashin1", description: "AURUM TREND setup check (admins)" },
+  { command: "mashin2", description: "LIQUIDITY HUNTER setup check (admins)" },
+  { command: "mashin3", description: "NEWS RADAR check (admins)" },
+  { command: "btc", description: "BTCUSD machine status (admins)" },
+  { command: "xauusd", description: "XAUUSD machine status (admins)" },
+  { command: "backtest", description: "Run an admin backtest (XAUUSD/BTCUSD)" },
+];
+
 /** "28/12 13:15 SO · 05:15 NY" */
 const TIME_LINE = "\u0000TIME\u0000";
 const twoZonesText = (at: string | number | Date) => {
@@ -143,7 +156,7 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
   if (!link) { await send(chat, "⛔ Admin Telegram link lama xaqiijin. Amarkan Admin oo keliya ayaa isticmaali kara."); return; }
   const { data: profile } = await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle();
   if (!profile || !["admin","super_admin"].includes(String(profile.role))) { await send(chat, "⛔ Amarkan waxaa heli kara Admin iyo Super Admin oo keliya."); return; }
-  await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }, { command: "backtest", description: "Run an admin backtest (XAUUSD/BTCUSD)" }] });
+  await tg("setMyCommands", { commands: COMMANDS });
   const now=Date.now(), isBtc=symbol==="BTCUSD";
   const {data:scanner}=await db.from("worker_heartbeats").select("status,last_seen,info").eq("worker",isBtc?"crypto_signal_scanner":"signal_scanner").maybeSingle();
   const info=(scanner?.info??{}) as Record<string,any>;
@@ -172,6 +185,197 @@ async function adminMachineReport(chat: number, telegramUserId: number, symbol: 
 }
 
 
+// ---- Admin setup check: /mashin1 /mashin2 /mashin3 --------------------------------------------------------------------
+// Each machine's newest scan, step by step: ✅ met, ⏳ still missing, and what the machine waits for. The steps come from
+// the scanners' heartbeats (engine/progress.ts, written at every scanned candle); nothing is computed or sent from here.
+type ProgressStep = { ok: boolean; text: string };
+type Progress = {
+  at: string; tf: string; side: "BUY" | "SELL" | null; price: number; done: number; total: number; steps: ProgressStep[]; wait: string;
+  trade?: { entry: number; sl: number; tp: number }; marks?: ChartMarks;
+};
+
+const CHECKS: Record<1 | 2, { title: string; machine: string; streams: { worker: string; key: string; label: string }[] }> = {
+  1: {
+    title: "🥇 <b>AURUM TREND · Setup check</b>", machine: "trend",
+    streams: [
+      { worker: "signal_scanner", key: "XAUUSD:SCALP", label: "⚡ SCALP · XAUUSD M30 · 2R" },
+      { worker: "signal_scanner", key: "XAUUSD:NORMAL", label: "☀️ DAY · XAUUSD H1 · 3R" },
+      { worker: "crypto_signal_scanner", key: "BTCUSD:NORMAL", label: "🪙 DAY · BTCUSD H1 · 4R" },
+    ],
+  },
+  2: {
+    title: "🎯 <b>LIQUIDITY HUNTER · Setup check</b> <i>(admin kaliya)</i>", machine: "structure",
+    streams: [{ worker: "structure_scanner", key: "XAUUSD:SCALP", label: "⚡ SCALP · XAUUSD M5 · 2R" }],
+  },
+};
+
+const STATUS_LINE: Record<string, string> = {
+  off: "⏸ OFF (Admin)", switched_off: "⏸ OFF (Admin)", market_closed: "⏸ Suuqa waa xiran yahay", news_unavailable: "⚠️ Kalandarka wararka lama hayo",
+  error: "⚠️ Cillad scanner", insufficient_history: "⚠️ Xog ku filan ma jirto", data_mismatch: "⚠️ Xogta candle-ka ma waafaqsana",
+};
+
+/** The linked admin's service client, or null after telling the person why not. */
+async function adminDb(chat: number, telegramUserId: number) {
+  if (!SERVICE_ROLE_KEY) { await send(chat, "⚠️ Adeeggan hadda ma shaqeynayo."); return null; }
+  const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: link } = await db.from("telegram_links").select("user_id").eq("telegram_user_id", telegramUserId).eq("chat_id", chat).maybeSingle();
+  if (!link) { await send(chat, "⛔ Admin Telegram link lama xaqiijin. Amarkan Admin oo keliya ayaa isticmaali kara."); return null; }
+  const { data: profile } = await db.from("profiles").select("role").eq("id", link.user_id).maybeSingle();
+  if (!profile || !["admin", "super_admin"].includes(String(profile.role))) { await send(chat, "⛔ Amarkan waxaa heli kara Admin iyo Super Admin oo keliya."); return null; }
+  return db;
+}
+
+/** London-local 08:00 of the London day that contains `at` (UTC ms). */
+function londonEight(at: number) {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
+  const [y, m, d] = day.split("-").map(Number);
+  const zone = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/London", timeZoneName: "shortOffset" }).formatToParts(new Date(at)).find((p) => p.type === "timeZoneName")?.value ?? "GMT";
+  const offset = zone === "GMT" ? 0 : Number(zone.replace("GMT", "")) || 0;
+  return Date.UTC(y, m - 1, d, 8 - offset, 0);
+}
+
+type ServiceDb = NonNullable<Awaited<ReturnType<typeof adminDb>>>;
+
+async function newsCheck(db: ServiceDb, now: number) {
+  const [{ data: monitor }, { data: calendar }, { data: machine }, { data: rows }] = await Promise.all([
+    db.from("worker_heartbeats").select("status,last_seen,info").eq("worker", "news_monitor").maybeSingle(),
+    db.from("worker_heartbeats").select("status,info").eq("worker", "news_calendar").maybeSingle(),
+    db.from("machines").select("switches").eq("key", "news").maybeSingle(),
+    db.from("news_events").select("name,scheduled_at").eq("country", "USD").in("impact", ["high", "medium"])
+      .gte("scheduled_at", new Date(now - 60 * 60_000).toISOString()).lte("scheduled_at", new Date(now + 21 * 86_400_000).toISOString()).order("scheduled_at").limit(400),
+  ]);
+  const seen = new Set<string>();
+  const events = ((rows ?? []) as { name: string; scheduled_at: string }[]).filter((e) => tierOf(e.name) <= 2).filter((e) => {
+    const key = e.scheduled_at + "|" + (/minutes/i.test(e.name) ? "minutes" : e.name.toLowerCase());
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map((e) => ({ name: e.name, at: Date.parse(e.scheduled_at), tier: tierOf(e.name) }));
+  const sw = (machine?.switches ?? {}) as Record<string, boolean>;
+  const info = (monitor?.info ?? {}) as Record<string, unknown>;
+  const lines = ["📰 <b>NEWS RADAR · Check</b>", `🕒 ${twoZonesText(now)}`, ""];
+  const running = sw.master === true && sw.monitoring !== false;
+  lines.push(`${running && monitor?.status === "ok" ? "✅" : "⏳"} Monitor: ${esc(String(monitor?.status ?? "—"))}${monitor?.last_seen ? ` · ${twoZonesText(String(monitor.last_seen))}` : ""}`);
+  lines.push(`${calendar?.status === "ok" ? "✅" : "⏳"} Kalandarka: ${esc(String((calendar?.info as Record<string, unknown> | null)?.calendar_completeness ?? calendar?.status ?? "—"))}`);
+  const today = events.filter((e) => e.at >= now - 60 * 60_000 && e.at <= now + 24 * 3_600_000);
+  lines.push("", "<b>24-ka saac ee soo socda (USD muhiim):</b>");
+  if (!today.length) lines.push("— Ma jiro");
+  for (const e of today) lines.push(`${e.at <= now ? "✅" : "⏳"} ${twoZonesText(e.at)} — ${esc(e.name)}${e.tier === 1 ? " ⚠️" : ""}`);
+  // Next London-open warning: the first London weekday whose 08:00-24:00 window has an important release.
+  let warn: { at: number; list: typeof events } | null = null;
+  for (const e of events) {
+    const eight = londonEight(e.at);
+    const weekday = new Date(eight).getUTCDay();
+    if (eight + 10 * 60_000 <= now || weekday === 0 || weekday === 6 || e.at < eight || e.at > eight + 16 * 3_600_000) continue;
+    warn = { at: eight, list: events.filter((x) => x.at >= eight && x.at <= eight + 16 * 3_600_000) };
+    break;
+  }
+  const sentToday = typeof info.london_day === "string" && info.london_day !== "" &&
+    info.london_day === new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
+  lines.push("");
+  if (sentToday && londonEight(now) <= now) lines.push("✅ Digniinta London-ka maanta waa la hubiyay");
+  lines.push(warn
+    ? `⏳ Digniinta London-ka xigta: ${twoZonesText(warn.at)} — ${warn.list.slice(0, 4).map((e) => esc(e.name)).join(", ")}`
+    : "⏳ Digniinta London-ka xigta: 3-da toddobaad ee soo socda wax war muhiim ah ma jiraan");
+  const tier1 = events.find((e) => e.tier === 1 && e.at - 9 * 60_000 > now);
+  lines.push(tier1
+    ? `⏳ Fariinta 10 daqiiqo ee xigta: ${twoZonesText(tier1.at - 10 * 60_000)} — ${esc(tier1.name)} (wararku: ${twoZonesText(tier1.at)})`
+    : "⏳ Fariinta 10 daqiiqo: 3-da toddobaad ee soo socda NFP/CPI/FOMC ma jiraan");
+  lines.push("", `Research trade T−10: ${sw.customer_trades === true ? "macaamiisha" : "admin kaliya"} · Macaamiisha: ${sw.customer === true ? "ON" : "OFF"}`);
+  return lines.join("\n");
+}
+
+/** One picture per stream of the check: the candles, what the setup has found and the levels it still waits for. */
+async function checkCharts(db: ServiceDb, chat: number, n: 1 | 2) {
+  const spec = CHECKS[n];
+  const workers = [...new Set(spec.streams.map((s) => s.worker))];
+  const { data: beats } = await db.from("worker_heartbeats").select("worker,info").in("worker", workers);
+  let sent = 0;
+  for (const s of spec.streams) {
+    const beat = (beats ?? []).find((b: { worker: string }) => b.worker === s.worker) as { info: Record<string, unknown> } | undefined;
+    const stream = ((((beat?.info ?? {}) as Record<string, unknown>).streams ?? {}) as Record<string, Record<string, unknown>>)[s.key] ?? {};
+    const progress = stream.progress as Progress | undefined;
+    if (!progress?.marks || ["off", "switched_off"].includes(String(stream.status ?? ""))) continue;
+    try {
+      const symbol = s.key.split(":")[0];
+      let query = db.from("market_candles").select("t,o,h,l,c").eq("symbol", symbol).eq("tf", progress.tf).lt("t", progress.at);
+      if (symbol === "BTCUSD") query = query.eq("source", "biquote");
+      const { data: rows } = await query.order("t", { ascending: false }).limit(70);
+      const candles = ((rows ?? []) as { t: string; o: number; h: number; l: number; c: number }[]).reverse()
+        .map((k) => ({ t: Date.parse(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c) }));
+      if (candles.length < 20) continue;
+      const lines: ChartLine[] = progress.trade
+        ? [{ label: "ENTRY", price: progress.trade.entry, color: COLORS.entry }, { label: "SL", price: progress.trade.sl, color: COLORS.sl }, { label: "TP1", price: progress.trade.tp, color: COLORS.tp, dashed: true }]
+        : [{ label: "NOW", price: Number(progress.price), color: [148, 163, 184], dashed: true }];
+      const name = n === 1 ? "AURUM TREND" : "LIQUIDITY HUNTER";
+      const png = await chartPng({
+        title: `${symbol} · ${name} · ${progress.tf} · ${progress.done}/${progress.total}`,
+        subtitle: `SETUP CHECK · ${twoZonesText(progress.at)}`, candles, lines, entryAt: Date.parse(progress.at),
+        footer: [twoZonesText(candles[0].t).split(" · ")[0], twoZonesText(candles.at(-1)!.t).split(" · ")[0]], marks: progress.marks,
+      });
+      const side = progress.side ? ` · ${progress.side === "BUY" ? "🟢 BUY" : "🔴 SELL"}` : "";
+      const photo = await sendPhoto(chat, png, `<b>${s.label}</b>${side} · <b>${progress.done}/${progress.total}</b>\n➡️ ${esc(progress.wait)}`.slice(0, 1000));
+      if (photo.ok) sent++;
+      else console.error("check chart", photo.description);
+    } catch (error) {
+      console.error("check chart", (error as Error).message);
+    }
+  }
+  if (!sent) await send(chat, "📈 Chart weli lama hayo: check-ga koowaad wuxuu imanayaa marka candle-ka xiga xirmo.");
+}
+
+async function setupCheck(chat: number, telegramUserId: number, n: 1 | 2 | 3, messageId?: number) {
+  const db = await adminDb(chat, telegramUserId);
+  if (!db) return;
+  const now = Date.now();
+  const keyboard = { inline_keyboard: [[{ text: "↻ Cusboonaysii", callback_data: `chk:${n}` }, ...(n === 3 ? [] : [{ text: "📈 Chart", callback_data: `chc:${n}` }])]] };
+  let body: string;
+  if (n === 3) {
+    body = await newsCheck(db, now);
+  } else {
+    const spec = CHECKS[n];
+    const workers = [...new Set(spec.streams.map((s) => s.worker))];
+    const [{ data: beats }, { data: price }, { data: open }] = await Promise.all([
+      db.from("worker_heartbeats").select("worker,status,last_seen,info").in("worker", workers),
+      db.from("market_candles").select("t,c").eq("symbol", "XAUUSD").eq("tf", "M1").order("t", { ascending: false }).limit(1).maybeSingle(),
+      db.from("trading_signals").select("symbol,direction,entry,sl,tp1,created_at").eq("machine_key", spec.machine).is("closed_at", null).in("status", ["active", "tp1", "tp2"]).order("created_at"),
+    ]);
+    const lines = [spec.title, `🕒 ${twoZonesText(now)}${price ? ` · XAUUSD ${Number(price.c).toFixed(2)}` : ""}`];
+    for (const s of spec.streams) {
+      const beat = (beats ?? []).find((b: { worker: string }) => b.worker === s.worker) as { status: string; last_seen: string; info: Record<string, unknown> } | undefined;
+      const st = (((beat?.info ?? {}) as Record<string, unknown>).streams ?? {}) as Record<string, Record<string, unknown>>;
+      const stream = st[s.key] ?? {};
+      const status = String(stream.status ?? "");
+      const progress = stream.progress as Progress | undefined;
+      const off = ["off", "switched_off"].includes(status);
+      lines.push("");
+      if (off) { lines.push(`<b>${s.label}</b>`, STATUS_LINE[status]); continue; }
+      if (!progress) {
+        lines.push(`<b>${s.label}</b>`, STATUS_LINE[status] ?? "⏳ Check-ga koowaad wuxuu imanayaa marka candle-ka xiga xirmo.");
+        continue;
+      }
+      const side = progress.side ? ` · ${progress.side === "BUY" ? "🟢 BUY" : "🔴 SELL"}` : "";
+      lines.push(`<b>${s.label}</b>${side} · <b>${progress.done}/${progress.total}</b>`);
+      if (STATUS_LINE[status]) lines.push(STATUS_LINE[status]);
+      if (status === "signal") lines.push("🔔 Signal waa la diray");
+      for (const step of progress.steps) lines.push(`${step.ok ? "✅" : "⏳"} ${esc(step.text)}`);
+      lines.push(`➡️ <i>${esc(progress.wait)}</i>`);
+      lines.push(`<i>Candle-kii la hubiyay: ${twoZonesText(progress.at)}</i>`);
+    }
+    for (const sig of open ?? []) lines.push("", `🟢 <b>OPEN ${String(sig.direction).toUpperCase()} ${esc(String(sig.symbol))}</b> · Entry ${Number(sig.entry).toFixed(2)} · SL ${Number(sig.sl).toFixed(2)} · TP ${Number(sig.tp1).toFixed(2)}`);
+    if (!(open ?? []).length) lines.push("", "Trade furan ma jiro.");
+    body = lines.join("\n");
+  }
+  if (messageId === undefined) {
+    await send(chat, body, keyboard);
+    // The command also sends the charts of the check (the 📈 Chart button sends them again later).
+    if (n !== 3) await checkCharts(db, chat, n);
+    return;
+  }
+  const edited = await tg("editMessageText", { chat_id: chat, message_id: messageId, text: body, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: keyboard });
+  if (!edited.ok && !String(edited.description ?? "").toLowerCase().includes("message is not modified")) console.error("setup check edit failed", edited.description ?? "unknown");
+}
+
 type BacktestSymbol = "XAUUSD" | "BTCUSD";
 async function backtestAdmin(chat:number,tgId:number){
   if(!SERVICE_ROLE_KEY){await send(chat,"⚠️ Backtest service unavailable.");return null;}
@@ -185,7 +389,7 @@ async function backtestAdmin(chat:number,tgId:number){
 async function startAdminBacktest(chat:number,tgId:number){
   const auth=await backtestAdmin(chat,tgId);if(!auth)return;
   if(TOKEN&&SECRET)await tg("setWebhook",{url:PUBLIC_URL,secret_token:SECRET,allowed_updates:["message","callback_query"],drop_pending_updates:false});
-  await tg("setMyCommands",{commands:[{command:"start",description:"Link your account"},{command:"status",description:"Subscription status"},{command:"btc",description:"BTCUSD machine status (admins)"},{command:"xauusd",description:"XAUUSD machine status (admins)"},{command:"backtest",description:"Run an admin backtest (XAUUSD/BTCUSD)"}]});
+  await tg("setMyCommands",{commands:COMMANDS});
   await send(chat,"🧪 <b>ADMIN · BACKTEST CONTROL</b>\nChoose market:",{inline_keyboard:[[{text:"🥇 XAUUSD",callback_data:"bt:market:XAUUSD"},{text:"🪙 BTCUSD",callback_data:"bt:market:BTCUSD"}]]});
 }
 async function backtestCalendar(chat:number,mode:"from"|"to",symbol:BacktestSymbol,strategy:string,month:string,from?:string){
@@ -268,6 +472,19 @@ async function handleTelegram(request: Request) {
       await decideReview(callback.message.chat.id, callback.from.id, callback.message.message_id, callback.id, decision[1] === "y", decision[2]);
       return json({ ok: true });
     }
+    const chart = /^chc:([12])$/.exec(data);
+    if (chart) {
+      await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Chart-ka ayaa la diyaarinayaa…" });
+      const db = await adminDb(callback.message.chat.id, callback.from.id);
+      if (db) await checkCharts(db, callback.message.chat.id, Number(chart[1]) as 1 | 2);
+      return json({ ok: true });
+    }
+    const check = /^chk:([123])$/.exec(data);
+    if (check) {
+      await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Waa la cusboonaysiinayaa…" });
+      await setupCheck(callback.message.chat.id, callback.from.id, Number(check[1]) as 1 | 2 | 3, callback.message.message_id);
+      return json({ ok: true });
+    }
     const match = /^(?:refresh):(BTCUSD|XAUUSD)$/.exec(data);
     if (!match) { await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Action is not available." }); return json({ ok: true }); }
     await tg("answerCallbackQuery", { callback_query_id: callback.id, text: "Updating setup progress…" });
@@ -279,7 +496,7 @@ async function handleTelegram(request: Request) {
   const l = lang(message.from.language_code);
   const chat = message.chat.id;
   const words = (message.text ?? "").trim();
-  if (words.startsWith("/")) await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }, { command: "backtest", description: "Run an admin backtest (XAUUSD/BTCUSD)" }] });
+  if (words.startsWith("/")) await tg("setMyCommands", { commands: COMMANDS });
   const db = createClient(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 
   const start = /^\/start(?:@\w+)?(?:\s+(\S+))?$/.exec(words);
@@ -298,6 +515,8 @@ async function handleTelegram(request: Request) {
     else await send(chat, text("inactive", l));
   } else if (/^\/backtest(?:@\w+)?$/i.test(words)) {
     await startAdminBacktest(chat, message.from.id);
+  } else if (/^\/(?:mashin|machine|mashiin)\s*([123])(?:@\w+)?$/i.test(words)) {
+    await setupCheck(chat, message.from.id, Number(/([123])/.exec(words)![1]) as 1 | 2 | 3);
   } else if (/^\/btc(?:@\w+)?$/i.test(words)) {
     await adminMachineReport(chat, message.from.id, "BTCUSD");
   } else if (/^\/xauusd(?:@\w+)?$/i.test(words)) {
@@ -333,7 +552,7 @@ async function handleAdmin(request: Request) {
     if (saved.error) return json({ ok: false, code: "database" });
     const hook = await tg("setWebhook", { url: PUBLIC_URL, secret_token: SECRET, allowed_updates: ["message", "callback_query"], drop_pending_updates: false });
     if (!hook.ok) return json({ ok: false, code: "telegram", detail: hook.description ?? null });
-    await tg("setMyCommands", { commands: [{ command: "start", description: "Link your account" }, { command: "status", description: "Subscription status" }, { command: "btc", description: "BTCUSD machine status (admins)" }, { command: "xauusd", description: "XAUUSD machine status (admins)" }, { command: "backtest", description: "Run an admin backtest (XAUUSD/BTCUSD)" }] });
+    await tg("setMyCommands", { commands: COMMANDS });
     const setting = await db.from("settings").upsert({ key: "telegram_bot", value: { username: me.result.username }, updated_at: new Date().toISOString() });
     if (setting.error) return json({ ok: false, code: "database" });
     return json({ ok: true, username: me.result.username });
@@ -594,6 +813,8 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
     strategy?: string; strategies?: string[]; timeframe?: string; rr?: number;
     reasons?: string[]; session?: string; order_type?: string;
     classification?: string; strategy_version?: string | number; invalidation?: string | null;
+    /** Where the setup was found (zone, liquidity, CHoCH, pullback, entry): drawn on the chart. */
+    marks?: ChartMarks | null;
   };
   const fmt = (value: number | string | null | undefined) => value == null ? "—" : Number(value).toFixed(2);
   const { data: strategyRows } = await db.from("strategies").select("key,name");
@@ -646,12 +867,19 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
           ...(signal.tp2 == null ? [] : [{ label: "TP2", price: Number(signal.tp2), color: COLORS.tp, dashed: signal.tp3 != null }]),
           ...(signal.tp3 == null ? [] : [{ label: "TP3", price: Number(signal.tp3), color: COLORS.tp }]),
         ].filter((line) => Number.isFinite(line.price));
-        picture = await chartPng({
+        const base = {
           title: `${signal.symbol} ${String(signal.direction).toUpperCase()} · ${strategyLabel} · ${timeframe}`,
           subtitle: `ENTRY ${fmt(signal.entry)} · ${twoZonesText(signal.created_at)}`,
           candles, lines, entryAt: Date.parse(signal.created_at),
-          footer: [twoZonesText(candles[0].t).split(" · ")[0], twoZonesText(candles.at(-1)!.t).split(" · ")[0]],
-        });
+          footer: [twoZonesText(candles[0].t).split(" · ")[0], twoZonesText(candles.at(-1)!.t).split(" · ")[0]] as [string, string],
+        };
+        // The setup's places when the scanner saved them; a plain Entry/SL/TP chart if they cannot be drawn.
+        try {
+          picture = await chartPng({ ...base, marks: details.marks ?? null });
+        } catch (error) {
+          console.error("chart marks", (error as Error).message);
+          picture = await chartPng(base);
+        }
       }
     } catch (error) {
       console.error("chart", (error as Error).message);

@@ -16,7 +16,7 @@ It never changes Machines 1 and 2. Admin-only until a version passes validation 
 
 - Tier 1 (market moving): CPI / Core CPI, Nonfarm Payrolls, Fed rate decision / FOMC statement / press conference,
   PCE / Core PCE.
-- Tier 2 (important): Unemployment rate, Average hourly earnings, GDP, PPI, Retail sales, ISM, JOLTS.
+- Tier 2 (important): Unemployment rate, Average hourly earnings, GDP, PPI, Retail sales, ISM, JOLTS, FOMC minutes, Initial jobless claims (the last two added 28 Dec 2026 at the admin's request: they appear in the London-open warning; no 10-minute notice, which stays tier 1).
 - Tier 3 (minor): everything else (claims, housing, regional surveys, auctions). Not monitored for trades.
 
 ## Economic reading (documented, typical — never guaranteed)

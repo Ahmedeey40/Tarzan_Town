@@ -5,6 +5,9 @@
 // Nothing here sends a signal: NEWS-0 has no validated rule. Only news_assessments and its own heartbeat are written.
 import { heartbeat, type DB } from "./db.ts";
 import { local } from "../engine/time.ts";
+import { tierOf } from "./news_tier.ts";
+
+export { tierOf };
 
 export const NEWS_VERSION = "NEWS-0";
 
@@ -17,6 +20,7 @@ export const HISTORY: Record<string, { n: number; range15: number; move15: numbe
   FOMC: { n: 39, range15: 13.7, move15: 6.8, up: 51, same60: 69 },
 };
 export function family(name: string): keyof typeof HISTORY | null {
+  if (/minutes/i.test(name)) return null; // FOMC minutes are not the rate decision: no decision-day history
   if (/non.?farm|nfp|employment change/i.test(name)) return "NFP";
   if (/\bcpi\b|consumer price/i.test(name)) return "CPI";
   if (/fomc|federal funds|rate decision/i.test(name)) return "FOMC";
@@ -49,13 +53,6 @@ async function atrH1(db: DB, symbol: string, at: number) {
   return tr.reduce((a, b) => a + b, 0) / tr.length;
 }
 
-/** Importance tier of a USD release (1 = market moving, 2 = important, 3 = minor). */
-export function tierOf(name: string): 1 | 2 | 3 {
-  const n = name.toLowerCase();
-  if (/\bcpi\b|consumer price|nonfarm payrolls|non-farm|interest rate decision|fomc statement|fomc press|core pce|pce price/.test(n)) return 1;
-  if (/unemployment rate|average hourly earnings|gdp|\bppi\b|producer price|retail sales|ism |jolts/.test(n)) return 2;
-  return 3;
-}
 
 /** +1 when a higher figure is the "stronger / more hawkish" reading for the USD, -1 when higher is weaker. */
 export function polarity(name: string): 1 | -1 {
@@ -135,7 +132,13 @@ export async function runNewsMonitor(db: DB, now: number, secret = "") {
     londonDay = london.date;
     const { data: today } = await db.from("news_events").select("name,impact,scheduled_at").eq("country", "USD").in("impact", ["high", "medium"])
       .gte("scheduled_at", new Date(now).toISOString()).lte("scheduled_at", new Date(now + 16 * 3_600_000).toISOString()).order("scheduled_at");
-    const list = ((today ?? []) as { name: string; scheduled_at: string }[]).filter((e) => tierOf(e.name) <= 2);
+    const seen = new Set<string>();
+    const list = ((today ?? []) as { name: string; scheduled_at: string }[]).filter((e) => tierOf(e.name) <= 2).filter((e) => {
+      const key = e.scheduled_at + "|" + (/minutes/i.test(e.name) ? "minutes" : e.name.toLowerCase());
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
     if (list.length) {
       const lines = list.slice(0, 8).map((e) => `• ${twoZones(Date.parse(e.scheduled_at))} — ${e.name}${tierOf(e.name) === 1 ? " ⚠️" : ""}`);
       const message = ["📰 NEWS RADAR · Wararka maanta (London wuu furmay)", ...lines,

@@ -23,7 +23,8 @@ export function classification(tf: string): "SCALP" | "NORMAL" | null {
   return tf === "M30" ? "SCALP" : tf === "H1" ? "NORMAL" : null;
 }
 
-function trend(a: Analysis, k: number): -1 | 0 | 1 {
+/** Trend of a timeframe on candle k: close above EMA50 and EMA20 above EMA50 (up), the mirror (down), else 0. */
+export function emaTrend(a: Analysis, k: number): -1 | 0 | 1 {
   if (k < 1) return 0;
   const close = a.c.c[k], e20 = a.ema20[k], e50 = a.ema50[k];
   if (!finite(close, e20, e50)) return 0;
@@ -36,13 +37,13 @@ export const trendPullback: Strategy = {
   key: "trend_pullback",
   primary: true,
   defaults: { look: 10, brk: 3, sl_buffer_atr: 0.1, rr_scalp: 2, rr_normal: 3 },
-  vote: (ctx: Ctx): Vote => ({ dir: ctx.s >= 0 ? trend(ctx.S, ctx.s) : 0 }),
+  vote: (ctx: Ctx): Vote => ({ dir: ctx.s >= 0 ? emaTrend(ctx.S, ctx.s) : 0 }),
   setup(ctx: Ctx, p: Params): FixedSetup | null {
     const kind = classification(ctx.E.c.tf);
     if (!kind || ctx.s < 0 || ctx.cx < 0) return null;
     // 1. market condition
-    const dir = trend(ctx.S, ctx.s) as Dir | 0;
-    if (!dir || trend(ctx.C, ctx.cx) !== dir) return null;
+    const dir = emaTrend(ctx.S, ctx.s) as Dir | 0;
+    if (!dir || emaTrend(ctx.C, ctx.cx) !== dir) return null;
     const E = ctx.E, c = E.c, i = ctx.i;
     const look = num(p, "look"), brk = num(p, "brk");
     if (i < look + brk + 1) return null;

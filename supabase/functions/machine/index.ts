@@ -459,7 +459,9 @@ async function scanMachine2(db: DB, now: number, secret: string, phase: MarketPh
       }
       try {
         const result = await scanStream(db, now, stream, { admin: engine, news: [], telegram: sw.telegram !== false, secret, previous: prev });
-        results[stream.key] = result.status === "idle" ? { ...prev, ...result } : { ...result, at: new Date(now).toISOString() };
+        // The last setup progress stays until the next scanned candle replaces it (admin /mashin1 /mashin2 check).
+        results[stream.key] = result.status === "idle" ? { ...prev, ...result }
+          : { ...(prev.progress && !("progress" in result) ? { progress: prev.progress } : {}), ...result, at: new Date(now).toISOString() };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await log(db, "structure_scanner", "error", `${stream.key}: ${message}`).catch(() => {});
@@ -515,7 +517,9 @@ async function scanMachine1(db: DB, now: number, secret: string, phase: MarketPh
       try {
         const telegram = controls.telegram && (stream.symbol === "XAUUSD" || (btcPublic && btc.member_telegram_enabled === true));
         const result = await scanStream(db, now, stream, { admin: engine, news, telegram, secret, previous: prev });
-        results[stream.key] = result.status === "idle" ? { ...prev, ...result } : { ...result, at: new Date(now).toISOString() };
+        // The last setup progress stays until the next scanned candle replaces it (admin /mashin1 /mashin2 check).
+        results[stream.key] = result.status === "idle" ? { ...prev, ...result }
+          : { ...(prev.progress && !("progress" in result) ? { progress: prev.progress } : {}), ...result, at: new Date(now).toISOString() };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await log(db, "signal_scanner", "error", `${stream.key}: ${message}`).catch(() => {});

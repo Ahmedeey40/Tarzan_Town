@@ -9,7 +9,10 @@ Deno.test("news: event importance tiers", () => {
   assertEquals(tierOf("Core PCE Price Index y/y"), 1);
   assertEquals(tierOf("GDP q/q"), 2);
   assertEquals(tierOf("Unemployment Rate"), 2);
-  assertEquals(tierOf("Initial Jobless Claims"), 3);
+  assertEquals(tierOf("Initial Jobless Claims"), 2);
+  assertEquals(tierOf("Continuing Jobless Claims"), 3);
+  assertEquals(tierOf("FOMC Meeting Minutes"), 2);
+  assertEquals(tierOf("FOMC Minutes"), 2);
   assertEquals(tierOf("EIA Crude Oil Stocks Change"), 3);
 });
 
@@ -35,7 +38,7 @@ function fakeDb(now: number) {
     news_events: [
       { id: "e1", name: "CPI m/m", country: "USD", impact: "high", scheduled_at: iso(now + 10 * 60_000), actual: null, forecast: "0.3%", previous: "0.2%", revised_previous: null, event_id: "a:1" },
       { id: "e2", name: "Nonfarm Payrolls", country: "USD", impact: "high", scheduled_at: iso(now - 20 * 60_000), actual: "250K", forecast: "180K", previous: "150K", revised_previous: null, event_id: "a:2" },
-      { id: "e3", name: "Initial Jobless Claims", country: "USD", impact: "high", scheduled_at: iso(now + 10 * 60_000), actual: null, forecast: "220K", previous: "210K", revised_previous: null, event_id: "a:3" },
+      { id: "e3", name: "Continuing Jobless Claims", country: "USD", impact: "high", scheduled_at: iso(now + 10 * 60_000), actual: null, forecast: "220K", previous: "210K", revised_previous: null, event_id: "a:3" },
     ],
     market_candles: [],
     news_assessments: [],
@@ -98,5 +101,6 @@ Deno.test("news families and their recorded XAUUSD history", async () => {
   assertEquals(family("FOMC Statement"), "FOMC");
   assertEquals(family("Federal Funds Rate"), "FOMC");
   assertEquals(family("Retail Sales m/m"), null);
+  assertEquals(family("FOMC Meeting Minutes"), null);
   assertEquals(Object.keys(HISTORY).sort(), ["CPI", "FOMC", "NFP"]);
 });

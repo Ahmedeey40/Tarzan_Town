@@ -8,6 +8,7 @@ import { newState, runSegment } from "../engine/backtest.ts";
 import { classification, TREND_PULLBACK_VERSION } from "../engine/strategies/trend_pullback.ts";
 import { SMC_HTF_VERSION } from "../engine/strategies/smc_htf.ts";
 import { maxHoldHours } from "../engine/trade.ts";
+import { htfProgress, setupMarks, trendProgress, type ChartMarks, type Progress } from "../engine/progress.ts";
 import { TF_MS, type Candles, type EngineSettings, type NewsEvent, type Params, type TF } from "../engine/types.ts";
 import { candles as loadCandles, heartbeat, type DB } from "./db.ts";
 import { reviewMinutes, reviewNeeded } from "./review.ts";
@@ -156,12 +157,29 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
     costs: { spread: null, minSpread: settings.trade.min_spread, slippage: settings.trade.slippage, commission: 0 },
     maxHoldHours: maxHoldHours(settings.trade, stream.tf), final: false, state: newState(),
   });
+  // Setup progress for the admin's /mashin1 and /mashin2 Telegram check (reporting only; never blocks the scan).
+  let progress: Progress | null = null;
+  try {
+    progress = strategy === "smc_htf" ? htfProgress(entry, setup, context, settings, stream.rr)
+      : strategy === "trend_pullback" ? trendProgress(entry, setup, context, settings, stream.rr) : null;
+  } catch (err) {
+    console.error("setup progress", stream.key, err instanceof Error ? err.message : String(err));
+  }
   const rejected = Object.fromEntries(Object.entries(run.state.counts).filter(([k]) => k.startsWith(strategy + ":")).map(([k, v]) => [k.slice(strategy.length + 1), v]));
   const fresh = run.state.open.filter((p) => p.createdAt === closeAt);
   // No chasing: the signal goes out only while price is still near the entry (within MAX_MOVE_R of the risk). The
   // newest closed M1 (else M5) candle is the live price; without a fresh price nothing is sent.
   const live = fresh.length ? await livePrice(db, stream.symbol, now) : null;
   const kind = stream.kind ?? classification(stream.tf)!;
+  // Where the setup was found (zone, liquidity, structure break, pullback, entry): drawn on the signal's Telegram chart.
+  let marks: ChartMarks | null = null;
+  if (fresh.length) {
+    try {
+      marks = setupMarks(strategy, entry, setup, context, settings, stream.rr);
+    } catch (err) {
+      console.error("setup marks", stream.key, err instanceof Error ? err.message : String(err));
+    }
+  }
   const created: string[] = [];
   const telegram: unknown[] = [];
   const moved: unknown[] = [];
@@ -201,6 +219,7 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
         reasons: p.reasons, invalidation: p.reasons.find((r) => r.startsWith("invalid")) ?? null,
         max_hold_hours: maxHoldHours(settings.trade, stream.tf), session: p.session,
         setup_created_at: new Date(p.createdAt).toISOString(), entry_confirmed: true,
+        ...(marks && marks.side === (p.dir === 1 ? "BUY" : "SELL") ? { marks } : {}),
       },
     }, { onConflict: "signal_id" });
     if (analysis.error) throw new Error(`save ${strategy} analysis: ` + analysis.error.message);
@@ -220,5 +239,6 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
   return {
     status: created.length ? "signal" : moved.length ? "moved" : "no_setup", last_bar: latest.t, signal_ids: created, telegram,
     open_positions: run.state.open.length, checks: rejected, ...(moved.length ? { not_sent_price_moved: moved } : {}),
+    ...(progress ? { progress } : {}),
   };
 }

@@ -93,11 +93,14 @@ export async function storeRange(db: DB, symbol: string, chunk: RangeChunk): Pro
 }
 
 
-/** Which timeframes to refresh this minute: M1 every minute, M5–M30 every 5 minutes, H1–D1 every 15 minutes. */
+/** Which timeframes to refresh this minute: M1 every minute; M5–M30 in the first three minutes after each 5-minute
+ *  close, H1–D1 in the first three minutes after each 15-minute close. The provider often finishes a candle a little
+ *  after it closes: asking again one and two minutes later lets the scanner see it within about a minute instead of
+ *  waiting five more minutes (an entry on 28 Dec waited from 10:40 to 10:45 SO). */
 export function dueTimeframes(now: Date): TF[] {
   const minute = now.getUTCMinutes();
   const out: TF[] = ["M1"];
-  if (minute % 5 === 0) out.push("M5", "M15", "M30");
-  if (minute % 15 === 0) out.push("H1", "H4", "D1");
+  if (minute % 5 <= 2) out.push("M5", "M15", "M30");
+  if (minute % 15 <= 2) out.push("H1", "H4", "D1");
   return out;
 }

@@ -77,3 +77,56 @@ export function money(amount: number, currency: string, locale: string) {
     return `${amount} ${currency}`;
   }
 }
+
+/** One machine as everybody may see it (public.machine_catalog): state, live results since launch, evidence. */
+export type CatalogRow = {
+  key: "trend" | "structure" | "news" | string; product_id: string | null; slug: string | null; sort: number; name: Text; strategy_version: string;
+  stage: string; customer_open: boolean; running: boolean; worker_status: string | null; worker_seen: string | null; market: string | null;
+  signals: number; closed: number; wins: number; net_r: number;
+  evidence: { stage?: string; until?: string; note?: string; items?: { label: string; period: string; trades: number; win_rate?: number; profit_factor?: number; total_r?: number; max_drawdown_r?: number; range_usd?: number; up_pct?: number }[] };
+};
+
+export const getCatalog = cache(async () => {
+  const db = supabaseServer();
+  if (!db) return [] as CatalogRow[];
+  const { data } = await db.rpc("machine_catalog");
+  return ((data ?? []) as CatalogRow[]).map((row) => ({ ...row, net_r: Number(row.net_r) }));
+});
+
+export const machineNumber = (key: string) => (key === "trend" ? 1 : key === "structure" ? 2 : key === "news" ? 3 : 0);
+
+/** The person's plans per machine product (active, starting later or ended), newest end first. */
+export async function myMachines(userId: string) {
+  const db = supabaseServer();
+  if (!db) return [] as { id: string; status: string; starts_at: string; ends_at: string; plan: { name: Text; product_id: string; duration_days: number } | null }[];
+  const { data } = await db.from("subscriptions").select("id, status, starts_at, ends_at, plan:machine_plans(name, product_id, duration_days)").eq("user_id", userId).order("ends_at", { ascending: false });
+  return (data ?? []) as unknown as { id: string; status: string; starts_at: string; ends_at: string; plan: { name: Text; product_id: string; duration_days: number } | null }[];
+}
+
+/** Approved reviews of one machine product. */
+export const productReviews = cache(async (productId: string) => {
+  const db = supabaseServer();
+  if (!db) return [] as { id: string; name: string; role: string | null; body: string; rating: number; created_at: string }[];
+  const { data } = await db.from("testimonials").select("id, name, role, body, rating, created_at").eq("product_id", productId).eq("status", "approved").order("created_at", { ascending: false }).limit(12);
+  return (data ?? []) as { id: string; name: string; role: string | null; body: string; rating: number; created_at: string }[];
+});
+
+/** Is the plan's machine open to customers (Machine 2 stays admin-only during its forward test)? */
+export async function planOpen(planId: string) {
+  const db = supabaseServer();
+  if (!db) return false;
+  const { data: plan } = await db.from("machine_plans").select("product_id").eq("id", planId).maybeSingle();
+  if (!plan) return false;
+  const row = (await getCatalog()).find((c) => c.product_id === (plan as { product_id: string }).product_id);
+  return row ? row.customer_open : true;
+}
+
+/** XAUUSD market session at a moment: Sunday 18:00 to Friday 17:00 New York, daily break 17:00-18:00. */
+export function goldSession(now = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now).map((p) => [p.type, p.value]));
+  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(String(parts.weekday));
+  const minute = Number(parts.hour) * 60 + Number(parts.minute);
+  if (day === 6 || (day === 5 && minute >= 17 * 60) || (day === 0 && minute < 18 * 60)) return "closed" as const;
+  if (minute >= 17 * 60 && minute < 18 * 60) return "break" as const;
+  return "open" as const;
+}

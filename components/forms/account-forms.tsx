@@ -73,7 +73,7 @@ export function TakeForm({ userId, labels }: { userId: string; labels: L }) {
   );
 }
 
-export function ReviewForm({ name, labels }: { name: string; labels: L }) {
+export function ReviewForm({ name, labels, products = [], product = "" }: { name: string; labels: L; products?: { id: string; name: string }[]; product?: string }) {
   const [state, action] = useFormState(submitTestimonial, null);
   const [rating, setRating] = useState(5);
   if (state?.ok) return <p role="status" className="notice-ok">{state.message}</p>;
@@ -83,6 +83,14 @@ export function ReviewForm({ name, labels }: { name: string; labels: L }) {
         <label className="block"><span className="label">{labels.name}</span><input name="name" required minLength={2} maxLength={60} defaultValue={name} className="input" /></label>
         <label className="block"><span className="label">{labels.role} <span className="text-muted">({labels.optional})</span></span><input name="role" maxLength={60} className="input" /></label>
       </div>
+      {products.length > 0 && (
+        <label className="block"><span className="label">{labels.product ?? "Product"}</span>
+          <select name="product_id" defaultValue={product} className="input">
+            <option value="">—</option>
+            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+      )}
       <fieldset>
         <legend className="label">{labels.rating}</legend>
         <div className="flex gap-1">

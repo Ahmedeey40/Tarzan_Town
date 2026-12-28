@@ -3,9 +3,12 @@ import { Stars } from "@/components/site/ui";
 import { getViewer } from "@/lib/data";
 import { getT } from "@/lib/locale";
 import { ownRows } from "@/lib/own";
+import { getCatalog } from "@/lib/machine/data";
+import { pick } from "@/lib/i18n";
 
-export default async function MyReview() {
-  const { t } = getT();
+export default async function MyReview({ searchParams }: { searchParams: { product?: string } }) {
+  const { t, locale } = getT();
+  const machines = (await getCatalog()).filter((m) => m.product_id).map((m) => ({ id: m.product_id as string, name: pick(m.name, locale) }));
   const { user, profile } = await getViewer();
   if (!user) return null;
   const reviews = await ownRows<{ id: string; body: string; rating: number; status: string }>("testimonials", user.id, "id, body, rating, status");
@@ -18,7 +21,7 @@ export default async function MyReview() {
         {waiting ? (
           <p role="status" className="notice-info">{t("dash.reviewSent")}</p>
         ) : (
-          <ReviewForm name={profile?.full_name ?? ""} labels={{ name: t("form.name"), role: t("form.role"), optional: t("form.optional"), rating: t("form.rating"), review: t("form.review"), send: t("common.send"), sending: t("common.sending") }} />
+          <ReviewForm name={profile?.full_name ?? ""} products={machines} product={searchParams.product ?? ""} labels={{ product: locale === "so" ? "Mashiinka (ammaan ama cabasho)" : locale === "ar" ? "الآلة (مدح أو شكوى)" : "Machine (praise or complaint)", name: t("form.name"), role: t("form.role"), optional: t("form.optional"), rating: t("form.rating"), review: t("form.review"), send: t("common.send"), sending: t("common.sending") }} />
         )}
       </div>
       <ul className="space-y-3">

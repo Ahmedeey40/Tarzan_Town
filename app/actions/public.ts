@@ -86,6 +86,7 @@ const reviewSchema = z.object({
   role: z.string().trim().max(60).optional(),
   body: z.string().trim().min(10).max(600),
   rating: z.coerce.number().int().min(1).max(5),
+  product_id: z.union([z.literal(""), z.string().uuid()]).optional(),
 });
 
 export async function submitTestimonial(_: ActionResult | null, form: FormData): Promise<ActionResult> {
@@ -94,7 +95,7 @@ export async function submitTestimonial(_: ActionResult | null, form: FormData):
   if (!parsed.success) return { ok: false, message: t("common.error") };
   const { db, user } = await viewer();
   if (!db || !user) return { ok: false, message: t("auth.loginNeeded") };
-  const { error } = await db.from("testimonials").insert({ ...parsed.data, role: parsed.data.role || null, user_id: user.id });
+  const { error } = await db.from("testimonials").insert({ ...parsed.data, role: parsed.data.role || null, product_id: parsed.data.product_id || null, user_id: user.id });
   if (error) return { ok: false, message: friendly(error, t("common.error")) };
   revalidatePath("/dashboard/review");
   return { ok: true, message: t("dash.reviewSent") };

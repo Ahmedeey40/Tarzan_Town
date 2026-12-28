@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { getBotUsername } from "@/lib/machine/data";
+import { getBotUsername, planOpen } from "@/lib/machine/data";
 import { createInvoice, nowpaymentsConfigured } from "@/lib/nowpayments";
 import { siteUrl } from "@/lib/supabase/env";
 import { getT } from "@/lib/locale";
@@ -28,6 +28,7 @@ const paymentSchema = z.object({
 
 /** The person tells us they paid; the admin checks it before anything opens. */
 export async function submitPayment(_: MachineResult | null, form: FormData): Promise<MachineResult> {
+  if (!(await planOpen(String(form.get("plan") ?? "")))) return { ok: false, message: getT().locale === "so" ? "Mashiinkan weli looma furin macaamiisha (tijaabo live)." : "This machine is not open to customers yet (live test)." };
   const { t } = getT();
   const { db, user } = await viewer();
   if (!db || !user) return { ok: false, message: t("mp.loginToBuy") };
@@ -49,6 +50,7 @@ export async function submitPayment(_: MachineResult | null, form: FormData): Pr
 
 /** Crypto payment: make our payment row, then a NOWPayments invoice for the plan price, and send the person there. */
 export async function startCryptoPayment(planId: string, methodId: string): Promise<MachineResult> {
+  if (!(await planOpen(planId))) return { ok: false, message: getT().locale === "so" ? "Mashiinkan weli looma furin macaamiisha (tijaabo live)." : "This machine is not open to customers yet (live test)." };
   const { t } = getT();
   const { db, user } = await viewer();
   if (!db || !user) return { ok: false, message: t("mp.loginToBuy") };
@@ -123,40 +125,18 @@ const userBacktestSchema = z.object({
 
 /** Every signed-in user may run XAUUSD research backtests; paid subscription is only required for live signals. */
 export async function createUserBacktestJob(form: FormData): Promise<void> {
+  // Members no longer run backtests (admin only, 2026-12-28): each machine's results are on its product page instead.
+  void form;
+  redirect("/dashboard/machine");
+}
+
+
+const ZONE = /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/;
+/** Saves the browser's time zone on the person's profile, so machine messages show their own clock. */
+export async function saveTimezone(zone: string): Promise<void> {
+  if (!ZONE.test(zone) || zone.length > 60) return;
+  try { new Intl.DateTimeFormat("en-GB", { timeZone: zone }); } catch { return; }
   const { db, user } = await viewer();
-  if (!db || !user) redirect("/login");
-  const parsed = userBacktestSchema.safeParse({
-    name: form.get("name"),
-    strategy_keys: form.getAll("strategy_keys").map(String),
-    timeframes: form.getAll("timeframes").map(String),
-    date_from: form.get("date_from"),
-    date_to: form.get("date_to"),
-  });
-  if (!parsed.success) redirect("/dashboard/machine/backtests?error=invalid");
-
-  const { data: available, error: strategyError } = await db.from("strategies")
-    .select("key").eq("implemented", true).eq("enabled", true).neq("key", "crypto_trend").neq("key", "btc_setup").in("key", parsed.data.strategy_keys);
-  if (strategyError || (available ?? []).length !== parsed.data.strategy_keys.length) {
-    redirect("/dashboard/machine/backtests?error=strategy");
-  }
-
-  const { error } = await db.from("backtest_jobs").insert({
-    name: parsed.data.name,
-    symbol: "XAUUSD",
-    strategy_keys: parsed.data.strategy_keys,
-    timeframes: parsed.data.timeframes,
-    date_from: parsed.data.date_from,
-    date_to: parsed.data.date_to,
-    params: {},
-    data_source_id: null,
-    status: "queued",
-    progress: 0,
-    created_by: user.id,
-  });
-  if (error) {
-    console.error("USER BACKTEST:", error.message);
-    redirect("/dashboard/machine/backtests?error=queue");
-  }
-  revalidatePath("/dashboard/machine/backtests");
-  redirect("/dashboard/machine/backtests?queued=1");
+  if (!db || !user) return;
+  await db.from("profiles").update({ timezone: zone }).eq("id", user.id);
 }

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { LogOut } from "lucide-react";
 import Avatar from "@/components/site/avatar";
 import DashTabs from "@/components/site/dash-tabs";
+import { TimezoneSync } from "@/components/machine/live-bits";
 import { getViewer } from "@/lib/data";
 import { formatDate } from "@/lib/format";
 import { getT } from "@/lib/locale";
@@ -17,6 +18,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   return (
     <section className="section">
       <div className="wrap space-y-8">
+        <TimezoneSync saved={(profile as { timezone?: string | null } | null)?.timezone ?? null} />
         <div className="card flex flex-col gap-5 p-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <Avatar name={name} url={profile?.avatar_url} size={56} />

@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import CheckoutForm from "@/components/machine/checkout-form";
 import { PageHeader } from "@/components/site/ui";
 import { getViewer } from "@/lib/data";
-import { listMethods, money, type Plan } from "@/lib/machine/data";
+import { listMethods, money, type Plan, planOpen } from "@/lib/machine/data";
 import { pick } from "@/lib/i18n";
 import { getT } from "@/lib/locale";
 import { supabaseServer } from "@/lib/supabase/server";
@@ -21,6 +21,7 @@ export default async function CheckoutPage({ searchParams }: { searchParams: { p
   const db = supabaseServer();
   const { data: plan } = db ? await db.from("machine_plans").select("*, product:products(name, slug)").eq("id", planId).eq("published", true).maybeSingle() : { data: null };
   if (!plan) notFound();
+  if (!(await planOpen(planId))) redirect(`/products/${(plan as unknown as { product: { slug: string } | null }).product?.slug ?? ""}#plans`);
   const methods = await listMethods();
   const product = (plan as unknown as { product: { name: Record<string, string>; slug: string } | null }).product;
   const amount = money((plan as Plan).price, (plan as Plan).currency, locale);

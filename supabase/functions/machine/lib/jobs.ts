@@ -1,6 +1,8 @@
 // Backtest jobs, run a little at a time: each call downloads missing history or replays the next segment,
 // keeps the state in backtest_jobs.state, and stops well inside the function's time limits.
 import { newState, runSegment, type RunState } from "../engine/backtest.ts";
+import { BTC_FRAMES, type SetupKind } from "./btc_engine.ts";
+import { backtestBtc } from "./btc_backtest.ts";
 import { report, type TradeLike } from "../engine/metrics.ts";
 import { frameSet, SEGMENT_DAYS, warmupMs } from "../engine/plan.ts";
 import { maxHoldHours } from "../engine/trade.ts";
@@ -88,7 +90,7 @@ function start(job: JobRow, live: EngineSettings, params: Record<string, Params>
   if (dropped.length) notes.push(`Timeframes not supported for entries: ${dropped.join(", ")}.`);
   const symbol = job.symbol || SYMBOL;
   const isCrypto = symbol !== SYMBOL;
-  if (isCrypto && (!['BTCUSD'].includes(symbol) || job.strategy_keys.length !== 1 || job.strategy_keys[0] !== 'crypto_trend' || job.timeframes.some((tf) => tf !== 'M5' && tf !== 'M15'))) notes.push('Crypto research backtests require crypto_trend and M5/M15 entry timeframes.');
+  if (isCrypto && !isBtcJob(job)) notes.push('BTCUSD backtests use the BiQuote setups (btc_setup): M15 = Day Trade, M5 = Scalp.');
   const asked = Date.parse(`${job.date_from}T00:00:00Z`);
   const from = isCrypto ? asked : Math.max(asked, DATA_START + 60 * DAY);
   if (!isCrypto && from > asked) notes.push(`The test starts on ${new Date(from).toISOString().slice(0, 10)}: the free history starts on 2017-01-19 and the first 60 days warm up the indicators.`);
@@ -157,12 +159,12 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     state = start(job, live.settings, live.params);
     state.versions = Object.fromEntries(job.strategy_keys.filter((key) => key in live.versions).map((key) => [key, live.versions[key]]));
     const symbol = job.symbol || SYMBOL;
-    const validCryptoJob = symbol === SYMBOL || (symbol === "BTCUSD" && job.strategy_keys.length === 1 && job.strategy_keys[0] === "crypto_trend" && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15"));
+    const validCryptoJob = symbol === SYMBOL || isBtcJob(job);
     if (!validCryptoJob) {
-      await save(db, job, { status: "failed", error: "Crypto backtests require BTCUSD, crypto_trend and M5/M15 only.", state });
+      await save(db, job, { status: "failed", error: "BTCUSD backtests use the BiQuote setups (btc_setup): M15 = Day Trade, M5 = Scalp. Other crypto instruments are off.", state });
       return false;
     }
-    if (!state.tfs!.length || !job.strategy_keys.some((key) => BUILT.has(key))) {
+    if (!state.tfs!.length || (symbol === SYMBOL && !job.strategy_keys.some((key) => BUILT.has(key)))) {
       await save(db, job, { status: "failed", error: "Choose at least one built strategy and one timeframe (M1 to D1).", state });
       return false;
     }
@@ -296,6 +298,11 @@ export async function workOn(db: DB, job: JobRow, budget: { deadline: number; cp
     before_minutes: state.settings!.news.before_minutes,
     after_minutes: state.settings!.news.after_minutes,
   };
+  if (state.phase === "run" && isBtcJob(job)) {
+    await runBtcJob(db, job, state);
+    state.phase = "report";
+    await save(db, job, { state, progress: 99 });
+  }
   while (state.phase === "run" && Date.now() < budget.deadline - 5000 && cpu < budget.cpuMs) {
     const tf = state.tfs![state.tfIndex!];
     const set = frameSet(tf);
@@ -415,3 +422,36 @@ export async function failJob(db: DB, job: JobRow, error: unknown) {
 }
 
 export { SOURCE };
+
+
+/** A BTCUSD job runs the BiQuote Day Trade (M15) and/or Scalp (M5) setup and nothing else. */
+function isBtcJob(job: JobRow) {
+  return job.symbol === "BTCUSD" && job.strategy_keys.length === 1 && job.strategy_keys[0] === "btc_setup"
+    && job.timeframes.length > 0 && job.timeframes.every((tf) => tf === "M5" || tf === "M15");
+}
+
+/** Replay the live BTC scanner over the stored BiQuote candles (machine_candles returns BiQuote only for BTCUSD). */
+async function runBtcJob(db: DB, job: JobRow, state: JobState) {
+  const warm = 30 * DAY; // candles before the start only warm up the analysis
+  const params = (state.params?.btc_setup ?? {}) as Record<string, unknown>;
+  const costs = { spread: Number(state.costs?.spread ?? 0) || 0, slippage: Number(state.costs?.slippage ?? 0) || 0, feeRate: 0 };
+  for (const tf of state.tfs!) {
+    const kind: SetupKind = tf === "M15" ? "day_trade" : "scalp";
+    const f = BTC_FRAMES[kind];
+    const [entry, setup, context] = await Promise.all([
+      candles(db, "BTCUSD", f.entry, state.from! - warm, state.to!),
+      candles(db, "BTCUSD", f.setup, state.from! - warm, state.to!),
+      candles(db, "BTCUSD", f.context, state.from! - warm, state.to!),
+    ]);
+    const out = backtestBtc(kind, { entry, setup, context }, params, state.settings!.risk.atr_period, costs, state.from!, state.to!);
+    const rows = out.trades.map((t) => ({
+      job_id: job.id, strategy: "btc_setup", agree: [kind], timeframe: tf, direction: t.direction,
+      opened_at: t.opened_at, closed_at: t.closed_at, entry: t.entry, sl: t.sl, tp1: t.tp, tp2: null, tp3: null,
+      outcome: t.outcome === "TP_HIT" ? "tp1" : t.outcome === "SL_HIT" ? "sl" : "open", r_multiple: Math.round(t.r_net * 1000) / 1000, session: null,
+      explanation: `${kind === "day_trade" ? "Day Trade" : "Scalp"} 7/7 · ${t.checks.map((c) => c.label + ": " + c.detail).join(" · ")}`.slice(0, 2000),
+    }));
+    for (let k = 0; k < rows.length; k += 500) await must(db.from("backtest_trades").insert(rows.slice(k, k + 500)), "store BTC trades");
+    state.trades = (state.trades ?? 0) + rows.length;
+    state.counts = { ...(state.counts ?? {}), [`${tf}:btc_setup:judged`]: out.judged, [`${tf}:btc_setup:setups`]: out.complete, [`${tf}:btc_setup:too_short`]: out.tooShort };
+  }
+}

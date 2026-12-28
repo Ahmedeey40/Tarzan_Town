@@ -1,58 +1,19 @@
 // BTCUSD BiQuote Day Trade + Scalp engine. Public signals are gated by active machine subscriptions; no execution.
-import { analyse, closedIndex, knownSwings } from "../engine/analysis.ts";
 import { candles as loadCandles, heartbeat, log, strategyParams, type DB } from "./db.ts";
 import type { EngineSettings } from "../engine/types.ts";
-import type { Candles } from "../engine/types.ts";
 import { TF_MS } from "../engine/types.ts";
-import { evaluateDayTrade, evaluateScalp, isFreshBar, type Check } from "./btc_rules.ts";
+import { isFreshBar, type Check } from "./btc_rules.ts";
+import { evaluateBtcSetup, type BtcSetup, type SetupKind } from "./btc_engine.ts";
 
 const DAY = 86_400_000;
 const BOT_PATH = "/functions/v1/telegram-bot";
-type SetupKind = "day_trade" | "scalp";
 type BtcSettings = { visibility: "private" | "public"; day_trade_enabled: boolean; scalp_enabled: boolean; allow_new_setups?: boolean; customer_delivery_enabled?: boolean; member_telegram_enabled?: boolean; execution_enabled?: boolean };
-export function resolveBtcTradeExit(direction: "buy" | "sell", sl: number, tp: number, bar: { h: number; l: number }): "SL_HIT" | "TP_HIT" | null {
-  const hitStop = direction === "buy" ? bar.l <= sl : bar.h >= sl;
-  const hitTarget = direction === "buy" ? bar.h >= tp : bar.l <= tp;
-  // OHLC does not reveal which level traded first; use the conservative stop-first assumption.
-  if (hitStop) return "SL_HIT";
-  if (hitTarget) return "TP_HIT";
-  return null;
-}
+export { resolveBtcTradeExit } from "./btc_rules.ts";
+import { resolveBtcTradeExit } from "./btc_rules.ts";
 
-type Setup = { kind: SetupKind; tf: "M15" | "M5"; direction: "buy" | "sell"; entry: number; sl: number; tp: number; risk: number; rr: number; candle: string; checks: Check[] };
+type Setup = BtcSetup;
+const aligned = evaluateBtcSetup;
 
-function aligned(entry: Candles, setup: Candles, context: Candles, params: Record<string, unknown>, atrPeriod: number, kind: SetupKind) {
-  const i = entry.t.length - 1;
-  const s = closedIndex(entry, setup)[i], x = closedIndex(entry, context)[i];
-  const minimum = kind === "day_trade" ? { entry: 60, setup: 50, context: 20 } : { entry: 80, setup: 60, context: 40 };
-  if (i < minimum.entry || s < minimum.setup || x < minimum.context) return null;
-  const E = analyse(entry, atrPeriod), S = analyse(setup, atrPeriod), C = analyse(context, atrPeriod);
-  const atr = E.atr[i], bar = { o: entry.o[i], h: entry.h[i], l: entry.l[i], c: entry.c[i] };
-  const highs = knownSwings(E.highs, i - 1, 20).map((v) => v.price), lows = knownSwings(E.lows, i - 1, 20).map((v) => v.price);
-  const above = highs.filter((v) => v > bar.c).sort((a, b) => a - b)[0];
-  const below = lows.filter((v) => v < bar.c).sort((a, b) => b - a)[0];
-  let evaluated;
-  if (kind === "day_trade") {
-    const h4Trend = C.st.trend[x] as number, h1Trend = S.st.trend[s] as number;
-    const event = E.st.events.filter((e) => e.i < i && e.i >= i - 12).at(-1);
-    const dir = h4Trend === h1Trend ? h4Trend : 0;
-    let extreme: number | undefined;
-    if (event && dir !== 0 && event.dir === dir) {
-      const from = Math.max(event.i + 1, i - 8);
-      extreme = dir === 1 ? Math.min(...entry.l.slice(from, i + 1)) : Math.max(...entry.h.slice(from, i + 1));
-    }
-    evaluated = evaluateDayTrade({ h4Trend, h1Trend, bar, atr, breakout: event, extreme, opposing: dir === 1 ? above : below }, params);
-  } else {
-    const trend = S.st.trend[s] as number;
-    const swept = trend === 1 ? lows.filter((v) => bar.l < v) : trend === -1 ? highs.filter((v) => bar.h > v) : [];
-    // Prefer a swept level that this candle also reclaimed.
-    const sweptLevel = swept.find((v) => trend * (bar.c - v) > 0) ?? swept[0];
-    evaluated = evaluateScalp({ m15Trend: trend, bar, atr, sweptLevel, opposing: trend === 1 ? above : below }, params);
-  }
-  const { checks, levels } = evaluated;
-  if (!levels) return { checks, setup: null as Setup | null };
-  return { checks, setup: { kind, tf: entry.tf as "M15" | "M5", ...levels, candle: new Date(entry.t[i]).toISOString(), checks } as Setup };
-}
 async function notify(secret: string, eventKey: string, stateKey: string, message: string) {
   const response = await fetch(`${Deno.env.get("SUPABASE_URL")}${BOT_PATH}`, {
     method:"POST", headers:{"content-type":"application/json","x-machine-secret":secret},

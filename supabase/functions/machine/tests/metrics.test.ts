@@ -2,9 +2,9 @@ import { summarize, type TradeLike } from "../engine/metrics.ts";
 import { assert } from "./assert.ts";
 
 const sample: TradeLike[] = [
-  { stream:"crypto_trend", direction:"buy", opened_at:"2026-12-01T00:00:00Z", closed_at:"2026-12-01T01:00:00Z", outcome:"tp1", r_multiple:2, session:null, risk:100 },
-  { stream:"crypto_trend", direction:"sell", opened_at:"2026-12-02T00:00:00Z", closed_at:"2026-12-02T01:00:00Z", outcome:"sl", r_multiple:-1, session:null, risk:100 },
-  { stream:"crypto_trend", direction:"buy", opened_at:"2026-12-03T00:00:00Z", closed_at:"2026-12-03T01:00:00Z", outcome:"tp1", r_multiple:1, session:null, risk:100 },
+  { stream:"btc_scalp", direction:"buy", opened_at:"2026-12-01T00:00:00Z", closed_at:"2026-12-01T01:00:00Z", outcome:"tp1", r_multiple:2, session:null, risk:100 },
+  { stream:"btc_scalp", direction:"sell", opened_at:"2026-12-02T00:00:00Z", closed_at:"2026-12-02T01:00:00Z", outcome:"sl", r_multiple:-1, session:null, risk:100 },
+  { stream:"btc_scalp", direction:"buy", opened_at:"2026-12-03T00:00:00Z", closed_at:"2026-12-03T01:00:00Z", outcome:"tp1", r_multiple:1, session:null, risk:100 },
 ];
 
 Deno.test("Backtest report calculates win rate, PF, expectancy, drawdown and average R:R", () => {

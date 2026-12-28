@@ -95,3 +95,13 @@ export function isFreshBar(latestOpen: number | undefined, barMs: number, now: n
   const close = latestOpen + barMs;
   return close <= now && now - close <= Math.max(staleSeconds * 1000, barMs * 2);
 }
+
+/** Which level a bar reached. OHLC does not show which came first, so the stop counts first. */
+export function resolveBtcTradeExit(direction: "buy" | "sell", sl: number, tp: number, bar: { h: number; l: number }): "SL_HIT" | "TP_HIT" | null {
+  const hitStop = direction === "buy" ? bar.l <= sl : bar.h >= sl;
+  const hitTarget = direction === "buy" ? bar.h >= tp : bar.l <= tp;
+  // OHLC does not reveal which level traded first; use the conservative stop-first assumption.
+  if (hitStop) return "SL_HIT";
+  if (hitTarget) return "TP_HIT";
+  return null;
+}

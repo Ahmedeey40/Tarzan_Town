@@ -59,3 +59,13 @@ removes most 2017–2021 gold setups (small stops versus the spread), so the tra
 1 (SWEEP-MSS-FVG) and 5 (BREAKER-RETEST), go unchanged to validation (2022–2023) and out-of-sample (2024–2026) with the
 same acceptance rule (each segment ≥ 30 trades, net R > 0, PF ≥ 1.10, drawdown ≤ 25R). Their train samples are small,
 which is stated with every result.
+
+## Follow-up result
+
+| Model (SCALP M30) | Validation 2022–2023 | Out-of-sample 2024–2026 |
+|---|---|---|
+| 1 SWEEP-MSS-FVG | 8 trades, PF 0.22, −4.7R | 20 trades, PF 1.02, +0.3R |
+| 5 BREAKER-RETEST | 14 trades, PF 0.47, −5.9R | 80 trades, PF 1.04, +2.0R |
+
+Both fail validation (negative, under 30 trades). The small positive train samples did not hold. **SMC lab round 1 is
+rejected; Machine 2 stays in research and sends no signals.**

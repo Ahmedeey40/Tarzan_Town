@@ -6,8 +6,9 @@
 import { aggregate } from "../engine/aggregate.ts";
 import { newState, runSegment } from "../engine/backtest.ts";
 import { classification, TREND_PULLBACK_VERSION } from "../engine/strategies/trend_pullback.ts";
+import { SMC_HTF_VERSION } from "../engine/strategies/smc_htf.ts";
 import { maxHoldHours } from "../engine/trade.ts";
-import { TF_MS, type Candles, type EngineSettings, type NewsEvent, type TF } from "../engine/types.ts";
+import { TF_MS, type Candles, type EngineSettings, type NewsEvent, type Params, type TF } from "../engine/types.ts";
 import { candles as loadCandles, heartbeat, type DB } from "./db.ts";
 import { reviewMinutes, reviewNeeded } from "./review.ts";
 
@@ -17,8 +18,15 @@ const DAY = 86_400_000;
 export interface Stream {
   key: string;
   symbol: "XAUUSD" | "BTCUSD";
-  tf: Extract<TF, "M30" | "H1">;
+  tf: Extract<TF, "M5" | "M30" | "H1">;
   rr: number;
+  /** Machine 2+ streams: their own machine, strategy, parameters and stop limit (Machine 1 when absent). */
+  machine?: string;
+  strategy?: string;
+  params?: Record<string, Params>;
+  slAtrMax?: number;
+  kind?: "SCALP" | "NORMAL";
+  version?: string;
 }
 
 /** Validated configurations (docs/machine/strategy-trend-pullback.md). BTCUSD SCALP had no edge and is not offered. */
@@ -26,6 +34,12 @@ export const STREAMS: Stream[] = [
   { key: "XAUUSD:SCALP", symbol: "XAUUSD", tf: "M30", rr: 2 },
   { key: "XAUUSD:NORMAL", symbol: "XAUUSD", tf: "H1", rr: 3 },
   { key: "BTCUSD:NORMAL", symbol: "BTCUSD", tf: "H1", rr: 4 },
+];
+
+/** Machine 2 (admin forward test from 2026-12-28): SMC-HTF-1 SCALP on XAUUSD M5, exactly as researched
+ *  (docs/machine/strategy-smc-htf.md, bias none, stop 0.5-6 ATR, entry cost <= 5% of the risk, 2R). */
+export const MACHINE2_STREAMS: Stream[] = [
+  { key: "XAUUSD:SCALP", symbol: "XAUUSD", tf: "M5", rr: 2, machine: "structure", strategy: "smc_htf", params: { smc_htf: { bias: "none" } }, slAtrMax: 6, kind: "SCALP", version: SMC_HTF_VERSION },
 ];
 
 export function streamFor(symbol: string, tf: string): Stream | null {
@@ -42,7 +56,7 @@ export function streamSettings(admin: EngineSettings, stream: Stream): EngineSet
     ...admin,
     risk: {
       ...admin.risk,
-      min_rr: stream.rr, max_signals_per_day: null, atr_period: 14, sl_atr_min: 0.5, sl_atr_max: 3, max_spread_points: null,
+      min_rr: stream.rr, max_signals_per_day: null, atr_period: 14, sl_atr_min: 0.5, sl_atr_max: stream.slAtrMax ?? 3, max_spread_points: null,
       late_entry_atr: 0.5, direction_rule: "off", max_cost_r: 0.05, daily_loss_r: null, weekly_loss_r: null, max_consecutive_losses: null,
     },
     trade: {
@@ -56,7 +70,7 @@ export function streamSettings(admin: EngineSettings, stream: Stream): EngineSet
 }
 
 /** History the indicators need before a decision (days): entry, H4 setup, and H1 for the D1 context. */
-export const WARM_DAYS = { M30: 30, H1: 60, setup: 160, context: 420 };
+export const WARM_DAYS = { M5: 12, M30: 30, H1: 60, setup: 160, context: 420 };
 
 /** D1 context from H1 in UTC days, as in the validation backtests. Candles whose day has not ended before `until` are dropped. */
 export function dailyFromHourly(hourly: Candles, until: number): Candles {
@@ -72,6 +86,15 @@ export function withBtcSpread(c: Candles): Candles {
 }
 
 async function loadFrames(db: DB, stream: Stream, now: number) {
+  if (stream.tf === "M5") {
+    // M5 entries use H1 swings and H4 zones (engine LADDER M5 -> H1 / H4), as in the research runs.
+    const [entry, setup, context] = await Promise.all([
+      loadCandles(db, stream.symbol, "M5", now - WARM_DAYS.M5 * DAY, now + 1),
+      loadCandles(db, stream.symbol, "H1", now - WARM_DAYS.H1 * DAY, now + 1),
+      loadCandles(db, stream.symbol, "H4", now - WARM_DAYS.setup * DAY, now + 1),
+    ]);
+    return { entry, setup, context };
+  }
   const [entry, setup, hourly] = await Promise.all([
     loadCandles(db, stream.symbol, stream.tf, now - WARM_DAYS[stream.tf] * DAY, now + 1),
     loadCandles(db, stream.symbol, "H4", now - WARM_DAYS.setup * DAY, now + 1),
@@ -119,6 +142,8 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
   if (scan.previous.last_bar === latest.t) return { status: "idle", last_bar: latest.t };
 
   const settings = streamSettings(scan.admin, stream);
+  const strategy = stream.strategy ?? "trend_pullback";
+  const machine = stream.machine ?? MACHINE_KEY;
   const { entry, setup, context } = await loadFrames(db, stream, now);
   if (entry.t.length < 200 || setup.t.length < 60 || context.t.length < 60) {
     return { status: "insufficient_history", last_bar: latest.t, bars: { entry: entry.t.length, setup: setup.t.length, context: context.t.length } };
@@ -126,17 +151,17 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
   if (entry.t[entry.t.length - 1] !== lastOpen) return { status: "data_mismatch", last_bar: latest.t };
   const run = runSegment({
     entry, setup, context, from: entry.t[0], to: lastOpen + 1,
-    strategies: ["trend_pullback"], params: { trend_pullback: { rr_scalp: stream.rr, rr_normal: stream.rr } },
+    strategies: [strategy], params: stream.params ?? { trend_pullback: { rr_scalp: stream.rr, rr_normal: stream.rr } },
     settings, news: stream.symbol === "XAUUSD" ? scan.news : [],
     costs: { spread: null, minSpread: settings.trade.min_spread, slippage: settings.trade.slippage, commission: 0 },
     maxHoldHours: maxHoldHours(settings.trade, stream.tf), final: false, state: newState(),
   });
-  const rejected = Object.fromEntries(Object.entries(run.state.counts).filter(([k]) => k.startsWith("trend_pullback:")).map(([k, v]) => [k.slice(15), v]));
+  const rejected = Object.fromEntries(Object.entries(run.state.counts).filter(([k]) => k.startsWith(strategy + ":")).map(([k, v]) => [k.slice(strategy.length + 1), v]));
   const fresh = run.state.open.filter((p) => p.createdAt === closeAt);
   // No chasing: the signal goes out only while price is still near the entry (within MAX_MOVE_R of the risk). The
   // newest closed M1 (else M5) candle is the live price; without a fresh price nothing is sent.
   const live = fresh.length ? await livePrice(db, stream.symbol, now) : null;
-  const kind = classification(stream.tf)!;
+  const kind = stream.kind ?? classification(stream.tf)!;
   const created: string[] = [];
   const telegram: unknown[] = [];
   const moved: unknown[] = [];
@@ -146,14 +171,17 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
       moved.push({ created_at: new Date(p.createdAt).toISOString(), dir: p.dir, entry: p.entry, price: live, move_r: move === null ? null : Math.round(move * 100) / 100 });
       continue;
     }
-    const dedupeKey = `${stream.symbol}:trend_pullback:${stream.tf}:entry:${new Date(p.createdAt).toISOString()}`;
+    const dedupeKey = `${stream.symbol}:${strategy}:${stream.tf}:entry:${new Date(p.createdAt).toISOString()}`;
     const risk = Math.abs(p.entry - p.sl0);
     const cost = Math.max(entry.sp[entry.sp.length - 1] || 0, settings.trade.min_spread) + settings.trade.slippage;
     // The fixed target is the strategy's own (never "close to the minimum"): only cost and listed-strategy checks apply.
-    const review = reviewNeeded({ ...scan.admin.risk, min_rr: 0 }, { stream: "trend_pullback", strategies: ["trend_pullback"], risk, tp2Distance: Math.abs(p.tp1 - p.entry), entryCost: cost });
+    // Machine 2 forward test: no admin review step (it is admin-only already).
+    const review = machine === MACHINE_KEY
+      ? reviewNeeded({ ...scan.admin.risk, min_rr: 0 }, { stream: strategy, strategies: [strategy], risk, tp2Distance: Math.abs(p.tp1 - p.entry), entryCost: cost })
+      : { needed: false, reasons: [] as string[] };
     const inserted = await db.from("trading_signals").insert({
       symbol: stream.symbol, direction: p.dir === 1 ? "buy" : "sell", entry: p.entry, sl: p.sl0, tp1: p.tp1, tp2: null, tp3: null,
-      status: "active", created_at: new Date(closeAt).toISOString(), dedupe_key: dedupeKey, machine_key: MACHINE_KEY,
+      status: "active", created_at: new Date(closeAt).toISOString(), dedupe_key: dedupeKey, machine_key: machine,
       ...(review.needed ? {
         review: "pending", review_reason: review.reasons.join(" ").slice(0, 500),
         review_expires_at: new Date(Date.now() + reviewMinutes(scan.admin.risk) * 60_000).toISOString(),
@@ -161,21 +189,21 @@ export async function scanStream(db: DB, now: number, stream: Stream, scan: Scan
     }).select("id").single();
     if (inserted.error) {
       if (inserted.error.code === "23505") continue; // already created by an earlier tick
-      throw new Error("save Trend Pullback signal: " + inserted.error.message);
+      throw new Error(`save ${strategy} signal: ` + inserted.error.message);
     }
     const id = inserted.data.id as string;
     const analysis = await db.from("signal_analysis").upsert({
       signal_id: id,
       details: {
-        machine: MACHINE_KEY, strategy: "trend_pullback", strategies: ["trend_pullback"], strategy_version: TREND_PULLBACK_VERSION,
-        classification: kind, timeframe: stream.tf, setup_timeframe: setup.tf, context_timeframe: "D1",
+        machine, strategy, strategies: [strategy], strategy_version: stream.version ?? TREND_PULLBACK_VERSION,
+        classification: kind, timeframe: stream.tf, setup_timeframe: setup.tf, context_timeframe: stream.tf === "M5" ? "H4" : "D1",
         order_type: "market", direction: p.dir === 1 ? "buy" : "sell", risk_distance: risk, rr: stream.rr, rr_tp1: stream.rr,
         reasons: p.reasons, invalidation: p.reasons.find((r) => r.startsWith("invalid")) ?? null,
         max_hold_hours: maxHoldHours(settings.trade, stream.tf), session: p.session,
         setup_created_at: new Date(p.createdAt).toISOString(), entry_confirmed: true,
       },
     }, { onConflict: "signal_id" });
-    if (analysis.error) throw new Error("save Trend Pullback analysis: " + analysis.error.message);
+    if (analysis.error) throw new Error(`save ${strategy} analysis: ` + analysis.error.message);
     created.push(id);
     if (scan.telegram) {
       try {

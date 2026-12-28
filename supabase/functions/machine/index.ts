@@ -5,7 +5,8 @@ import { dueTimeframes, rangeChunks, storeRange, storeWindow } from "./lib/biquo
 import { historyEnd } from "./lib/algospecial.ts";
 
 import { runCryptoBackfill } from "./lib/crypto_backfill.ts";
-import { scanStream, STREAMS as TREND_STREAMS } from "./lib/trend_scanner.ts";
+import { MACHINE2_STREAMS, scanStream, STREAMS as TREND_STREAMS } from "./lib/trend_scanner.ts";
+import { SMC_HTF_VERSION } from "./engine/strategies/smc_htf.ts";
 import { TREND_PULLBACK_VERSION } from "./engine/strategies/trend_pullback.ts";
 import { runNewsMonitor } from "./lib/news_monitor.ts";
 import { ENGINE_VERSION, failJob, nextJob, workOn } from "./lib/jobs.ts";
@@ -438,6 +439,44 @@ async function syncNewsHistory(db: DB, now: number) {
   }
 }
 
+/** Machine 2 (SMC-HTF-1 SCALP, XAUUSD M5): its own switches (machines.structure.switches), its own signals
+ *  (machine_key "structure"). Customers receive them only when the admin opens the machine (switches.customer). */
+async function scanMachine2(db: DB, now: number, secret: string, phase: MarketPhase, engine: Awaited<ReturnType<typeof loadSettings>>["engine"]) {
+  const { data: row } = await db.from("machines").select("switches").eq("key", "structure").maybeSingle();
+  const sw = (row?.switches ?? {}) as Record<string, boolean>;
+  const { data: beat } = await db.from("worker_heartbeats").select("info").eq("worker", "structure_scanner").maybeSingle();
+  const previous = (((beat?.info ?? {}) as Record<string, unknown>).streams ?? {}) as Record<string, Record<string, unknown>>;
+  const results: Record<string, Record<string, unknown>> = {};
+  const { data: locked } = await db.rpc("machine_lock", { p_name: "structure_scanner", p_seconds: 50 });
+  if (locked !== true) return { status: "busy" };
+  try {
+    for (const stream of MACHINE2_STREAMS) {
+      const prev = previous[stream.key] ?? {};
+      const on = sw.master === true && sw.xauusd !== false && (stream.kind === "SCALP" ? sw.scalp !== false : sw.normal !== false);
+      if (!on || phase !== "open") {
+        results[stream.key] = { ...prev, status: !on ? "off" : "market_closed" };
+        continue;
+      }
+      try {
+        const result = await scanStream(db, now, stream, { admin: engine, news: [], telegram: sw.telegram !== false, secret, previous: prev });
+        results[stream.key] = result.status === "idle" ? { ...prev, ...result } : { ...result, at: new Date(now).toISOString() };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await log(db, "structure_scanner", "error", `${stream.key}: ${message}`).catch(() => {});
+        results[stream.key] = { ...prev, status: "error", error: message };
+      }
+    }
+    const statuses = Object.values(results).map((r) => String(r.status));
+    const overall = statuses.includes("error") ? "error" : statuses.every((st) => st === "off") ? "off" : phase !== "open" ? "market_closed" : "ok";
+    await heartbeat(db, "structure_scanner", overall, {
+      machine: "structure", strategy: "smc_htf", strategy_version: SMC_HTF_VERSION, customers: sw.customer === true, streams: results,
+    });
+    return { status: overall, streams: results };
+  } finally {
+    await db.rpc("machine_unlock", { p_name: "structure_scanner" });
+  }
+}
+
 /** Machine 1 (Trend Pullback): XAUUSD SCALP M30 and NORMAL H1 while the gold market is open, BTCUSD NORMAL H1 24/7. */
 async function scanMachine1(db: DB, now: number, secret: string, phase: MarketPhase, calendarReady: boolean, engine: Awaited<ReturnType<typeof loadSettings>>["engine"], controls: Awaited<ReturnType<typeof loadSettings>>["controls"], btc: Awaited<ReturnType<typeof loadSettings>>["btc"]) {
   const running = controls.master && controls.auto && controls.scanner && controls.signals;
@@ -695,6 +734,15 @@ async function tick(secret: string) {
     await log(db, "signal_scanner", "error", message).catch(() => {});
     await heartbeat(db, "signal_scanner", "error", { error: message }).catch(() => {});
     result.signal_scanner = { status: "error", error: message };
+  }
+  // Machine 2 (SMC forward test): its own switches and signals; never touches Machine 1.
+  try {
+    result.structure_scanner = await scanMachine2(db, Date.now(), secret, phase, engine);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await log(db, "structure_scanner", "error", message).catch(() => {});
+    await heartbeat(db, "structure_scanner", "error", { error: message }).catch(() => {});
+    result.structure_scanner = { status: "error", error: message };
   }
   // Machine 3 (News, admin-only research): its own switches, records and heartbeat; never touches Machines 1 and 2.
   try {

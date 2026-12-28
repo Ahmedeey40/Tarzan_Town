@@ -746,7 +746,7 @@ async function tick(secret: string) {
   }
   // Machine 3 (News, admin-only research): its own switches, records and heartbeat; never touches Machines 1 and 2.
   try {
-    result.news_monitor = await runNewsMonitor(db, Date.now());
+    result.news_monitor = await runNewsMonitor(db, Date.now(), secret);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await log(db, "news_monitor", "error", message).catch(() => {});

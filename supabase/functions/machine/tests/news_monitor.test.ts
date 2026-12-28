@@ -59,9 +59,12 @@ function fakeDb(now: number) {
       gt: (k: string, v: string) => { rows = rows.filter((r) => String(r[k]) > v); return q; },
       maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
       upsert: (row: Record<string, unknown>) => {
-        if (name === "news_assessments" && !tables.news_assessments.some((r) => r.event_key === row.event_key && r.phase === row.phase && r.symbol === row.symbol)) tables.news_assessments.push(row);
+        let inserted = false;
+        if (name === "news_assessments" && !tables.news_assessments.some((r) => r.event_key === row.event_key && r.phase === row.phase && r.symbol === row.symbol)) { tables.news_assessments.push(row); inserted = true; }
         if (name === "worker_heartbeats") tables.worker_heartbeats = [row];
-        return Promise.resolve({ error: null });
+        const done: any = Promise.resolve({ error: null });
+        done.select = () => Promise.resolve({ data: inserted ? [{ id: crypto.randomUUID() }] : [], error: null });
+        return done;
       },
       then: (res: (v: unknown) => void) => res({ data: rows, error: null }),
     };
@@ -85,4 +88,15 @@ Deno.test("news monitor: one PRE-NEWS (no trade, result unknown) and one POST-NE
   assertEquals(post.market.usd_reading, 1);
   assertEquals(post.market.reaction.move_15m, -6);
   assertEquals(post.market.typical_direction_held, true);
+});
+
+Deno.test("news families and their recorded XAUUSD history", async () => {
+  const { family, HISTORY } = await import("../lib/news_monitor.ts");
+  const { assertEquals } = await import("./assert.ts");
+  assertEquals(family("Non-Farm Employment Change"), "NFP");
+  assertEquals(family("Core CPI m/m"), "CPI");
+  assertEquals(family("FOMC Statement"), "FOMC");
+  assertEquals(family("Federal Funds Rate"), "FOMC");
+  assertEquals(family("Retail Sales m/m"), null);
+  assertEquals(Object.keys(HISTORY).sort(), ["CPI", "FOMC", "NFP"]);
 });

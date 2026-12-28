@@ -83,9 +83,21 @@ async function tg<T = unknown>(method: string, body: Record<string, unknown> = {
   }
 }
 /** "28/12 13:15 SO · 05:15 NY" */
+const TIME_LINE = "\u0000TIME\u0000";
 const twoZonesText = (at: string | number | Date) => {
   const d = new Date(at), f = (tz: string, withDay: boolean) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, ...(withDay ? { day: "2-digit", month: "2-digit" } : {}), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d).replace(",", "");
   return `${f("Africa/Mogadishu", true)} SO · ${f("America/New_York", false)} NY`;
+};
+
+/** The member's own clock (timezone saved at sign-in); Somalia + New York when unknown or invalid. */
+const localTimeText = (at: string | number | Date, tz: string | null | undefined) => {
+  if (!tz) return twoZonesText(at);
+  try {
+    const text = new Intl.DateTimeFormat("en-GB", { timeZone: tz, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at)).replace(",", "");
+    return `${text} (${tz.split("/").pop()!.replace(/_/g, " ")})`;
+  } catch {
+    return twoZonesText(at);
+  }
 };
 
 /** Send a photo by upload (first person) or by Telegram's file id (everybody after). Returns the file id. */
@@ -477,9 +489,6 @@ async function decideReview(chat: number, telegramUserId: number, messageId: num
 /** Sends one signal to the admins and members with an active machine plan (🔔 with its chart). */
 // deno-lint-ignore no-explicit-any
 async function deliverSignal(db: any, signalId: string, controls: Record<string, boolean>): Promise<Response> {
-  if (!(controls.master && controls.auto && controls.signals && controls.telegram)) {
-    return json({ ok: true, skipped: "controls_off", sent: 0 });
-  }
 
   const [{ data: signal, error: signalError }, { data: analysis }] = await Promise.all([
     db.from("trading_signals").select("*").eq("id", signalId).maybeSingle(),
@@ -487,6 +496,15 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
   ]);
   if (signalError || !signal || !["XAUUSD", "BTCUSD"].includes(signal.symbol) || signal.status !== "active") {
     return json({ ok: false, code: "signal_not_found" }, 404);
+  }
+  // Machine 1 follows Admin → Controls; Machines 2 and 3 follow their own switches (machines.switches). Customers get a
+  // Machine 2/3 signal only when the admin has opened that machine to them (switches.customer).
+  const machineKey = String(signal.machine_key ?? "trend");
+  const { data: machineInfo } = await db.from("machines").select("switches").eq("key", machineKey).maybeSingle();
+  const machineSwitches = (machineInfo?.switches ?? {}) as Record<string, boolean>;
+  const customersOpen = machineKey === "trend" || machineSwitches.customer === true;
+  if (machineKey === "trend" ? !(controls.master && controls.auto && controls.signals && controls.telegram) : !(machineSwitches.master === true && machineSwitches.telegram !== false)) {
+    return json({ ok: true, skipped: "controls_off", sent: 0 });
   }
   // A doubtful signal is sent only after an admin's ✅ (the column is absent before the review migration: auto).
   if (signal.review != null && !["auto", "approved"].includes(String(signal.review))) {
@@ -540,9 +558,9 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
   if (machineError && !/machines/.test(String(machineError.message))) return json({ ok: false, code: "machine_lookup_failed" }, 500);
   const machineProduct = (machineRow?.product_id as string | undefined) ?? null;
   const machinePlanIds = new Set(machinePlanRows.filter((row) => machineProductIds.has(row.product_id) && (!machineProduct || row.product_id === machineProduct)).map((row) => row.id));
-  const machineSubscriberIds = subscriptions
+  const machineSubscriberIds = customersOpen ? subscriptions
     .filter((row) => machinePlanIds.has(row.plan_id))
-    .map((row) => row.user_id);
+    .map((row) => row.user_id) : [];
   // Admins receive operational signals; customers receive them only with an active XAUUSD machine plan.
   const eligible = new Set<string>([
     ...admins.map((row) => row.id),
@@ -580,7 +598,7 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
   const fmt = (value: number | string | null | undefined) => value == null ? "—" : Number(value).toFixed(2);
   const { data: strategyRows } = await db.from("strategies").select("key,name");
   const names = new Map(((strategyRows ?? []) as { key: string; name: string }[]).map((row) => [row.key, row.name]));
-  const nameOf = (key: string) => key === "btc_day_trade" ? "Day Trade" : key === "btc_scalp" ? "Scalp" : key === "consensus" ? "Consensus" : names.get(key) ?? key;
+  const nameOf = (key: string) => key === "btc_day_trade" ? "Day Trade" : key === "btc_scalp" ? "Scalp" : key === "consensus" ? "Consensus" : key === "smc_htf" ? "SMC · Mashiinka 2" : key === "news_reaction" ? "News · Mashiinka 3" : names.get(key) ?? key;
   const strategyLabel = Array.isArray(details.strategies) && details.strategies.length > 1
     ? details.strategies.map(nameOf).join(" + ")
     : nameOf(details.strategy ?? (details.strategies?.[0] ?? "XAUUSD strategy"));
@@ -596,10 +614,17 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
     ...(Array.isArray(details.reasons) && details.reasons[1] ? [`<b>Setup:</b> ${esc(details.reasons[1])}`, ...(details.reasons[2] ? [`<b>Confirmation:</b> ${esc(details.reasons[2])}`] : [])] : []),
     ...(details.invalidation ? [`<b>Invalid:</b> ${esc(details.invalidation.replace(/^invalid /, ""))}`] : []),
     ...(details.strategy_version ? [`<i>Strategy ${esc(String(details.strategy_version))}</i>`] : []),
-    `🕐 ${twoZonesText(signal.created_at)}`,
+    TIME_LINE,
   ];
   if (signal.symbol === "BTCUSD") messageLines.push("<i>Source: BiQuote indicative pricing · no trade execution.</i>");
   const message = messageLines.join("\n");
+  // Each member reads the signal time on their own clock (saved at sign-in).
+  const zones = new Map<string, string | null>();
+  for (let offset = 0; offset < linkedIds.length; offset += 500) {
+    const { data } = await db.from("profiles").select("id,timezone").in("id", linkedIds.slice(offset, offset + 500));
+    for (const row of (data ?? []) as { id: string; timezone: string | null }[]) zones.set(row.id, row.timezone);
+  }
+  const messageFor = (userId: string) => message.replace(TIME_LINE, `🕐 ${localTimeText(signal.created_at, zones.get(userId))}`);
 
   let sent = 0, failed = 0, skipped = 0;
   const pending = links.filter((link) => previousByUser.get(link.user_id)?.status !== "sent");
@@ -633,9 +658,10 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
       picture = null;
     }
   }
-  const deliver = async (chatId: number) => {
+  const deliver = async (chatId: number, userId: string) => {
+    const text = messageFor(userId);
     if (picture) {
-      const photo = await sendPhoto(chatId, picture, message);
+      const photo = await sendPhoto(chatId, picture, text);
       if (photo.ok) {
         if (photo.fileId) picture = photo.fileId;
         return { ok: true } as { ok: boolean; description?: string };
@@ -643,7 +669,7 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
       if (photo.code === 403 || photo.code === 429) return { ok: false, description: photo.description };
       console.error("photo", photo.description);
     }
-    return await send(chatId, message);
+    return await send(chatId, text);
   };
 
   // The first person gets the picture as an upload; everybody after that by Telegram's file id.
@@ -651,7 +677,7 @@ async function deliverSignal(db: any, signalId: string, controls: Record<string,
   for (let offset = 0; offset < pending.length; offset += offset === 0 ? 1 : concurrency) {
     const batch = pending.slice(offset, offset === 0 ? 1 : offset + concurrency);
     const outcomes = await Promise.all(batch.map(async (link) => {
-      const result = await deliver(Number(link.chat_id));
+      const result = await deliver(Number(link.chat_id), link.user_id);
       const previousDelivery = previousByUser.get(link.user_id);
       const delivery = {
         signal_id: signal.id, user_id: link.user_id, chat_id: link.chat_id,

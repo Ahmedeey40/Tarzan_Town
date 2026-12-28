@@ -94,7 +94,9 @@ BEGIN
            closed_at = CASE WHEN res IS NULL THEN NULL ELSE done_at END
      WHERE id = s.id;
     INSERT INTO private.signal_results (signal_id, outcome, r, filled_at, closed_at, data_gap)
-    VALUES (s.id, coalesce(res, CASE stage WHEN 0 THEN 'open' ELSE 'tp' || stage END), round(got_r::numeric, 3), s.created_at, done_at, false)
+    -- signal_results keeps the BBR + FVG tracker's outcome names: a trade that reached TP1 counts as 'tp'
+    VALUES (s.id, CASE WHEN res IS NULL THEN 'open' WHEN res = 'stopped' THEN 'sl' WHEN res = 'closed' THEN 'time' ELSE 'tp' END,
+            round(got_r::numeric, 3), s.created_at, done_at, false)
     ON CONFLICT (signal_id) DO UPDATE SET outcome = excluded.outcome, r = excluded.r, filled_at = excluded.filled_at,
       closed_at = excluded.closed_at, updated_at = now();
 
